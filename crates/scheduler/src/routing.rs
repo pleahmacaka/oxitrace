@@ -1,10 +1,10 @@
 use std::rc::Rc;
 
 use oxitrace_board::facade::BasicBoard;
-use oxitrace_io::{AutorouteSettings, BoardReadResult, ParserInfo, read_board, write_ses};
+use oxitrace_io::{AutorouteSettings, BoardReadResult, ParserInfo, kicad, read_board, write_ses};
 use oxitrace_protocol::RouteOptions;
 use oxitrace_router::pipeline::{JobControl, RoutingSummary, route_board_with};
-use oxitrace_router::post_load::prepare_loaded_board;
+use oxitrace_router::post_load::{prepare_loaded_board, prepare_loaded_kicad_board};
 use oxitrace_router::settings::RouterSettings;
 
 pub struct LoadedBoard {
@@ -12,6 +12,7 @@ pub struct LoadedBoard {
     pub settings: RouterSettings,
     parser: ParserInfo,
     design_name: String,
+    kicad_input: bool,
 }
 
 impl LoadedBoard {
@@ -25,7 +26,14 @@ impl LoadedBoard {
             None => file_name,
         };
 
-        let (mut board, parser, dsn) = match read_board(bytes, Some(file_name)) {
+        let kicad_input = kicad::is_json_payload(bytes) || has_json_extension(file_name);
+        let read_result = if kicad_input {
+            kicad::read_board(bytes, Some(design_name))
+        } else {
+            read_board(bytes, Some(file_name))
+        };
+
+        let (mut board, parser, dsn) = match read_result {
             BoardReadResult::Success {
                 board,
                 parser,
@@ -41,13 +49,19 @@ impl LoadedBoard {
         };
 
         let mut settings = router_settings(options, &board, dsn.as_ref());
-        prepare_loaded_board(&mut board, &mut settings);
+
+        if kicad_input {
+            prepare_loaded_kicad_board(&mut board, &mut settings);
+        } else {
+            prepare_loaded_board(&mut board, &mut settings);
+        }
 
         Ok(LoadedBoard {
             board,
             settings,
             parser,
             design_name: design_name.to_string(),
+            kicad_input,
         })
     }
 
@@ -62,6 +76,34 @@ impl LoadedBoard {
     pub fn ses(&self) -> Result<Vec<u8>, String> {
         write_ses(&self.board, &self.parser, &self.design_name).map_err(|e| e.to_string())
     }
+
+    pub fn kicad_input(&self) -> bool {
+        self.kicad_input
+    }
+
+    pub fn kicad_session(&self) -> Vec<u8> {
+        kicad::write_json(&self.board, Some(&self.design_name)).into_bytes()
+    }
+
+    pub fn result(&self) -> Result<Vec<u8>, String> {
+        if self.kicad_input {
+            Ok(self.kicad_session())
+        } else {
+            self.ses()
+        }
+    }
+
+    pub fn result_file_name(&self) -> String {
+        let extension = if self.kicad_input { "json" } else { "ses" };
+
+        format!("{}.{extension}", self.design_name)
+    }
+}
+
+pub fn has_json_extension(file_name: &str) -> bool {
+    std::path::Path::new(file_name)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
 }
 
 fn router_settings(

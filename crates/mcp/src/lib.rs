@@ -25,7 +25,9 @@ pub struct OxtServer {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct LoadParams {
-    #[schemars(description = "Path of a Specctra DSN file on this machine")]
+    #[schemars(
+        description = "Path of a Specctra DSN file or a KiCad board JSON file on this machine"
+    )]
     pub path: String,
     #[serde(flatten)]
     pub options: RouteParams,
@@ -239,7 +241,7 @@ impl OxtServer {
 #[tool_router]
 impl OxtServer {
     #[tool(
-        description = "Load a Specctra DSN board into a new session and make it the current board. Returns the session id and a summary."
+        description = "Load a Specctra DSN or KiCad board JSON file into a new session and make it the current board. Returns the session id and a summary."
     )]
     async fn board_load(&self, Parameters(p): Parameters<LoadParams>) -> ToolResult {
         let dsn = match std::fs::read(&p.path) {
@@ -383,7 +385,9 @@ impl OxtServer {
             .await
     }
 
-    #[tool(description = "Export the routed board as a Specctra session (SES) file.")]
+    #[tool(
+        description = "Export the routed board as a Specctra session (SES) file or a KiCad session JSON file with the routed tracks and vias."
+    )]
     async fn export(&self, Parameters(p): Parameters<ExportParams>) -> ToolResult {
         let format = match p.format {
             Some(Format::Kicad) => ExportFormat::Kicad,
@@ -430,7 +434,7 @@ impl ServerHandler for OxtServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("oxitrace", env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "PCB autorouter. Call board_load with a DSN path, inspect with board_summary, \
+                "PCB autorouter. Call board_load with a DSN or KiCad JSON path, inspect with board_summary, \
                  board_query and render_preview, route with autoroute_start (poll job_status) \
                  or route_net and route_connection, check with drc_run and metrics, then export.",
             )

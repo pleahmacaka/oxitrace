@@ -163,7 +163,10 @@ async fn agent_routes_a_board_through_mcp_only() {
         )
         .await
         .expect("tool call answers");
-    assert_eq!(kicad.is_error, Some(true));
+    assert_ne!(kicad.is_error, Some(true));
+    let exported = kicad.content[0].as_text().expect("text").text.clone();
+    let exported: serde_json::Value = serde_json::from_str(&exported).expect("KiCad JSON");
+    assert!(exported["traces"].is_array(), "{exported}");
 
     client.cancel().await.expect("mcp stops");
 }

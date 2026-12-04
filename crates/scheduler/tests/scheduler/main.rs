@@ -1,5 +1,6 @@
 mod command;
 mod manual;
+mod routing;
 mod scheduler;
 mod session;
 

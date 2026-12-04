@@ -1,0 +1,26 @@
+{
+  "$schema": "https://go.kicad.org/api/schemas/v1",
+  "identifier": "dev.oxitrace.kicad-plugin",
+  "name": "oxitrace",
+  "description": "Autoroute the open board with the oxitrace daemon",
+  "runtime": { "type": "exec" },
+  "actions": [
+    {
+      "identifier": "autoroute",
+      "name": "Autoroute",
+      "description": "Route the open board and commit the tracks and vias",
+      "entrypoint": "oxitrace-kicad-plugin",
+      "scopes": ["pcb"],
+      "show-button": true
+    },
+    {
+      "identifier": "autoroute-view",
+      "name": "Autoroute with viewer",
+      "description": "Route the open board while the viewer shows progress",
+      "entrypoint": "oxitrace-kicad-plugin",
+      "args": ["--view"],
+      "scopes": ["pcb"],
+      "show-button": false
+    }
+  ]
+}

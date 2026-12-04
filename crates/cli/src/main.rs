@@ -17,7 +17,7 @@ use oxitrace_geometry::Point;
 use oxitrace_protocol::{JobId, JobInfo, JobState, Request, Response, RouteOptions, SessionId};
 use oxitrace_router::net_incompletes::{incomplete_count, maximum_connections};
 use oxitrace_router::pipeline::{RoutingSummary, StopReason};
-use oxitrace_scheduler::{LoadedBoard, SchedulerConfig};
+use oxitrace_scheduler::{LoadedBoard, SchedulerConfig, has_json_extension};
 use oxitrace_viewer::Target;
 
 #[derive(Parser)]
@@ -26,10 +26,10 @@ struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
 
-    #[arg(long = "input", value_name = "DSN", required = true)]
+    #[arg(long = "input", value_name = "DSN|JSON", required = true)]
     input: Option<PathBuf>,
 
-    #[arg(long = "output", value_name = "SES", required = true)]
+    #[arg(long = "output", value_name = "SES|JSON", required = true)]
     output: Option<PathBuf>,
 
     #[command(flatten)]
@@ -293,7 +293,12 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
     }
     let seconds = started.elapsed().as_secs_f64();
 
-    std::fs::write(output, loaded.ses()?).map_err(|e| format!("{}: {e}", output.display()))?;
+    let result = if has_json_extension(&file_name(output)) {
+        loaded.kicad_session()
+    } else {
+        loaded.ses()?
+    };
+    std::fs::write(output, result).map_err(|e| format!("{}: {e}", output.display()))?;
 
     match &cli.result_json {
         Some(path) => write_result(path, &loaded.board, &summary, seconds),

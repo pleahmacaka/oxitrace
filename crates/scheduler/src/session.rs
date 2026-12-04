@@ -597,7 +597,7 @@ impl Session {
 
         Ok(JobOutput {
             stop_reason: summary.stop_reason.map(|r| format!("{r:?}")),
-            ses: Some(self.loaded.ses()?),
+            ses: Some(self.loaded.result()?),
         })
     }
 
@@ -625,9 +625,10 @@ impl Session {
                 name: format!("{}.ses", self.loaded.design_name()),
                 bytes: self.loaded.ses()?,
             }),
-            ExportFormat::Kicad => {
-                Err("KiCad export is not supported yet; export SES instead".to_string())
-            }
+            ExportFormat::Kicad => Ok(Response::File {
+                name: format!("{}.json", self.loaded.design_name()),
+                bytes: self.loaded.kicad_session(),
+            }),
         }
     }
 }

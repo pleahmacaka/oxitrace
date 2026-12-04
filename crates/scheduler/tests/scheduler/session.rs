@@ -119,17 +119,20 @@ fn session_routes_nets_with_undo_and_redo() {
     );
     assert!(matches!(moved, Response::Edited { diff, .. } if diff.changed > 0));
 
-    assert!(matches!(
-        session_request(
-            &scheduler,
-            &sessions,
-            id,
-            SessionOp::Export {
-                format: ExportFormat::Kicad
-            }
-        ),
-        Response::Error { .. }
-    ));
+    let Response::File { name, bytes } = session_request(
+        &scheduler,
+        &sessions,
+        id,
+        SessionOp::Export {
+            format: ExportFormat::Kicad,
+        },
+    ) else {
+        panic!("KiCad export expected");
+    };
+    let text = String::from_utf8(bytes).expect("utf-8 session");
+
+    assert!(name.ends_with(".json"), "{name}");
+    assert!(text.contains("\"traces\"") && text.contains("\"vias\""));
 
     let Response::File { bytes, .. } = session_request(
         &scheduler,
