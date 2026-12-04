@@ -20,6 +20,9 @@ use oxitrace_router::pipeline::{RoutingSummary, StopReason};
 use oxitrace_scheduler::{LoadedBoard, SchedulerConfig, has_json_extension};
 use oxitrace_viewer::Target;
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[derive(Parser)]
 #[command(name = "oxt", about = "PCB autorouter", subcommand_negates_reqs = true)]
 struct Cli {

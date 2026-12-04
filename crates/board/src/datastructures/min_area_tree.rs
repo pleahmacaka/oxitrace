@@ -26,7 +26,12 @@ impl<T> DerefMut for MinAreaTree<T> {
 }
 
 pub fn regular_intersects(a: &RegularTileShape, b: &RegularTileShape) -> bool {
-    a.tile().intersects_tile(&b.tile())
+    match (b, a) {
+        (RegularTileShape::Box(o), RegularTileShape::Box(s)) => o.intersects(s),
+        (RegularTileShape::Box(o), RegularTileShape::Octagon(s)) => o.intersects_octagon(s),
+        (RegularTileShape::Octagon(o), RegularTileShape::Box(s)) => o.intersects_box(s),
+        (RegularTileShape::Octagon(o), RegularTileShape::Octagon(s)) => o.intersects_octagon(s),
+    }
 }
 
 fn regular_area(shape: &RegularTileShape) -> f64 {
@@ -84,7 +89,7 @@ impl<T: Copy + Ord> MinAreaTree<T> {
             return;
         };
 
-        let mut stack = vec![root];
+        let mut stack: smallvec::SmallVec<[TreeNodeId; 64]> = smallvec::smallvec![root];
 
         while let Some(current) = stack.pop() {
             let node = self.node(current);

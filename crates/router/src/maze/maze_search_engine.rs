@@ -1,6 +1,6 @@
 // ported from: autoroute/maze/MazeSearchEngine.java
 
-use std::collections::HashSet;
+use rustc_hash::FxHashSet;
 
 use oxitrace_board::datastructures::TimeBudget;
 use oxitrace_board::facade::BasicBoard;
@@ -37,6 +37,7 @@ pub struct MazeSearchEngine<'a> {
     pub ctrl: &'a AutorouteControl,
     budget: &'a dyn TimeBudget,
     pub(super) expansion_list: JavaTreeSet<MazeListElement>,
+    backtrack_visited: FxHashSet<(ExpandableObject, usize)>,
     pub(super) destination_distance: DestinationDistance,
     pub(super) random_generator: JavaRandom,
     first_plane_drill: Option<MazeListElement>,
@@ -101,6 +102,7 @@ impl<'a> MazeSearchEngine<'a> {
             ctrl,
             budget,
             expansion_list: JavaTreeSet::new(),
+            backtrack_visited: FxHashSet::default(),
             destination_distance: DestinationDistance::new(
                 &ctrl.trace_costs,
                 &ctrl.layer_active,
@@ -177,11 +179,12 @@ impl<'a> MazeSearchEngine<'a> {
 
         // the original compares live door ids: a drill page changes its id when it is recalculated for the net
         self.expansion_list.insert(element, |a, b| {
-            a.compare_to(
-                b,
-                engine.expandable_id(a.door),
-                engine.expandable_id(b.door),
-            ) as i32
+            a.compare_values(b).then_with(|| {
+                engine
+                    .expandable_id(a.door)
+                    .cmp(&engine.expandable_id(b.door))
+                    .then(a.section_no_of_door.cmp(&b.section_no_of_door))
+            }) as i32
         })
     }
 
@@ -511,20 +514,25 @@ impl<'a> MazeSearchEngine<'a> {
 
     pub fn closes_backtrack_cycle(&mut self, list_element: &MazeListElement) -> bool {
         let section = Self::section_key(list_element.door, list_element.section_no_of_door);
-        let mut visited = HashSet::new();
+        let mut visited = std::mem::take(&mut self.backtrack_visited);
+        visited.clear();
         let mut door = list_element.backtrack_door;
         let mut section_no = list_element.section_no_of_backtrack_door;
+
+        let mut closes = false;
 
         while let Some(current_door) = door {
             let count = self.engine.maze_search_element_count(current_door);
             let current = Self::section_key(current_door, section_no.min(count.saturating_sub(1)));
 
             if current == section {
-                return true;
+                closes = true;
+
+                break;
             }
 
             if !visited.insert(current) {
-                return false;
+                break;
             }
 
             let element = self.engine.maze_search_element(current.0, current.1);
@@ -532,7 +540,9 @@ impl<'a> MazeSearchEngine<'a> {
             section_no = element.section_no_of_backtrack_door;
         }
 
-        false
+        self.backtrack_visited = visited;
+
+        closes
     }
 
     fn expand_to_room_doors(&mut self, list_element: &MazeListElement) -> bool {

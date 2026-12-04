@@ -20,6 +20,7 @@ pub struct Padstack {
     pub has_non_convex_geometry: bool,
     pub hole_only: bool,
     explicit_drill_radius: Option<f64>,
+    derived_drill_radius: f64,
 }
 
 fn digits_and_dots(s: &str) -> String {
@@ -55,7 +56,7 @@ impl Padstack {
         is_drillable: bool,
         placed_absolute: bool,
     ) -> Padstack {
-        Padstack {
+        let mut padstack = Padstack {
             name,
             id,
             attach_allowed: is_drillable,
@@ -66,7 +67,13 @@ impl Padstack {
             has_non_convex_geometry: false,
             hole_only: false,
             explicit_drill_radius: None,
-        }
+            derived_drill_radius: 0.0,
+        };
+        padstack.derived_drill_radius = padstack
+            .drill_radius_from_name()
+            .unwrap_or_else(|| padstack.smallest_radius() * 0.45);
+
+        padstack
     }
 
     pub fn compare_to(&self, other: &Padstack) -> Ordering {
@@ -84,15 +91,8 @@ impl Padstack {
     }
 
     pub fn drill_radius(&self) -> f64 {
-        if let Some(radius) = self.explicit_drill_radius {
-            return radius;
-        }
-
-        if let Some(radius) = self.drill_radius_from_name() {
-            return radius;
-        }
-
-        self.smallest_radius() * 0.45
+        self.explicit_drill_radius
+            .unwrap_or(self.derived_drill_radius)
     }
 
     fn drill_radius_from_name(&self) -> Option<f64> {

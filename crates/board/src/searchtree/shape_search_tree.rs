@@ -1,7 +1,7 @@
 // ported from: board/searchtree/ShapeSearchTree.java
 
+use rustc_hash::FxHashMap;
 use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use oxitrace_geometry::{
@@ -95,8 +95,8 @@ pub struct ShapeSearchTree {
     pub tree: MinAreaTree<TreeObject>,
     pub variant: TreeVariant,
     pub compensated_clearance_class: i32,
-    entries: HashMap<i32, ItemEntries>,
-    rooms: HashMap<i32, RoomEntry>,
+    entries: FxHashMap<i32, ItemEntries>,
+    rooms: FxHashMap<i32, RoomEntry>,
 }
 
 impl ShapeSearchTree {
@@ -110,8 +110,8 @@ impl ShapeSearchTree {
             tree: MinAreaTree::new(directions),
             variant,
             compensated_clearance_class,
-            entries: HashMap::new(),
-            rooms: HashMap::new(),
+            entries: FxHashMap::default(),
+            rooms: FxHashMap::default(),
         }
     }
 

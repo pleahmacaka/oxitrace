@@ -9,6 +9,7 @@ use oxitrace_board::facade::{AutorouteHook, BasicBoard};
 use oxitrace_board::items::{ItemSet, StopConnectionOption};
 use oxitrace_board::searchtree::{ShapeSearchTree, TreeObject, TreeVariant};
 use oxitrace_geometry::{PolylineShapeOps, Simplex, TileShape};
+use rustc_hash::FxHashMap;
 use slotmap::SlotMap;
 
 use crate::autoroute_attempt_result::{AutorouteAttemptResult, AutorouteAttemptState};
@@ -38,8 +39,8 @@ pub struct AutorouteEngine {
     pub doors: SlotMap<DoorId, ExpansionDoor>,
     pub target_doors: SlotMap<TargetDoorId, TargetItemExpansionDoor>,
     pub drills: SlotMap<DrillId, ExpansionDrill>,
-    pub room_by_tree_id: HashMap<i32, RoomId>,
-    pub(crate) item_infos: HashMap<i32, ItemAutorouteInfo>,
+    pub room_by_tree_id: FxHashMap<i32, RoomId>,
+    pub(crate) item_infos: FxHashMap<i32, ItemAutorouteInfo>,
 }
 
 impl AutorouteEngine {
@@ -70,8 +71,8 @@ impl AutorouteEngine {
             doors: SlotMap::with_key(),
             target_doors: SlotMap::with_key(),
             drills: SlotMap::with_key(),
-            room_by_tree_id: HashMap::new(),
-            item_infos: HashMap::new(),
+            room_by_tree_id: FxHashMap::default(),
+            item_infos: FxHashMap::default(),
         }
     }
 

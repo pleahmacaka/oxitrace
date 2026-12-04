@@ -30,6 +30,14 @@ impl MazeListElement {
         door_id: i32,
         other_door_id: i32,
     ) -> Ordering {
+        self.compare_values(other).then_with(|| {
+            door_id
+                .cmp(&other_door_id)
+                .then(self.section_no_of_door.cmp(&other.section_no_of_door))
+        })
+    }
+
+    pub fn compare_values(&self, other: &MazeListElement) -> Ordering {
         if self.sorting_value < other.sorting_value {
             return Ordering::Less;
         }
@@ -46,8 +54,6 @@ impl MazeListElement {
             return Ordering::Greater;
         }
 
-        door_id
-            .cmp(&other_door_id)
-            .then(self.section_no_of_door.cmp(&other.section_no_of_door))
+        Ordering::Equal
     }
 }

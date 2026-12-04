@@ -422,26 +422,20 @@ impl Grid {
 
         for r in start_row..=end_row {
             let cell_y = self.cell_center_y(r);
-            let mut span_start = -1;
+            let inside =
+                |c| tile.contains(&Point::Int(IntPoint::new(self.cell_center_x(c), cell_y)));
 
-            for c in start_col..=end_col {
-                let cell_x = self.cell_center_x(c);
+            // a tile is convex, so the cells it contains in one row form a single span
+            let Some(first) = (start_col..=end_col).find(|&c| inside(c)) else {
+                continue;
+            };
+            let last = (first..=end_col)
+                .rev()
+                .find(|&c| inside(c))
+                .unwrap_or(first);
 
-                if tile.contains(&Point::Int(IntPoint::new(cell_x, cell_y))) {
-                    if span_start == -1 {
-                        span_start = c;
-                    }
-                } else if span_start != -1 {
-                    self.set_row_span(mask, r, span_start, c - 1);
-                    span_start = -1;
-                    marked = true;
-                }
-            }
-
-            if span_start != -1 {
-                self.set_row_span(mask, r, span_start, end_col);
-                marked = true;
-            }
+            self.set_row_span(mask, r, first, last);
+            marked = true;
         }
 
         marked

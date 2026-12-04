@@ -1,8 +1,10 @@
 // ported from: autoroute/maze/MazeExpansionEngine.java
 
+use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::ItemKind;
 use oxitrace_geometry::{FloatLine, Point, TileShape};
 
+use super::autoroute_control::AutorouteControl;
 use super::maze_list_element::MazeListElement;
 use super::maze_search_engine::{MazeSearchEngine, middle};
 use crate::drill::{DrillId, DrillPageId, ExpansionDrill};
@@ -202,8 +204,10 @@ impl MazeSearchEngine<'_> {
             return;
         };
         let ctrl = self.ctrl;
-        let drill = self.engine.drills[drill_id].clone();
-        let from_layer = drill.first_layer + list_element.section_no_of_door as i32;
+        let drill = &self.engine.drills[drill_id];
+        let drill_first_layer = drill.first_layer;
+        let drill_last_layer = drill.last_layer;
+        let from_layer = drill_first_layer + list_element.section_no_of_door as i32;
         let mut smd_attached_on_component_side = false;
         let mut smd_attached_on_solder_side = false;
         let via_lower_bound;
@@ -258,12 +262,12 @@ impl MazeSearchEngine<'_> {
         } else {
             let net_numbers = [ctrl.net_number];
             room_ripped = false;
-            let via_lower_limit = drill.first_layer.max(ctrl.via_lower_bound);
-            let via_upper_limit = drill.last_layer.min(ctrl.via_upper_bound);
+            let via_lower_limit = drill_first_layer.max(ctrl.via_lower_bound);
+            let via_upper_limit = drill_last_layer.min(ctrl.via_upper_bound);
             let mut current_layer = from_layer;
 
             let lower = loop {
-                match self.check_drill_layer(&drill, current_layer, &net_numbers) {
+                match self.check_drill_layer(drill_id, current_layer, &net_numbers) {
                     CheckDrillResult::NotDrillable => break current_layer + 1,
                     CheckDrillResult::DrillableWithAttachSmd => {
                         if current_layer == 0 {
@@ -283,7 +287,7 @@ impl MazeSearchEngine<'_> {
             };
             self.via_expansion_attempts += 1;
 
-            if lower > drill.first_layer {
+            if lower > drill_first_layer {
                 return;
             }
 
@@ -293,7 +297,7 @@ impl MazeSearchEngine<'_> {
                     break via_upper_limit;
                 }
 
-                match self.check_drill_layer(&drill, current_layer, &net_numbers) {
+                match self.check_drill_layer(drill_id, current_layer, &net_numbers) {
                     CheckDrillResult::NotDrillable => break current_layer - 1,
                     CheckDrillResult::DrillableWithAttachSmd
                         if current_layer == ctrl.layer_count as i32 - 1 =>
@@ -306,7 +310,7 @@ impl MazeSearchEngine<'_> {
                 current_layer += 1;
             };
 
-            if upper < drill.last_layer {
+            if upper < drill_last_layer {
                 return;
             }
 
@@ -338,7 +342,7 @@ impl MazeSearchEngine<'_> {
                 continue;
             }
 
-            let current_room_index = (to_layer - drill.first_layer) as usize;
+            let current_room_index = (to_layer - drill_first_layer) as usize;
 
             if self.engine.drills[drill_id].maze_search_elements[current_room_index].is_occupied {
                 continue;
@@ -358,7 +362,7 @@ impl MazeSearchEngine<'_> {
                 ..self.new_element(
                     ExpandableObject::Drill(drill_id),
                     current_room_index,
-                    drill.room_arr[current_room_index],
+                    self.engine.drills[drill_id].room_arr[current_room_index],
                     list_element.shape_entry,
                 )
             };
@@ -371,105 +375,96 @@ impl MazeSearchEngine<'_> {
 
     fn check_drill_layer(
         &mut self,
-        drill: &ExpansionDrill,
+        drill_id: DrillId,
         layer: i32,
         net_numbers: &[i32],
     ) -> CheckDrillResult {
-        let room = drill.room_arr[(layer - drill.first_layer) as usize];
+        let drill = &self.engine.drills[drill_id];
+        let Some(room) = drill.room_arr[(layer - drill.first_layer) as usize] else {
+            return CheckDrillResult::NotDrillable;
+        };
 
-        match room {
-            Some(room) => {
-                let room_shape = self.engine.rooms[room].shape.clone();
+        check_layer_with_any_matching_via(
+            self.board,
+            self.ctrl,
+            &drill.location,
+            layer,
+            &self.engine.rooms[room].shape,
+            net_numbers,
+        )
+    }
+}
 
-                self.check_layer_with_any_matching_via(
-                    &drill.location,
-                    layer,
-                    &room_shape,
-                    net_numbers,
-                )
-            }
-            None => CheckDrillResult::NotDrillable,
+fn check_layer_with_any_matching_via(
+    board: &mut BasicBoard,
+    ctrl: &AutorouteControl,
+    location: &Point,
+    layer: i32,
+    room_shape: &TileShape,
+    net_numbers: &[i32],
+) -> CheckDrillResult {
+    let via_count = board.rules.via_rules.get(ctrl.via_rule).vias().len();
+    let mut drillable_with_attach_smd = false;
+
+    for index in 0..via_count {
+        let rules = &board.rules;
+        let via_info = rules
+            .via_infos
+            .get(rules.via_rules.get(ctrl.via_rule).vias()[index]);
+        let Some(padstack) = board
+            .library
+            .padstacks
+            .as_ref()
+            .and_then(|padstacks| padstacks.get(via_info.padstack()))
+        else {
+            continue;
+        };
+
+        if layer < padstack.from_layer() || layer > padstack.to_layer() {
+            continue;
+        }
+
+        if !hole_spacing::clear(board, padstack, location, None, None) {
+            continue;
+        }
+
+        let via_hole_allowed = !ctrl.via_touching_pad
+            || ctrl.via_in_pad
+            || via_info.attach_smd_allowed()
+            || !forced_via_inserter::hole_in_smd_pad(board, padstack, location, net_numbers);
+
+        if !via_hole_allowed {
+            continue;
+        }
+
+        let via_shape = padstack.shape(layer);
+        let via_radius = via_shape.map_or(0.0, |shape| 0.5 * shape.max_width());
+        let circular_copper = matches!(via_shape, Some(ConvexShape::Circle(_)));
+        let clearance_class = via_info.clearance_class_index();
+        let attach_smd_allowed = ctrl.via_attach_allowed(via_info.attach_smd_allowed());
+        let trace_half_width = ctrl.trace_half_width[layer as usize];
+        let check = ViaLayerCheck {
+            via_radius: via_radius.max(f64::from(trace_half_width)),
+            clearance_class,
+            attach_smd_allowed,
+            room_shape,
+            location,
+            trace_half_width,
+            trace_clearance_class: ctrl.trace_clearance_class_index,
+            circular_copper,
+        };
+        let depths = ShoveDepths::new(ctrl.max_shove_trace_recursion_depth, 0);
+
+        match forced_via_inserter::check_layer(board, check, layer, net_numbers, depths) {
+            CheckDrillResult::Drillable => return CheckDrillResult::Drillable,
+            CheckDrillResult::DrillableWithAttachSmd => drillable_with_attach_smd = true,
+            CheckDrillResult::NotDrillable => {}
         }
     }
 
-    fn check_layer_with_any_matching_via(
-        &mut self,
-        location: &Point,
-        layer: i32,
-        room_shape: &TileShape,
-        net_numbers: &[i32],
-    ) -> CheckDrillResult {
-        let ctrl = self.ctrl;
-        let vias = self
-            .board
-            .rules
-            .via_rules
-            .get(ctrl.via_rule)
-            .vias()
-            .to_vec();
-        let mut drillable_with_attach_smd = false;
-
-        for via in vias {
-            let via_info = self.board.rules.via_infos.get(via).clone();
-            let Some(padstack) = self
-                .board
-                .library
-                .padstacks
-                .as_ref()
-                .and_then(|padstacks| padstacks.get(via_info.padstack()))
-                .cloned()
-            else {
-                continue;
-            };
-
-            if layer < padstack.from_layer() || layer > padstack.to_layer() {
-                continue;
-            }
-
-            if !hole_spacing::clear(self.board, &padstack, location, None, None) {
-                continue;
-            }
-
-            let via_hole_allowed = !ctrl.via_touching_pad
-                || ctrl.via_in_pad
-                || via_info.attach_smd_allowed()
-                || !forced_via_inserter::hole_in_smd_pad(
-                    self.board,
-                    &padstack,
-                    location,
-                    net_numbers,
-                );
-
-            if !via_hole_allowed {
-                continue;
-            }
-
-            let via_shape = padstack.shape(layer);
-            let via_radius = via_shape.map_or(0.0, |shape| 0.5 * shape.max_width());
-            let trace_half_width = ctrl.trace_half_width[layer as usize];
-            let check = ViaLayerCheck {
-                via_radius: via_radius.max(f64::from(trace_half_width)),
-                clearance_class: via_info.clearance_class_index(),
-                attach_smd_allowed: ctrl.via_attach_allowed(via_info.attach_smd_allowed()),
-                room_shape,
-                location,
-                trace_half_width,
-                trace_clearance_class: ctrl.trace_clearance_class_index,
-                circular_copper: matches!(via_shape, Some(ConvexShape::Circle(_))),
-            };
-            let depths = ShoveDepths::new(ctrl.max_shove_trace_recursion_depth, 0);
-
-            match forced_via_inserter::check_layer(self.board, check, layer, net_numbers, depths) {
-                CheckDrillResult::Drillable => return CheckDrillResult::Drillable,
-                CheckDrillResult::DrillableWithAttachSmd => drillable_with_attach_smd = true,
-                CheckDrillResult::NotDrillable => {}
-            }
-        }
-
-        if drillable_with_attach_smd {
-            CheckDrillResult::DrillableWithAttachSmd
-        } else {
-            CheckDrillResult::NotDrillable
-        }
+    if drillable_with_attach_smd {
+        CheckDrillResult::DrillableWithAttachSmd
+    } else {
+        CheckDrillResult::NotDrillable
     }
 }
