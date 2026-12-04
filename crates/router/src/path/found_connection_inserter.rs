@@ -119,6 +119,8 @@ impl<'a> FoundConnectionInserter<'a> {
         target_layer: i32,
         segments: &[Segment],
     ) -> bool {
+        let snapshots =
+            [target_item, start_item].map(|id| id.and_then(|id| board.item(id).cloned()));
         let layer_count = board.layer_count();
 
         if !is_continuous_plan(segments, layer_count)
@@ -172,15 +174,18 @@ impl<'a> FoundConnectionInserter<'a> {
 
         let first_corner = inserter.first_corner.expect("trace inserted");
 
-        for (item, corner, layer) in [
-            (target_item, first_corner, target_layer),
-            (start_item, last_corner, start_layer),
+        for (item, snapshot, corner, layer) in [
+            (target_item, &snapshots[0], first_corner, target_layer),
+            (start_item, &snapshots[1], last_corner, start_layer),
         ] {
-            if let Some(trace_id) =
-                item.filter(|&id| inserter.board.item(id).is_some_and(|i| i.trace().is_some()))
+            let current = item.and_then(|id| inserter.board.item(id).cloned());
+
+            if let Some(trace) = current
+                .or_else(|| snapshot.clone())
+                .filter(|i| i.trace().is_some())
                 && !inserter.board.connect_to_trace(
                     corner,
-                    trace_id,
+                    &trace,
                     ctrl.trace_half_width[layer as usize],
                     ctrl.trace_clearance_class_index,
                 )

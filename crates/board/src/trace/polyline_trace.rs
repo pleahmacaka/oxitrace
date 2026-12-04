@@ -93,6 +93,7 @@ impl BasicBoard {
 
         while self.is_on_board(id) && (self.combine_at_start(id) || self.combine_at_end(id)) {
             something_changed = true;
+            self.notify_changed(id);
             self.additional_update_after_change(id);
         }
 
@@ -246,6 +247,7 @@ impl BasicBoard {
         }
 
         self.remove_item(other_item.id);
+        self.join_changed_area(corner.to_float(), this.layer);
 
         true
     }

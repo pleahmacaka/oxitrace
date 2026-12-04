@@ -762,6 +762,7 @@ fn create_board(
         host_cad: p.parser.host_cad.clone(),
         host_version: p.parser.host_version.clone(),
         dsn_scale_factor: Some(scale_factor),
+        observers: Default::default(),
     };
 
     update_board_rules(p, info, &mut board_rules);

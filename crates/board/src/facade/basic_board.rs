@@ -155,6 +155,7 @@ impl BasicBoard {
         let item = Rc::new(item);
         self.item_list.insert(Rc::clone(&item));
         self.search_tree_manager_insert(id);
+        self.communication.observers.notify_new(&item);
         self.additional_update_after_change(id);
 
         if item.is_pin()
@@ -169,6 +170,12 @@ impl BasicBoard {
         item
     }
 
+    pub(crate) fn notify_changed(&self, id: i32) {
+        if let Some(item) = self.item(id) {
+            self.communication.observers.notify_changed(item);
+        }
+    }
+
     pub fn remove_item(&mut self, id: i32) {
         let Some(item) = self.item(id).cloned() else {
             return;
@@ -181,6 +188,7 @@ impl BasicBoard {
         self.additional_update_after_change(id);
         self.search_tree_manager_remove(id);
         self.item_list.delete(&Reverse(id));
+        self.communication.observers.notify_deleted(id);
     }
 
     pub fn remove_items(&mut self, items: &ItemSet) -> bool {
@@ -465,7 +473,8 @@ impl BasicBoard {
             clearance_class,
             fixed_state,
         ) {
-            self.normalize_trace(trace.id, None);
+            let clip_shape = self.changed_area.as_ref().map(|a| a.area(layer));
+            self.normalize_trace(trace.id, clip_shape.as_ref());
         }
     }
 

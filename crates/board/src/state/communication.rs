@@ -1,5 +1,6 @@
 // ported from: board/state/Communication.java
 
+use crate::state::BoardObservers;
 use crate::structure::Unit;
 
 #[derive(Clone, Debug)]
@@ -9,6 +10,7 @@ pub struct Communication {
     pub host_cad: Option<String>,
     pub host_version: Option<String>,
     pub dsn_scale_factor: Option<f64>,
+    pub observers: BoardObservers,
 }
 
 impl Default for Communication {
@@ -19,6 +21,7 @@ impl Default for Communication {
             host_cad: None,
             host_version: None,
             dsn_scale_factor: Some(1.0),
+            observers: BoardObservers::default(),
         }
     }
 }

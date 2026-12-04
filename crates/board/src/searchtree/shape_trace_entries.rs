@@ -170,6 +170,12 @@ impl ShapeTraceEntries {
 
         board.reuse_entries_after_cutout(trace_item.id, start_id, end_id);
         board.remove_item(trace_item.id);
+
+        for id in [start_id, end_id] {
+            if let Some(item) = board.item(id).cloned() {
+                board.communication.observers.notify_new(&item);
+            }
+        }
     }
 
     pub fn store_items(

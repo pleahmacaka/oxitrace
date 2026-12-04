@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind, ItemSet, StopConnectionOption};
+use oxitrace_board::state::BoardEvent;
 use oxitrace_board::structure::Unit;
 use oxitrace_geometry::java::JavaRandom;
 use oxitrace_geometry::{FloatPoint, IntBox, TileShape};
@@ -319,6 +320,16 @@ impl BatchAutorouter {
                     self.ripup_memory
                         .record_ripup_of_nets(net, &ripped_nets, pass_no);
                 }
+
+                board
+                    .communication
+                    .observers
+                    .notify(|| BoardEvent::Attempt {
+                        item: item.id,
+                        net,
+                        state: result.state.name().to_string(),
+                        max_id: board.id_generator.max_generated_id(),
+                    });
 
                 match result.state {
                     AutorouteAttemptState::Routed => routed += 1,

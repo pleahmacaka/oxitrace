@@ -463,6 +463,8 @@ impl BasicBoard {
                 tree.remove(item.id);
             }
 
+            self.communication.observers.notify_deleted(item.id);
+
             if let Some(nets) = changed_nets.as_deref_mut() {
                 nets.extend(item.net_numbers.iter().copied());
             }
@@ -472,6 +474,7 @@ impl BasicBoard {
             let item = Rc::clone(self.item_list.object(node));
             self.search_tree_manager_insert(item.id);
             self.clear_autoroute_info(item.id);
+            self.communication.observers.notify_new(&item);
 
             if let Some(nets) = changed_nets.as_deref_mut() {
                 nets.extend(item.net_numbers.iter().copied());
@@ -626,13 +629,10 @@ impl BasicBoard {
     pub fn connect_to_trace(
         &mut self,
         from_point: IntPoint,
-        to_trace_id: i32,
+        to_trace_item: &Item,
         pen_half_width: i32,
         clearance_class: i32,
     ) -> bool {
-        let Some(to_trace_item) = self.item(to_trace_id).cloned() else {
-            return false;
-        };
         let Some(to_trace) = to_trace_item.trace() else {
             return false;
         };
@@ -724,6 +724,7 @@ impl BasicBoard {
         }
 
         self.search_tree_manager_insert(id);
+        self.notify_changed(id);
 
         let new_center = old_center.translate_by(vector);
         let add_corner = match self.rules.trace_angle_restriction() {
@@ -780,6 +781,7 @@ impl BasicBoard {
 
         self.change_trace_entries(id, &new_polyline, keep_at_start_count, keep_at_end_count);
         self.set_trace_polyline(id, new_polyline);
+        self.notify_changed(id);
 
         let clip_shape = self.changed_area.as_ref().map(|a| a.area(trace.layer));
         self.normalize_trace(id, clip_shape.as_ref());

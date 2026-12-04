@@ -409,10 +409,12 @@ fn opt_plane_or_fanout_via(
         trace_pull_tight_accuracy,
     );
 
-    if new_via_location == check_corner {
+    if new_via_location == check_corner
+        && let Some(moved_via) = board.item(via.id).cloned()
+    {
         opt_plane_or_fanout_via(
             board,
-            via,
+            &moved_via,
             trace_pull_tight_accuracy,
             max_recursion_depth - 1,
         );

@@ -1072,6 +1072,7 @@ impl ShapeSearchTree {
         let exact_copper = board.rules.is_exact_copper();
         let mut query_copper: Option<Option<ExactCopper>> =
             exact_shape.and_then(|s| ExactCopper::of(s, 0.0)).map(Some);
+        let query_is_copper = query_copper.is_some();
         let mut current_half_clearance = 0;
         let mut current_offset_shape = shape.clone();
         let mut current_offset_octagon = current_offset_shape.bounding_octagon();
@@ -1111,11 +1112,14 @@ impl ShapeSearchTree {
                 && current_offset_shape.intersects_tile(&tmp_offset_shape)
                 && !(exact_copper
                     && self.copper_apart(
-                        board,
                         shape,
                         &mut query_copper,
-                        item,
-                        shape_index,
+                        self.entry_copper(
+                            board,
+                            item,
+                            shape_index,
+                            query_is_copper.then_some(tmp_shape),
+                        ),
                         entry.clearance,
                     ))
             {
@@ -1127,20 +1131,26 @@ impl ShapeSearchTree {
         }
     }
 
-    fn copper_apart(
+    fn entry_copper(
         &self,
         board: &BasicBoard,
-        query_shape: &TileShape,
-        query_copper: &mut Option<Option<ExactCopper>>,
         entry_item: &Item,
         entry_index: usize,
+        copper_query_tile: Option<&TileShape>,
+    ) -> Option<ExactCopper> {
+        self.exact_copper_of(board, entry_item, entry_index)
+            .or_else(|| copper_query_tile.and_then(|tile| ExactCopper::of_tile(tile, 0.0)))
+    }
+
+    fn copper_apart(
+        &self,
+        query_shape: &TileShape,
+        query_copper: &mut Option<Option<ExactCopper>>,
+        entry: Option<ExactCopper>,
         clearance: i32,
     ) -> bool {
-        let Some(entry) = self.exact_copper_of(board, entry_item, entry_index) else {
-            return false;
-        };
         let query = query_copper.get_or_insert_with(|| ExactCopper::of_tile(query_shape, 0.0));
-        let Some(query) = query else {
+        let (Some(query), Some(entry)) = (query, entry) else {
             return false;
         };
 
