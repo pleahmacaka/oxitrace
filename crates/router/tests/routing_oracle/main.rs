@@ -23,25 +23,41 @@ fn workspace_root() -> PathBuf {
 
 #[derive(Clone, Copy)]
 struct Mode {
-    oracle: &'static str,
+    oracles: &'static [&'static str],
+    board_root: &'static str,
     optimizer: bool,
+    fanout: bool,
 }
 
 const AUTOROUTE: Mode = Mode {
-    oracle: "oracle/autoroute",
+    oracles: &["oracle/autoroute"],
+    board_root: "oracle/autoroute",
     optimizer: false,
+    fanout: false,
 };
 
 const OPTIMIZER: Mode = Mode {
-    oracle: "oracle/optimizer",
+    oracles: &["oracle/optimizer"],
+    board_root: "oracle/optimizer",
     optimizer: true,
+    fanout: false,
+};
+
+const FULL: Mode = Mode {
+    oracles: &["oracle/fixtures", "oracle/examples"],
+    board_root: "oracle",
+    optimizer: true,
+    fanout: true,
 };
 
 struct Case {
     mode: Mode,
+    manifest: PathBuf,
     board: String,
     java_seconds: f64,
     java_incomplete: i64,
+    optimizer: bool,
+    fanout: bool,
 }
 
 fn collect_cases(mode: Mode, dir: &Path, root: &Path, limit: f64, out: &mut Vec<Case>) {
@@ -72,16 +88,27 @@ fn collect_cases(mode: Mode, dir: &Path, root: &Path, limit: f64, out: &mut Vec<
         let autoroute_seconds = manifest["phases"]["autorouter"]["duration_seconds"]
             .as_f64()
             .unwrap_or(f64::INFINITY);
-        let java_seconds = autoroute_seconds + phase_seconds("optimizer");
+        let java_seconds = phase_seconds("fanout") + autoroute_seconds + phase_seconds("optimizer");
+        let budgeted_seconds = if mode.fanout {
+            java_seconds
+        } else {
+            autoroute_seconds
+        };
 
-        if manifest["final_state"] != "COMPLETED" || autoroute_seconds > limit {
+        if manifest["final_state"] != "COMPLETED" || budgeted_seconds > limit {
             continue;
         }
 
+        let enabled = |section: &str, default: bool| {
+            manifest["settings_snapshot"][section]["enabled"]
+                .as_bool()
+                .unwrap_or(default)
+        };
         let relative = path.strip_prefix(root).expect("manifest below root");
 
         out.push(Case {
             mode,
+            manifest: path.clone(),
             board: relative
                 .with_extension("")
                 .to_string_lossy()
@@ -90,6 +117,8 @@ fn collect_cases(mode: Mode, dir: &Path, root: &Path, limit: f64, out: &mut Vec<
             java_incomplete: manifest["board_statistics"]["connections"]["incomplete_count"]
                 .as_i64()
                 .unwrap_or(-1),
+            optimizer: enabled("optimizer", mode.optimizer),
+            fanout: enabled("fanout", mode.fanout),
         });
     }
 }
@@ -173,22 +202,23 @@ fn route_case(case: &Case) -> Result<(bool, i64), String> {
     }
 
     settings.deterministic = true;
-    settings.optimizer_enabled = case.mode.optimizer;
+    settings.optimizer_enabled = case.optimizer;
+    settings.fanout_enabled = case.fanout;
     prepare_loaded_board(&mut board, &mut settings);
     route_board(&mut board, &settings);
 
     let ses = write_ses(&board, &parser, &design_name).map_err(|e| e.to_string())?;
-    let expected = std::fs::read(
-        workspace_root()
-            .join(case.mode.oracle)
-            .join(format!("{}.ses", case.board)),
-    )
-    .map_err(|e| e.to_string())?;
+    let expected = std::fs::read(case.manifest.with_extension("ses")).map_err(|e| e.to_string())?;
 
     if ses != expected {
         let dump = workspace_root()
             .join("target/routing-oracle-actual")
-            .join(case.mode.oracle.trim_start_matches("oracle/"))
+            .join(
+                case.mode
+                    .board_root
+                    .trim_start_matches("oracle")
+                    .trim_start_matches('/'),
+            )
             .join(format!("{}.ses", case.board));
         std::fs::create_dir_all(dump.parent().expect("dump parent")).expect("dump directory");
         std::fs::write(&dump, &ses).expect("dump written");
@@ -232,6 +262,11 @@ fn optimizer_matches_java_oracle() {
     check_mode(OPTIMIZER);
 }
 
+#[test]
+fn full_pipeline_matches_java_oracle() {
+    check_mode(FULL);
+}
+
 fn check_mode(mode: Mode) {
     let full_set = std::env::var_os(FULL_SET_VARIABLE).is_some();
     let limit = if full_set {
@@ -239,10 +274,20 @@ fn check_mode(mode: Mode) {
     } else {
         QUICK_JAVA_SECONDS
     };
-    let root = workspace_root().join(mode.oracle);
     let mut cases = Vec::new();
-    collect_cases(mode, &root, &root, limit, &mut cases);
-    assert!(!cases.is_empty(), "no routed boards in {}", root.display());
+
+    for oracle in mode.oracles {
+        let root = workspace_root().join(oracle);
+        collect_cases(
+            mode,
+            &root,
+            &workspace_root().join(mode.board_root),
+            limit,
+            &mut cases,
+        );
+    }
+
+    assert!(!cases.is_empty(), "no routed boards in {:?}", mode.oracles);
 
     let next = AtomicUsize::new(0);
     let outcomes = Mutex::new(Vec::new());

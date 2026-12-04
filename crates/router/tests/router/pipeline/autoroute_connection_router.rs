@@ -19,9 +19,10 @@ fn load_prepared_board(path: &str) -> (BasicBoard, RouterSettings) {
     };
     let mut board = *board;
     let mut settings = RouterSettings::default();
+    assert!(settings.fanout_enabled && settings.optimizer_enabled);
+    settings.fanout_enabled = false;
+    settings.optimizer_enabled = false;
     prepare_loaded_board(&mut board, &mut settings);
-
-    assert!(!settings.fanout_enabled && !settings.optimizer_enabled);
     assert_eq!(settings.layer_count(), board.layer_count() as usize);
 
     (board, settings)
