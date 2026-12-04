@@ -3,6 +3,7 @@
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::ItemKind;
 pub use oxitrace_board::optimize::ExpansionCostFactor;
+use oxitrace_board::optimize::trace_shover::ShoveDepths;
 use oxitrace_board::structure::Unit;
 use oxitrace_geometry::Point;
 
@@ -98,7 +99,7 @@ fn has_smd_pin(board: &BasicBoard, net_number: i32) -> bool {
 
 impl AutorouteControl {
     pub fn new(board: &BasicBoard, net_number: i32, settings: RouterSettings) -> AutorouteControl {
-        let trace_costs = settings.trace_costs.clone();
+        let trace_costs = settings.trace_costs();
         let via_costs = settings.via_costs;
 
         AutorouteControl::with_costs(board, net_number, settings, via_costs, trace_costs)
@@ -112,8 +113,8 @@ impl AutorouteControl {
         trace_costs: Vec<ExpansionCostFactor>,
     ) -> AutorouteControl {
         let layer_count = board.layer_count().max(0) as usize;
-        let via_in_pad = settings.via_in_pad;
-        let via_touching_pad = settings.via_touching_pad;
+        let via_in_pad = settings.via_in_pad == Some(true);
+        let via_touching_pad = settings.via_touching_pad == Some(true);
         let fanout_via_pad_gap = settings.fanout_via_pad_gap.map_or(0.0, |gap| gap.max(0.0));
         let centre_of_gravity_via_candidate = settings.via_centre_of_gravity.unwrap_or(!via_in_pad);
         let bend_costs = (0..layer_count).map(|i| settings.bend_cost(i)).collect();
@@ -172,6 +173,14 @@ impl AutorouteControl {
         control.init_net(net_number, board, via_costs);
 
         control
+    }
+
+    pub fn shove_depths(&self) -> ShoveDepths {
+        ShoveDepths::new(
+            self.max_shove_trace_recursion_depth,
+            self.max_shove_via_recursion_depth,
+        )
+        .with_spring_over(self.max_spring_over_recursion_depth)
     }
 
     pub fn via_attach_allowed(&self, via_attach_smd_allowed: bool) -> bool {
@@ -349,7 +358,7 @@ impl AutorouteControl {
             .get(net_number)
             .is_some_and(|net| net.is_routed_first(&board.rules));
         let signal_cost = if routed_first {
-            self.settings.priority_via_costs
+            self.settings.priority_via_costs()
         } else {
             self.settings.via_costs
         };

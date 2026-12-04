@@ -4,10 +4,11 @@ use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind};
 use oxitrace_geometry::{FloatLine, Line, LineSegment, PolylineShapeOps, Side};
 
-use super::board_ops::{ShoveDepth, TraceRule};
 use super::maze_list_element::MazeListElement;
 use super::maze_search_engine::MazeSearchEngine;
 use crate::expansion::{DoorId, ExpandableObject, RoomId};
+use oxitrace_board::facade::TraceSegmentCheck;
+use oxitrace_board::optimize::trace_shover::{self, ShoveDepths, ShoveTarget};
 
 #[derive(Clone, Copy, Debug)]
 pub struct DoorSection {
@@ -181,17 +182,23 @@ pub fn check_shove_trace_line(
     };
 
     let net_numbers = [ctrl.net_number];
-    let rule = TraceRule {
+    let trace_half_width = ctrl.trace_half_width[layer_index];
+    let target = ShoveTarget {
         layer: trace_layer,
-        half_width: ctrl.trace_half_width[layer_index],
         net_numbers: &net_numbers,
         clearance_class: ctrl.trace_clearance_class_index,
     };
     let mut shove_line_segment = shove_line_segment;
-    let mut shove_width =
-        search
-            .ops
-            .check_trace_segment(search.board, &shove_line_segment, &rule, true);
+    let mut shove_width = search.board.check_trace_segment(
+        &shove_line_segment,
+        TraceSegmentCheck {
+            layer: trace_layer,
+            net_numbers: &net_numbers,
+            trace_half_width,
+            clearance_class: ctrl.trace_clearance_class_index,
+            only_not_shovable_obstacles: true,
+        },
+    );
     let mut segment_shortened = false;
 
     if shove_width < f64::from(i32::MAX) {
@@ -213,17 +220,16 @@ pub fn check_shove_trace_line(
     let segment_is_point = from_corner.distance_square(to_corner) < 0.1;
 
     if !segment_is_point {
-        let depth = ShoveDepth {
-            trace: ctrl.max_shove_trace_recursion_depth,
-            via: ctrl.max_shove_via_recursion_depth,
-            spring_over: ctrl.max_spring_over_recursion_depth,
-        };
-        shove_width = search.ops.trace_shover_check(
+        shove_width = trace_shover::check_shove_trace_line(
             search.board,
             &shove_line_segment,
             shove_to_the_left,
-            &rule,
-            depth,
+            target,
+            trace_half_width,
+            ShoveDepths::new(
+                ctrl.max_shove_trace_recursion_depth,
+                ctrl.max_shove_via_recursion_depth,
+            ),
         );
 
         if shove_width <= 0.0 {

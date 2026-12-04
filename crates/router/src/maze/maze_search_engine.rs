@@ -2,22 +2,21 @@
 
 use std::collections::{BTreeSet, HashSet};
 
+use oxitrace_board::datastructures::TimeBudget;
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{ItemKind, ItemSet};
+use oxitrace_board::optimize::trace_shover::ShoveTarget;
 use oxitrace_board::searchtree::ShapeSearchTree;
 use oxitrace_board::structure::{AngleRestriction, Unit};
-use oxitrace_geometry::{FloatLine, FloatPoint, Polyline, PolylineShapeOps, TileShape};
+use oxitrace_geometry::{FloatLine, FloatPoint, Polyline, PolylineShapeOps, Simplex, TileShape};
 
 use super::autoroute_control::AutorouteControl;
 use super::autoroute_engine::{AutorouteEngine, TRACE_WIDTH_TOLERANCE};
-use super::board_ops::{
-    MazeBoardOps, ShoveDepth, TraceRule, connectable_items, pick_conduction_items,
-};
+use super::board_ops::{connectable_items, pick_conduction_items};
 use super::destination_distance::DestinationDistance;
 use super::maze_list_element::MazeListElement;
 use super::maze_search_element::Adjustment;
 use super::maze_trace_shover::check_shove_trace_line;
-use crate::budget::RouteBudget;
 use crate::connectable::{is_connectable, trace_connection_shape};
 use crate::expansion::{DoorId, ExpandableObject, RoomId, TargetDoorId};
 use crate::failure_reason::{FailureContext, FailureReason, FailureType};
@@ -35,8 +34,7 @@ pub struct MazeSearchEngine<'a> {
     pub engine: &'a mut AutorouteEngine,
     pub board: &'a mut BasicBoard,
     pub ctrl: &'a AutorouteControl,
-    pub(super) ops: &'a dyn MazeBoardOps,
-    budget: &'a mut dyn RouteBudget,
+    budget: &'a dyn TimeBudget,
     pub(super) expansion_list: BTreeSet<MazeListElement>,
     pub(super) destination_distance: DestinationDistance,
     pub(super) random_generator: JavaRandom,
@@ -94,14 +92,12 @@ impl<'a> MazeSearchEngine<'a> {
         engine: &'a mut AutorouteEngine,
         board: &'a mut BasicBoard,
         ctrl: &'a AutorouteControl,
-        ops: &'a dyn MazeBoardOps,
-        budget: &'a mut dyn RouteBudget,
+        budget: &'a dyn TimeBudget,
     ) -> MazeSearchEngine<'a> {
         let mut result = MazeSearchEngine {
             engine,
             board,
             ctrl,
-            ops,
             budget,
             expansion_list: BTreeSet::new(),
             destination_distance: DestinationDistance::new(
@@ -276,7 +272,7 @@ impl<'a> MazeSearchEngine<'a> {
     }
 
     fn stop_requested(&mut self, message: impl FnOnce(i32) -> String) -> bool {
-        if !self.budget.is_stop_requested() {
+        if !self.budget.limit_exceeded() {
             return false;
         }
 
@@ -569,16 +565,11 @@ impl<'a> MazeSearchEngine<'a> {
         {
             let item_id = self.engine.target_doors[door].item_id;
 
-            if self.board.item(item_id).is_some_and(|item| item.is_pin()) {
-                let neckdown_half_width = f64::from(self.ops.pin_trace_neckdown_half_width(
-                    self.board,
-                    item_id,
-                    layer_index,
-                ));
-
-                if neckdown_half_width > 0.0 {
-                    half_width = half_width.min(neckdown_half_width);
-                }
+            if let Some(neckdown_half_width) =
+                pin_neckdown_half_width(self.board, item_id, layer_index).map(f64::from)
+                && neckdown_half_width > 0.0
+            {
+                half_width = half_width.min(neckdown_half_width);
             }
         }
 
@@ -778,22 +769,18 @@ impl<'a> MazeSearchEngine<'a> {
                     continue;
                 };
                 let net_numbers = [ctrl.net_number];
-                let rule = TraceRule {
+                let target = ShoveTarget {
                     layer: next_room_layer,
-                    half_width: ctrl.trace_half_width[next_room_layer as usize],
                     net_numbers: &net_numbers,
                     clearance_class: ctrl.trace_clearance_class_index,
                 };
-                let depth = ShoveDepth {
-                    trace: ctrl.max_shove_trace_recursion_depth,
-                    via: ctrl.max_shove_via_recursion_depth,
-                    spring_over: ctrl.max_spring_over_recursion_depth,
-                };
 
-                if !self
-                    .ops
-                    .check_forced_trace_polyline(self.board, &check_polyline, &rule, depth)
-                {
+                if !self.board.check_forced_trace_polyline(
+                    &check_polyline,
+                    ctrl.trace_half_width[next_room_layer as usize],
+                    target,
+                    ctrl.shove_depths(),
+                ) {
                     continue;
                 }
             }
@@ -1015,8 +1002,7 @@ impl<'a> MazeSearchEngine<'a> {
         }
 
         for (pin, trace) in reductions {
-            self.ops
-                .reduce_trace_shape_at_tie_pin(self.board, self.engine.tree_index, pin, trace);
+            reduce_trace_shape_at_tie_pin(self.board, self.engine.tree_index, pin, trace);
         }
     }
 
@@ -1354,14 +1340,81 @@ impl<'a> MazeSearchEngine<'a> {
         for &door in self.engine.rooms[room].target_doors() {
             let item_id = self.engine.target_doors[door].item_id;
 
-            if self.board.item(item_id).is_some_and(|item| item.is_pin()) {
-                return f64::from(
-                    self.ops
-                        .pin_trace_neckdown_half_width(self.board, item_id, layer),
-                );
+            if let Some(half_width) = pin_neckdown_half_width(self.board, item_id, layer) {
+                return f64::from(half_width);
             }
         }
 
         0.0
     }
+}
+
+pub(super) fn pin_neckdown_half_width(board: &BasicBoard, item_id: i32, layer: i32) -> Option<i32> {
+    let item = board.item(item_id)?;
+
+    match &item.kind {
+        ItemKind::Pin(pin) => Some(pin.trace_neckdown_half_width(item, board, layer)),
+        _ => None,
+    }
+}
+
+fn reduce_trace_shape_at_tie_pin(
+    board: &mut BasicBoard,
+    tree_index: usize,
+    tie_pin: i32,
+    trace: i32,
+) {
+    let (Some(pin), Some(trace_item)) = (board.item(tie_pin).cloned(), board.item(trace).cloned())
+    else {
+        return;
+    };
+    let Some(polyline_trace) = trace_item.trace() else {
+        return;
+    };
+    let tree = &board.search_tree_manager.trees()[tree_index];
+    let layer = polyline_trace.layer;
+    let first_layer = pin.first_layer(board);
+
+    if layer < first_layer || layer > pin.last_layer(board) {
+        return;
+    }
+
+    let Some(pin_shape) = tree.tree_shape(board, &pin, (layer - first_layer) as usize) else {
+        return;
+    };
+    let Some(pin_center) = pin.drill_center_point(board) else {
+        return;
+    };
+    let polyline = &polyline_trace.polyline;
+    let corner_count = polyline.corner_count();
+    let (trace_shape_no, compare_corner) = if polyline.first_corner() == pin_center {
+        (0, polyline.corner_approx(1))
+    } else if polyline.last_corner() == pin_center {
+        (corner_count - 2, polyline.corner_approx(corner_count - 2))
+    } else {
+        return;
+    };
+    let Some(trace_shape) = tree.tree_shape(board, &trace_item, trace_shape_no) else {
+        return;
+    };
+
+    if trace_shape.intersection(&pin_shape).dimension() < 2 {
+        return;
+    }
+
+    let mut new_trace_shape: Option<TileShape> = None;
+
+    for piece in trace_shape.cutout(&pin_shape) {
+        if piece.dimension() == 2
+            && (new_trace_shape.is_none() || piece.contains_float(compare_corner))
+        {
+            new_trace_shape = Some(piece);
+        }
+    }
+
+    board.search_tree_manager.trees_mut()[tree_index].change_item_shape(
+        trace,
+        trace_shape_no,
+        new_trace_shape.unwrap_or(TileShape::Simplex(Simplex::empty())),
+    );
 }

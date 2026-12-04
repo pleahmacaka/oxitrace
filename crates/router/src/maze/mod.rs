@@ -10,8 +10,10 @@ pub mod maze_search_engine;
 pub mod maze_trace_shover;
 
 pub use autoroute_control::{AutorouteControl, ExpansionCostFactor, ViaMask};
-pub use autoroute_engine::{AutorouteEngine, TRACE_WIDTH_TOLERANCE};
-pub use board_ops::{CheckDrillResult, MazeBoardOps, ShoveDepth, TraceRule, ViaLayerCheck};
+pub use autoroute_engine::{
+    AutorouteDatabase, AutorouteEngine, ConnectionRequest, TRACE_WIDTH_TOLERANCE, rip_connections,
+};
+pub use board_ops::{connectable_items, pick_conduction_items};
 pub use destination_distance::DestinationDistance;
 pub use maze_list_element::MazeListElement;
 pub use maze_search_element::{Adjustment, MazeSearchElement};

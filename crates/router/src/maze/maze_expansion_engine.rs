@@ -3,12 +3,15 @@
 use oxitrace_board::items::ItemKind;
 use oxitrace_geometry::{FloatLine, Point, TileShape};
 
-use super::board_ops::{CheckDrillResult, TraceRule, ViaLayerCheck};
 use super::maze_list_element::MazeListElement;
 use super::maze_search_engine::{MazeSearchEngine, middle};
 use crate::drill::{DrillId, DrillPageId, ExpansionDrill};
 use crate::expansion::ExpandableObject;
+use oxitrace_board::actions::forced_pad_router::CheckDrillResult;
+use oxitrace_board::actions::forced_via_inserter::{self, ViaLayerCheck};
 use oxitrace_board::library::ConvexShape;
+use oxitrace_board::optimize::trace_shover::ShoveDepths;
+use oxitrace_board::rules::hole_spacing;
 
 impl MazeSearchEngine<'_> {
     pub(super) fn via_drill_info(&mut self, via_id: i32) -> Option<DrillId> {
@@ -75,10 +78,11 @@ impl MazeSearchEngine<'_> {
         {
             let item_id = self.engine.target_doors[door].item_id;
 
-            if self.board.item(item_id).is_some_and(|item| item.is_pin())
-                && let Some(exit_corner) = self.ops.pin_nearest_trace_exit_corner(
+            if let Some(item) = self.board.item(item_id)
+                && let ItemKind::Pin(pin) = &item.kind
+                && let Some(exit_corner) = pin.nearest_trace_exit_corner(
+                    item,
                     self.board,
-                    item_id,
                     location.to_float(),
                     trace_half_width,
                     layer,
@@ -366,7 +370,7 @@ impl MazeSearchEngine<'_> {
     }
 
     fn check_drill_layer(
-        &self,
+        &mut self,
         drill: &ExpansionDrill,
         layer: i32,
         net_numbers: &[i32],
@@ -389,25 +393,31 @@ impl MazeSearchEngine<'_> {
     }
 
     fn check_layer_with_any_matching_via(
-        &self,
+        &mut self,
         location: &Point,
         layer: i32,
         room_shape: &TileShape,
         net_numbers: &[i32],
     ) -> CheckDrillResult {
         let ctrl = self.ctrl;
-        let rules = &self.board.rules;
-        let via_rule = rules.via_rules.get(ctrl.via_rule);
+        let vias = self
+            .board
+            .rules
+            .via_rules
+            .get(ctrl.via_rule)
+            .vias()
+            .to_vec();
         let mut drillable_with_attach_smd = false;
 
-        for &via in via_rule.vias() {
-            let via_info = rules.via_infos.get(via);
+        for via in vias {
+            let via_info = self.board.rules.via_infos.get(via).clone();
             let Some(padstack) = self
                 .board
                 .library
                 .padstacks
                 .as_ref()
                 .and_then(|padstacks| padstacks.get(via_info.padstack()))
+                .cloned()
             else {
                 continue;
             };
@@ -416,19 +426,16 @@ impl MazeSearchEngine<'_> {
                 continue;
             }
 
-            if !self
-                .ops
-                .hole_spacing_clear(self.board, via_info.padstack(), location)
-            {
+            if !hole_spacing::clear(self.board, &padstack, location, None, None) {
                 continue;
             }
 
             let via_hole_allowed = !ctrl.via_touching_pad
                 || ctrl.via_in_pad
                 || via_info.attach_smd_allowed()
-                || !self.ops.hole_in_smd_pad(
+                || !forced_via_inserter::hole_in_smd_pad(
                     self.board,
-                    via_info.padstack(),
+                    &padstack,
                     location,
                     net_numbers,
                 );
@@ -442,22 +449,17 @@ impl MazeSearchEngine<'_> {
             let trace_half_width = ctrl.trace_half_width[layer as usize];
             let check = ViaLayerCheck {
                 via_radius: via_radius.max(f64::from(trace_half_width)),
-                via_clearance_class: via_info.clearance_class_index(),
+                clearance_class: via_info.clearance_class_index(),
                 attach_smd_allowed: ctrl.via_attach_allowed(via_info.attach_smd_allowed()),
                 room_shape,
                 location,
-                trace: TraceRule {
-                    layer,
-                    half_width: trace_half_width,
-                    net_numbers,
-                    clearance_class: ctrl.trace_clearance_class_index,
-                },
-                max_shove_trace_recursion_depth: ctrl.max_shove_trace_recursion_depth,
-                max_shove_via_recursion_depth: 0,
-                round_via: matches!(via_shape, Some(ConvexShape::Circle(_))),
+                trace_half_width,
+                trace_clearance_class: ctrl.trace_clearance_class_index,
+                circular_copper: matches!(via_shape, Some(ConvexShape::Circle(_))),
             };
+            let depths = ShoveDepths::new(ctrl.max_shove_trace_recursion_depth, 0);
 
-            match self.ops.forced_via_check_layer(self.board, &check) {
+            match forced_via_inserter::check_layer(self.board, check, layer, net_numbers, depths) {
                 CheckDrillResult::Drillable => return CheckDrillResult::Drillable,
                 CheckDrillResult::DrillableWithAttachSmd => drillable_with_attach_smd = true,
                 CheckDrillResult::NotDrillable => {}

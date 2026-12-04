@@ -1,39 +1,363 @@
-// ported from: settings/RouterSettings.java
+// ported from: settings/RouterSettings.java, settings/AutorouterSettings.java, settings/FanoutSettings.java, settings/RoutingCostSettings.java, settings/LayerSettings.java
+
+use oxitrace_board::facade::BasicBoard;
 
 use crate::maze::ExpansionCostFactor;
 
-#[derive(Clone, Debug)]
+pub const DEFAULT_COPPER_TO_EDGE_CLEARANCE_UM: f64 = 250.0;
+
+const MIN_BEND_COST: f64 = 0.0;
+
+const MAX_BEND_COST: f64 = 9.9;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LayerSettings {
+    pub routable: Option<bool>,
+    pub bend_cost: Option<f64>,
+    pub preferred_direction_horizontal: Option<bool>,
+    pub preferred_direction_trace_cost: Option<f64>,
+    pub undesired_direction_trace_cost: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct RouterSettings {
-    pub trace_costs: Vec<ExpansionCostFactor>,
-    pub vias_allowed: bool,
-    pub via_costs: i32,
-    pub plane_via_costs: i32,
-    pub priority_via_costs: i32,
-    pub bend_costs: Vec<f64>,
-    pub layer_active: Vec<bool>,
-    pub automatic_neckdown: bool,
-    pub neck_width_um: f64,
-    pub via_in_pad: bool,
-    pub via_touching_pad: bool,
-    pub fanout_via_pad_gap: Option<f64>,
-    pub via_centre_of_gravity: Option<bool>,
+    pub enabled: bool,
+    pub max_passes: i32,
+    pub stagnation_pass_limit: i32,
+    pub start_necked: bool,
+    pub priority_via_costs: Option<i32>,
     pub smd_net_via_cost_factor: Option<f64>,
-    pub start_ripup_costs: Option<i32>,
+    pub via_in_pad: Option<bool>,
+    pub via_touching_pad: Option<bool>,
+    pub via_centre_of_gravity: Option<bool>,
+    pub fanout_via_pad_gap: Option<f64>,
+    pub fanout_enabled: bool,
+    pub fanout_max_passes: i32,
     pub fanout_min_escape_length_mm: Option<f64>,
     pub fanout_max_escape_length_mm: Option<f64>,
+    pub optimizer_enabled: bool,
+    pub optimizer_max_passes: i32,
+    pub via_costs: i32,
+    pub plane_via_costs: i32,
+    pub start_ripup_costs: i32,
+    pub default_preferred_direction_trace_cost: f64,
+    pub default_undesired_direction_trace_cost: f64,
+    pub default_bend_cost: f64,
+    pub preferred_direction_trace_cost: Vec<f64>,
+    pub undesired_direction_trace_cost: Vec<f64>,
+    pub layers: Vec<LayerSettings>,
+    pub board_specific_trace_costs_applied: bool,
+    pub copper_to_edge_clearance_um: Option<f64>,
+    pub hole_clearance_um: Option<f64>,
+    pub hole_to_hole_um: Option<f64>,
+    pub clearance_tolerance_um: Option<f64>,
+    pub plane_nets: Vec<String>,
+    pub plane_as_obstacle: Option<bool>,
+    pub neck_width_um: f64,
+    pub exact_copper: Option<bool>,
+    pub strict_drc: bool,
+    pub trace_pull_tight_accuracy: i32,
+    pub vias_allowed: bool,
+    pub automatic_neckdown: bool,
+    pub job_timeout_seconds: u64,
+}
+
+impl Default for RouterSettings {
+    fn default() -> RouterSettings {
+        RouterSettings {
+            enabled: true,
+            max_passes: 0,
+            stagnation_pass_limit: 10,
+            start_necked: true,
+            priority_via_costs: None,
+            smd_net_via_cost_factor: Some(0.1),
+            via_in_pad: None,
+            via_touching_pad: None,
+            via_centre_of_gravity: None,
+            fanout_via_pad_gap: Some(0.0),
+            fanout_enabled: false,
+            fanout_max_passes: 20,
+            fanout_min_escape_length_mm: Some(2.5),
+            fanout_max_escape_length_mm: Some(4.5),
+            optimizer_enabled: false,
+            optimizer_max_passes: 100,
+            via_costs: 50,
+            plane_via_costs: 5,
+            start_ripup_costs: 100,
+            default_preferred_direction_trace_cost: 1.0,
+            default_undesired_direction_trace_cost: 1.0,
+            default_bend_cost: 0.0,
+            preferred_direction_trace_cost: Vec::new(),
+            undesired_direction_trace_cost: Vec::new(),
+            layers: Vec::new(),
+            board_specific_trace_costs_applied: false,
+            copper_to_edge_clearance_um: Some(DEFAULT_COPPER_TO_EDGE_CLEARANCE_UM),
+            hole_clearance_um: Some(0.0),
+            hole_to_hole_um: Some(250.0),
+            clearance_tolerance_um: Some(1.0),
+            plane_nets: Vec::new(),
+            plane_as_obstacle: Some(false),
+            neck_width_um: 0.0,
+            exact_copper: Some(true),
+            strict_drc: false,
+            trace_pull_tight_accuracy: 500,
+            vias_allowed: true,
+            automatic_neckdown: true,
+            job_timeout_seconds: 30 * 60,
+        }
+    }
 }
 
 impl RouterSettings {
-    pub fn bend_cost(&self, layer: usize) -> f64 {
-        self.bend_costs.get(layer).copied().unwrap_or(0.0)
+    pub fn for_board(board: &BasicBoard) -> RouterSettings {
+        let mut settings = RouterSettings::default();
+        settings.set_layer_count(board.layer_count().max(0) as usize);
+        settings.apply_board_specific_optimizations(board);
+
+        settings
+    }
+
+    pub fn layer_count(&self) -> usize {
+        self.layers.len()
+    }
+
+    pub fn set_layer_count(&mut self, layer_count: usize) {
+        if self.layers.len() == layer_count {
+            return;
+        }
+
+        self.board_specific_trace_costs_applied = false;
+        self.layers = vec![
+            LayerSettings {
+                routable: Some(true),
+                ..LayerSettings::default()
+            };
+            layer_count
+        ];
+        self.preferred_direction_trace_cost = vec![1.0; layer_count];
+        self.undesired_direction_trace_cost = vec![1.0; layer_count];
+    }
+
+    pub fn apply_board_specific_optimizations(&mut self, board: &BasicBoard) {
+        let horizontal_width = f64::from(board.bounding_box.width());
+        let vertical_width = f64::from(board.bounding_box.height());
+        let layer_count = board.layer_count().max(0) as usize;
+        let horizontal_add_costs = 0.1 * (10.0 * horizontal_width / vertical_width).round();
+        let vertical_add_costs = 0.1 * (10.0 * vertical_width / horizontal_width).round();
+
+        if self.layers.len() != layer_count {
+            self.board_specific_trace_costs_applied = false;
+            self.layers.resize_with(layer_count, LayerSettings::default);
+        }
+
+        for costs in [
+            &mut self.preferred_direction_trace_cost,
+            &mut self.undesired_direction_trace_cost,
+        ] {
+            if costs.len() != layer_count {
+                *costs = vec![0.0; layer_count];
+                self.board_specific_trace_costs_applied = false;
+            }
+        }
+
+        let mut current_preferred_horizontal = horizontal_width < vertical_width;
+        let initialize_trace_costs = !self.board_specific_trace_costs_applied;
+
+        for i in 0..layer_count {
+            let is_signal = board.layer_structure.layers[i].is_signal;
+
+            if is_signal {
+                current_preferred_horizontal = !current_preferred_horizontal;
+            }
+
+            let is_inner_layer = i > 0 && i < layer_count - 1;
+            let layer = &mut self.layers[i];
+
+            if !is_signal && is_inner_layer {
+                layer.routable = Some(false);
+            } else if layer.routable.is_none() {
+                layer.routable = Some(true);
+            }
+
+            layer.bend_cost.get_or_insert(self.default_bend_cost);
+            let preferred_horizontal = *layer
+                .preferred_direction_horizontal
+                .get_or_insert(current_preferred_horizontal);
+
+            if let Some(cost) = layer.preferred_direction_trace_cost {
+                self.preferred_direction_trace_cost[i] = cost;
+            } else if initialize_trace_costs {
+                self.preferred_direction_trace_cost[i] =
+                    self.default_preferred_direction_trace_cost;
+            }
+
+            if let Some(cost) = layer.undesired_direction_trace_cost {
+                self.undesired_direction_trace_cost[i] = cost;
+            } else if initialize_trace_costs {
+                self.undesired_direction_trace_cost[i] = self
+                    .default_undesired_direction_trace_cost
+                    + if preferred_horizontal {
+                        horizontal_add_costs
+                    } else {
+                        vertical_add_costs
+                    };
+            }
+        }
+
+        if !initialize_trace_costs {
+            return;
+        }
+
+        let signal_layer_count = board.layer_structure.signal_layer_count();
+
+        if signal_layer_count > 2 {
+            let outer_add_costs = 0.2 * signal_layer_count as f64;
+
+            for i in [0, layer_count - 1] {
+                if self.layers[i].preferred_direction_trace_cost.is_none() {
+                    self.preferred_direction_trace_cost[i] += outer_add_costs;
+                }
+
+                if self.layers[i].undesired_direction_trace_cost.is_none() {
+                    self.undesired_direction_trace_cost[i] += outer_add_costs;
+                }
+            }
+        }
+
+        self.board_specific_trace_costs_applied = true;
+    }
+
+    pub fn apply_net_class_exclusions(&self, board: &mut BasicBoard) {
+        let classes = &mut board.rules.net_classes;
+
+        for i in 0..classes.count() {
+            let id = classes.id_at(i);
+            classes.get_mut(id).is_routed_first = false;
+        }
+    }
+
+    pub fn priority_via_costs(&self) -> i32 {
+        self.priority_via_costs
+            .map_or(self.via_costs, |costs| costs.max(1))
+    }
+
+    pub fn set_via_costs(&mut self, value: i32) {
+        self.via_costs = value.max(1);
+    }
+
+    pub fn set_plane_via_costs(&mut self, value: i32) {
+        self.plane_via_costs = value.max(1);
+    }
+
+    pub fn set_start_ripup_costs(&mut self, value: i32) {
+        self.start_ripup_costs = value.max(1);
     }
 
     pub fn layer_active(&self, layer: usize) -> bool {
-        self.layer_active.get(layer).copied().unwrap_or(false)
+        self.layers
+            .get(layer)
+            .is_some_and(|l| l.routable.unwrap_or(true))
     }
 
-    pub fn start_ripup_costs(&self) -> i32 {
-        self.start_ripup_costs.unwrap_or(1)
+    pub fn set_layer_active(&mut self, layer: usize, value: bool) {
+        if let Some(l) = self.layers.get_mut(layer) {
+            l.routable = Some(value);
+        }
+    }
+
+    pub fn bend_cost(&self, layer: usize) -> f64 {
+        match self.layers.get(layer) {
+            None => 0.0,
+            Some(LayerSettings {
+                bend_cost: Some(cost),
+                ..
+            }) => *cost,
+            Some(_) => self.default_bend_cost.clamp(MIN_BEND_COST, MAX_BEND_COST),
+        }
+    }
+
+    pub fn preferred_direction_is_horizontal(&self, layer: usize) -> bool {
+        self.layers
+            .get(layer)
+            .is_some_and(|l| l.preferred_direction_horizontal.unwrap_or(layer % 2 == 1))
+    }
+
+    pub fn set_preferred_direction_is_horizontal(&mut self, layer: usize, value: bool) {
+        if let Some(l) = self.layers.get_mut(layer) {
+            l.preferred_direction_horizontal = Some(value);
+        }
+    }
+
+    pub fn preferred_direction_trace_costs(&self, layer: usize) -> f64 {
+        let Some(l) = self.layers.get(layer) else {
+            return 0.0;
+        };
+
+        l.preferred_direction_trace_cost
+            .or_else(|| self.preferred_direction_trace_cost.get(layer).copied())
+            .unwrap_or(1.0)
+    }
+
+    pub fn against_preferred_direction_trace_costs(&self, layer: usize) -> f64 {
+        let Some(l) = self.layers.get(layer) else {
+            return 0.0;
+        };
+
+        l.undesired_direction_trace_cost
+            .or_else(|| self.undesired_direction_trace_cost.get(layer).copied())
+            .unwrap_or(1.0)
+    }
+
+    pub fn set_preferred_direction_trace_costs(&mut self, layer: usize, value: f64) {
+        self.set_trace_costs(layer, value, true);
+    }
+
+    pub fn set_against_preferred_direction_trace_costs(&mut self, layer: usize, value: f64) {
+        self.set_trace_costs(layer, value, false);
+    }
+
+    fn set_trace_costs(&mut self, layer: usize, value: f64, preferred: bool) {
+        let layer_count = self.layer_count();
+
+        if layer >= layer_count {
+            return;
+        }
+
+        let value = value.max(0.1);
+        let (costs, slot) = if preferred {
+            (
+                &mut self.preferred_direction_trace_cost,
+                &mut self.layers[layer].preferred_direction_trace_cost,
+            )
+        } else {
+            (
+                &mut self.undesired_direction_trace_cost,
+                &mut self.layers[layer].undesired_direction_trace_cost,
+            )
+        };
+
+        if costs.len() != layer_count {
+            *costs = vec![0.0; layer_count];
+        }
+
+        costs[layer] = value;
+        *slot = Some(value);
+        self.board_specific_trace_costs_applied = true;
+    }
+
+    pub fn trace_costs(&self) -> Vec<ExpansionCostFactor> {
+        (0..self.preferred_direction_trace_cost.len())
+            .map(|i| {
+                let preferred = self.preferred_direction_trace_costs(i);
+                let against = self.against_preferred_direction_trace_costs(i);
+
+                if self.preferred_direction_is_horizontal(i) {
+                    ExpansionCostFactor::new(preferred, against)
+                } else {
+                    ExpansionCostFactor::new(against, preferred)
+                }
+            })
+            .collect()
     }
 
     pub fn fanout_min_escape_length_um(&self) -> f64 {
@@ -47,10 +371,6 @@ impl RouterSettings {
     }
 
     pub fn neck_width_um(&self) -> f64 {
-        if self.neck_width_um > 0.0 {
-            self.neck_width_um
-        } else {
-            0.0
-        }
+        self.neck_width_um.max(0.0)
     }
 }

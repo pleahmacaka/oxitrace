@@ -1,18 +1,26 @@
 // ported from: autoroute/maze/AutorouteEngine.java, board/facade/RoutingBoard.java
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
-use oxitrace_board::facade::BasicBoard;
+use oxitrace_board::datastructures::TimeBudget;
+use oxitrace_board::facade::{AutorouteHook, BasicBoard};
+use oxitrace_board::items::{ItemSet, StopConnectionOption};
 use oxitrace_board::searchtree::{ShapeSearchTree, TreeObject, TreeVariant};
 use oxitrace_geometry::{PolylineShapeOps, Simplex, TileShape};
 use slotmap::SlotMap;
 
+use crate::autoroute_attempt_result::{AutorouteAttemptResult, AutorouteAttemptState};
 use crate::drill::{DrillId, DrillPageArray, ExpansionDrill};
 use crate::expansion::{
     DoorId, ExpansionDoor, ExpansionRoom, FromRoom, RoomId, RoomKind, TargetDoorId,
     TargetItemExpansionDoor,
 };
+use crate::failure_reason::{FailureReason, FailureType};
 use crate::item_autoroute_info::ItemAutorouteInfo;
+use crate::maze::{AutorouteControl, MazeSearchEngine};
+use crate::path::{FoundConnectionInserter, FoundConnectionLocator};
 use crate::searchtree::{IncompleteRoomInput, IncompleteShape, complete_shape};
 
 pub const TRACE_WIDTH_TOLERANCE: i32 = 2;
@@ -576,5 +584,245 @@ impl AutorouteEngine {
         self.room_count = self.room_count.wrapping_add(1);
 
         self.room_count
+    }
+}
+
+fn describe_items(items: &ItemSet) -> String {
+    items
+        .values()
+        .map(|item| format!("{} #{}", item.class_name(), item.id))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn describe_connection(start_set: &ItemSet, dest_set: &ItemSet) -> String {
+    format!(
+        "{} and {}",
+        describe_items(start_set),
+        describe_items(dest_set)
+    )
+}
+
+fn is_disabled_signal_layer(board: &BasicBoard, ctrl: &AutorouteControl, layer: i32) -> bool {
+    !ctrl.layer_active[layer as usize] && board.layer_structure.layers[layer as usize].is_signal
+}
+
+pub fn rip_connections(
+    board: &mut BasicBoard,
+    ripped_items: &ItemSet,
+    remove_unconnected_vias: bool,
+) -> BTreeSet<i32> {
+    let stop_option = if remove_unconnected_vias {
+        StopConnectionOption::None
+    } else {
+        StopConnectionOption::FanoutVia
+    };
+    let mut ripped_connections = ItemSet::new();
+    let mut changed_nets = BTreeSet::new();
+
+    for item in ripped_items.values() {
+        ripped_connections.extend(item.connection_items(board, stop_option));
+        changed_nets.extend(item.net_numbers.iter().copied());
+    }
+
+    board.remove_items(&ripped_connections);
+
+    for &net in &changed_nets {
+        board.remove_trace_tails(net, stop_option);
+    }
+
+    changed_nets
+}
+
+#[derive(Clone, Copy)]
+pub struct ConnectionRequest<'a> {
+    pub start_set: &'a ItemSet,
+    pub dest_set: &'a ItemSet,
+    pub ctrl: &'a AutorouteControl,
+    pub budget: &'a dyn TimeBudget,
+}
+
+impl AutorouteEngine {
+    pub fn autoroute_connection(
+        engine: &RefCell<AutorouteEngine>,
+        board: &mut BasicBoard,
+        request: ConnectionRequest,
+        ripped_item_list: &mut ItemSet,
+        ripup_costs: Option<&mut HashMap<i32, i32>>,
+    ) -> AutorouteAttemptResult {
+        let ConnectionRequest {
+            start_set,
+            dest_set,
+            ctrl,
+            budget,
+        } = request;
+        let net = ctrl.net_number;
+        let (search_result, failure_reason, locator) = {
+            let mut engine = engine.borrow_mut();
+            let mut search =
+                MazeSearchEngine::create(start_set, dest_set, &mut engine, board, ctrl, budget);
+
+            if !search.is_initialized() {
+                let reason = search.failure_reason().cloned().unwrap_or_else(|| {
+                    FailureReason::new(
+                        FailureType::InitializationFailed,
+                        format!("Maze search initialization failed for net #{net}"),
+                    )
+                });
+
+                return AutorouteAttemptResult::failed(
+                    format!(
+                        "Failed to route connection between {}, because the maze search algorithm could not be initialized.",
+                        describe_connection(start_set, dest_set)
+                    ),
+                    reason,
+                );
+            }
+
+            let search_result = search.find_connection();
+            let failure_reason = search.failure_reason().cloned();
+            drop(search);
+            let locator = FoundConnectionLocator::get_instance(
+                search_result.as_ref(),
+                &mut engine,
+                board,
+                ctrl,
+                ripped_item_list,
+                ripup_costs,
+            );
+
+            if engine.maintain_database {
+                engine.reset_all_doors();
+            } else {
+                engine.clear(board);
+            }
+
+            (search_result, failure_reason, locator)
+        };
+
+        if search_result.is_none() {
+            let reason = failure_reason.unwrap_or_else(|| {
+                FailureReason::new(
+                    FailureType::UnexpectedException,
+                    "Maze search returned null without a recorded reason (possible internal error).",
+                )
+            });
+
+            return AutorouteAttemptResult::failed(
+                format!(
+                    "Failed to route connection between {}, because no connection was found between their nets.",
+                    describe_connection(start_set, dest_set)
+                ),
+                reason,
+            );
+        }
+
+        let Some(locator) = locator else {
+            return AutorouteAttemptResult::failed(
+                format!(
+                    "Failed to route connection between {}.",
+                    describe_connection(start_set, dest_set)
+                ),
+                FailureReason::new(
+                    FailureType::ConnectionInsertionFailed,
+                    "The maze search found a connection, but it could not be backtracked into board items.",
+                ),
+            );
+        };
+
+        if is_disabled_signal_layer(board, ctrl, locator.start_layer)
+            || is_disabled_signal_layer(board, ctrl, locator.target_layer)
+        {
+            return AutorouteAttemptResult::failed(
+                format!(
+                    "Failed to route connection between {}, because some of their layers are disabled.",
+                    describe_connection(start_set, dest_set)
+                ),
+                FailureReason::new(
+                    FailureType::LayerRestrictionConflict,
+                    "The connection endpoints lie on layers that are not active routing layers for this net (net-class layer restriction or non-signal plane layer).",
+                ),
+            );
+        }
+
+        rip_connections(board, ripped_item_list, ctrl.remove_unconnected_vias);
+
+        if !FoundConnectionInserter::get_instance(&locator, board, ctrl) {
+            return AutorouteAttemptResult::failed(
+                format!(
+                    "Failed to route connection between {}, because the new connection could not be inserted.",
+                    describe_connection(start_set, dest_set)
+                ),
+                FailureReason::new(
+                    FailureType::ConnectionInsertionFailed,
+                    "The found connection could not be inserted into the board.",
+                ),
+            );
+        }
+
+        AutorouteAttemptResult::new(AutorouteAttemptState::Routed)
+    }
+}
+
+impl AutorouteHook for AutorouteEngine {
+    fn additional_update_after_change(&mut self, board: &mut BasicBoard, item_id: i32) {
+        AutorouteEngine::additional_update_after_change(self, board, item_id);
+    }
+
+    fn clear_autoroute_info(&mut self, item_id: i32) {
+        self.clear_item_info(item_id);
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct AutorouteDatabase {
+    engine: Option<Rc<RefCell<AutorouteEngine>>>,
+}
+
+impl AutorouteDatabase {
+    pub fn init_autoroute(
+        &mut self,
+        board: &mut BasicBoard,
+        net_number: i32,
+        trace_clearance_class_index: i32,
+        retain_autoroute_database: bool,
+    ) -> Rc<RefCell<AutorouteEngine>> {
+        let reusable = retain_autoroute_database
+            && self.engine.as_ref().is_some_and(|engine| {
+                engine.borrow().tree(board).compensated_clearance_class
+                    == trace_clearance_class_index
+            });
+
+        if !reusable {
+            let engine = Rc::new(RefCell::new(AutorouteEngine::new(
+                board,
+                trace_clearance_class_index,
+                retain_autoroute_database,
+            )));
+            board.autoroute_hook = if retain_autoroute_database {
+                let hook: Rc<RefCell<dyn AutorouteHook>> = engine.clone();
+                Some(hook)
+            } else {
+                None
+            };
+            self.engine = Some(engine);
+        }
+
+        let engine = Rc::clone(self.engine.as_ref().expect("engine initialised"));
+        engine.borrow_mut().init_connection(board, net_number);
+
+        engine
+    }
+
+    pub fn finish_autoroute(&mut self, board: &mut BasicBoard) {
+        if let Some(engine) = self.engine.take() {
+            engine.borrow_mut().clear(board);
+        }
+
+        board.autoroute_hook = None;
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.engine.is_some()
     }
 }

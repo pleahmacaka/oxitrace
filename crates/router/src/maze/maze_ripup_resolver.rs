@@ -101,7 +101,7 @@ impl MazeSearchEngine<'_> {
         let mut fanout_via_cost_factor = 1.0;
         let mut cost_factor = 1.0;
         let preserve_fanout_protection = !ctrl.remove_unconnected_vias
-            && ctrl.ripup_costs <= ctrl.settings.start_ripup_costs().wrapping_mul(2);
+            && ctrl.ripup_costs <= ctrl.settings.start_ripup_costs.wrapping_mul(2);
 
         match &obstacle_item.kind {
             ItemKind::PolylineTrace(trace) => {

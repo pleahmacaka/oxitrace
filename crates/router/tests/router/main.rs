@@ -1,4 +1,5 @@
 mod maze;
+mod pipeline;
 
 use oxitrace_board::searchtree::TreeObject;
 use oxitrace_router::java_tree_set::JavaTreeSet;

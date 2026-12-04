@@ -9,3 +9,6 @@ publish.workspace = true
 oxitrace-board = { version = "0.1.0", path = "../board" }
 oxitrace-geometry = { version = "0.1.0", path = "../geometry" }
 slotmap = "1.1.1"
+
+[dev-dependencies]
+oxitrace-io = { path = "../io" }
