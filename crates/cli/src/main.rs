@@ -1,9 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::mpsc;
 use std::time::Instant;
 
 use clap::Parser;
 use oxitrace_board::facade::BasicBoard;
+use oxitrace_board::items::{Item, ItemKind};
+use oxitrace_board::state::{BoardEvent, BoardObservers};
+use oxitrace_geometry::Point;
 use oxitrace_io::{AutorouteSettings, BoardReadResult, read_board, write_ses};
 use oxitrace_router::net_incompletes::{incomplete_count, maximum_connections};
 use oxitrace_router::pipeline::{RoutingSummary, StopReason, route_board};
@@ -36,6 +40,9 @@ struct Cli {
 
     #[arg(long = "router.result_json", value_name = "JSON")]
     result_json: Option<PathBuf>,
+
+    #[arg(long = "trace-events", value_name = "JSONL")]
+    trace_events: Option<PathBuf>,
 }
 
 fn parse_duration(text: &str) -> Result<u64, String> {
@@ -153,8 +160,23 @@ fn run(cli: &Cli) -> Result<(), String> {
 
     let mut settings = router_settings(cli, &board, dsn.as_ref())?;
     prepare_loaded_board(&mut board, &mut settings);
+    let (events, received) = mpsc::channel();
+
+    if cli.trace_events.is_some() {
+        board.communication.observers = BoardObservers::new(events);
+    }
+
     let started = Instant::now();
     let summary = route_board(&mut board, &settings);
+    board.communication.observers = BoardObservers::default();
+
+    if let Some(path) = &cli.trace_events {
+        let lines: String = received
+            .try_iter()
+            .map(|e| event_line(&board, &e) + "\n")
+            .collect();
+        std::fs::write(path, lines).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
     let seconds = started.elapsed().as_secs_f64();
 
     let ses = write_ses(&board, &parser, design_name).map_err(|e| e.to_string())?;
@@ -197,6 +219,80 @@ fn write_result(
     let text = serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?;
 
     std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn event_line(board: &BasicBoard, event: &BoardEvent) -> String {
+    match event {
+        BoardEvent::New(item) => item_line("new", item),
+        BoardEvent::Changed(item) => item_line("chg", item),
+        BoardEvent::Deleted(id) => format!("{{\"e\":\"del\",\"id\":{id}}}"),
+        BoardEvent::Attempt {
+            item,
+            net,
+            state,
+            max_id,
+        } => {
+            let name = board
+                .rules
+                .nets
+                .get(*net)
+                .map_or_else(|| format!("net#{net}"), |n| n.name.clone());
+            let state = match state.as_str() {
+                "ROUTED" | "ALREADY_CONNECTED" | "NO_UNCONNECTED_NETS" | "CONNECTED_TO_PLANE" => {
+                    "OK"
+                }
+                other => other,
+            };
+
+            format!(
+                "{{\"e\":\"attempt\",\"item\":{item},\"net\":\"{name}\",\"state\":\"{state}\",\"maxid\":{max_id}}}"
+            )
+        }
+    }
+}
+
+fn item_line(kind: &str, item: &Item) -> String {
+    let nets: Vec<String> = item.net_numbers.iter().map(i32::to_string).collect();
+    let mut line = format!(
+        "{{\"e\":\"{kind}\",\"id\":{},\"type\":\"{}\",\"nets\":[{}]",
+        item.id,
+        item.class_name(),
+        nets.join(",")
+    );
+
+    match &item.kind {
+        ItemKind::PolylineTrace(trace) => {
+            let corners: Vec<String> = (0..trace.polyline.corner_count())
+                .map(|i| point_text(&trace.polyline.corner(i)))
+                .collect();
+            line += &format!(
+                ",\"layer\":{},\"hw\":{},\"corners\":[{}]",
+                trace.layer,
+                trace.half_width,
+                corners.join(",")
+            );
+        }
+        ItemKind::Via(via) => {
+            line += &format!(
+                ",\"center\":[{},{}],\"padstack\":{}",
+                via.center.x, via.center.y, via.padstack_id
+            );
+        }
+        _ => {}
+    }
+
+    line + "}"
+}
+
+fn point_text(point: &Point) -> String {
+    match point {
+        Point::Int(p) => format!("[{},{}]", p.x, p.y),
+        Point::Rational(_) => {
+            let p = point.to_float();
+
+            format!("\"{:.3},{:.3}\"", p.x, p.y)
+        }
+    }
 }
 
 fn file_name(path: &Path) -> String {

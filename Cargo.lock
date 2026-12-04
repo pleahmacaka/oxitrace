@@ -197,6 +197,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "oxitrace-board",
+ "oxitrace-geometry",
  "oxitrace-io",
  "oxitrace-router",
  "serde_json",

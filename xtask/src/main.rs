@@ -8,8 +8,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod compare;
+mod route_trace;
 
 use compare::compare;
+use route_trace::route_trace;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -18,7 +20,8 @@ const USAGE: &str =
        cargo xtask geometry-oracle [CASES SEED OUT-DIR]
        cargo xtask board-oracle
        cargo xtask ses-oracle
-       cargo xtask compare [--jobs N] [path-filter]";
+       cargo xtask compare [--jobs N] [path-filter]
+       cargo xtask route-trace BOARD";
 const BOARD_DIRS: [&str; 2] = ["fixtures", "examples"];
 const JOB_TIMEOUT: &str = "00:30:00";
 const KILL_AFTER: Duration = Duration::from_secs(31 * 60);
@@ -86,6 +89,7 @@ fn main() -> ExitCode {
         Some((command, rest)) if command == "compare" => {
             parse_options(rest).and_then(|o| compare(&o))
         }
+        Some((command, [board])) if command == "route-trace" => route_trace(board),
         _ => Err(USAGE.into()),
     };
 
