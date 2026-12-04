@@ -11,15 +11,15 @@ use oxitrace_board::structure::FixedState;
 use oxitrace_geometry::{IntPoint, Point};
 use oxitrace_protocol::{
     AttemptSummary, BoardMetrics, BoardSummary, ComponentSummary, DiffCounts, EditCommand,
-    ExportFormat, ItemSummary, Response, RouteOptions, SessionId, SessionInfo, SessionOp,
-    ViolationSummary,
+    ExportFormat, ItemSummary, Response, RouteOptions, RouteStep, SessionId, SessionInfo,
+    SessionOp, ViolationSummary,
 };
 use oxitrace_router::net_incompletes::{incomplete_count, incomplete_counts, maximum_connections};
 use oxitrace_router::pipeline::{ConnectionAttempt, ConnectionRouter, route_board_with};
 
 use crate::render::render_png;
 use crate::routing::{LoadedBoard, apply_route_options};
-use crate::views::board_view;
+use crate::views::{board_view, diff_view};
 use crate::{JobHandle, JobOutput, Scheduler};
 
 const UNDO_DEPTH: usize = 32;
@@ -370,6 +370,7 @@ impl Session {
 
     fn edit(&mut self, command: EditCommand) -> Result<Response, String> {
         let before = ItemSnapshot::of(self.board());
+        let mut route = None;
 
         match command {
             EditCommand::Undo => self.swap_history(true)?,
@@ -378,17 +379,32 @@ impl Session {
                 let command = self.board_command(command)?;
                 self.checkpoint();
 
-                if let Err(e) = command.apply(&mut self.loaded.board) {
-                    self.undo.pop();
+                match command.apply(&mut self.loaded.board) {
+                    Ok(applied) => {
+                        route = applied.route.map(|r| RouteStep {
+                            end: [r.end.x, r.end.y],
+                            layer: r.layer,
+                            completed: r.completed,
+                        });
+                    }
+                    Err(e) => {
+                        if let Some(previous) = self.undo.pop() {
+                            *self.loaded.board = previous;
+                        }
 
-                    return Err(e.to_string());
+                        return Err(e.to_string());
+                    }
                 }
             }
         }
 
+        let diff = BoardDiff::between(&before, &ItemSnapshot::of(self.board()));
+
         Ok(Response::Edited {
-            diff: self.changed_since(&before),
+            diff: counts(&diff),
             unrouted: incomplete_count(self.board()),
+            changes: diff_view(self.board(), &diff),
+            route,
         })
     }
 
@@ -424,7 +440,26 @@ impl Session {
                 width: width.unwrap_or(0),
             },
             EditCommand::DeleteItems { ids } => Command::DeleteItems { ids },
-            EditCommand::MoveComponent { component, to } => Command::MoveComponent {
+            EditCommand::RouteSegment { from, to, layer } => Command::RouteSegment {
+                from: IntPoint::new(from[0], from[1]),
+                to: IntPoint::new(to[0], to[1]),
+                layer,
+            },
+            EditCommand::InsertVia {
+                at,
+                from_layer,
+                to_layer,
+            } => Command::InsertVia {
+                at: IntPoint::new(at[0], at[1]),
+                from_layer,
+                to_layer,
+            },
+            EditCommand::MoveComponent {
+                component,
+                to,
+                rotation,
+                flip,
+            } => Command::MoveComponent {
                 component: self
                     .board()
                     .components
@@ -432,6 +467,8 @@ impl Session {
                     .map(|c| c.id)
                     .ok_or_else(|| format!("unknown component '{component}'"))?,
                 to: IntPoint::new(to[0], to[1]),
+                rotation,
+                flip,
             },
             EditCommand::Undo => Command::Undo,
             EditCommand::Redo => Command::Redo,

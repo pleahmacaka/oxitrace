@@ -5,7 +5,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use oxitrace_daemon::{Client, Endpoint, serve};
-use oxitrace_protocol::{EventKind, JobId, JobState, Request, Response, RouteOptions};
+use std::collections::BTreeSet;
+
+use oxitrace_protocol::{
+    BoardView, DiffView, EditCommand, EventKind, ExportFormat, Geometry, ItemView, JobId, JobState,
+    Request, Response, RouteOptions, SessionOp,
+};
 use oxitrace_scheduler::{LoadedBoard, SchedulerConfig};
 
 fn fixture(name: &str) -> PathBuf {
@@ -205,4 +210,130 @@ fn daemon_answers_over_tcp() {
     let daemon = Daemon::start(Endpoint::Tcp(addr));
 
     assert!(matches!(daemon.call(&Request::Ping), Response::Pong { .. }));
+}
+
+fn session_call(daemon: &Daemon, session: u64, op: SessionOp) -> Response {
+    daemon.call(&Request::Session { session, op })
+}
+
+fn view(daemon: &Daemon, session: u64) -> BoardView {
+    match session_call(daemon, session, SessionOp::View) {
+        Response::Board { board } => board,
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+fn apply_changes(board: &mut BoardView, changes: &DiffView) {
+    let removed: BTreeSet<i32> = changes
+        .removed
+        .iter()
+        .chain(changes.changed.iter().map(|i| &i.id))
+        .copied()
+        .collect();
+    board.items.retain(|i| !removed.contains(&i.id));
+    board.items.extend(changes.added.iter().cloned());
+    board.items.extend(changes.changed.iter().cloned());
+    board.items.sort_by_key(|i| std::cmp::Reverse(i.id));
+}
+
+fn edit(daemon: &Daemon, session: u64, board: &mut BoardView, command: EditCommand) -> Response {
+    let response = session_call(daemon, session, SessionOp::Edit { command });
+
+    if let Response::Edited { changes, .. } = &response {
+        apply_changes(board, changes);
+        let mut fresh = view(daemon, session);
+        fresh.items.sort_by_key(|i| std::cmp::Reverse(i.id));
+        assert_eq!(board.items, fresh.items, "edit diff matches a fresh view");
+    }
+
+    response
+}
+
+#[test]
+fn session_edits_report_diffs_that_match_fresh_views() {
+    let daemon = Daemon::local();
+    let name = "Issue159-setonix_2hp-pcb.dsn";
+    let request = Request::SessionLoad {
+        file_name: name.to_string(),
+        dsn: std::fs::read(fixture(name)).expect("fixture exists"),
+        options: deterministic(),
+    };
+    let Response::Session { session, .. } = daemon.call(&request) else {
+        panic!("session loads");
+    };
+    let mut board = view(&daemon, session);
+    board.items.sort_by_key(|i| std::cmp::Reverse(i.id));
+
+    let pins: Vec<&ItemView> = board.items.iter().filter(|i| i.kind == "Pin").collect();
+    let pair = pins.iter().enumerate().find_map(|(n, a)| {
+        pins[n + 1..]
+            .iter()
+            .find(|b| !a.nets.is_empty() && a.nets.first() == b.nets.first())
+            .map(|b| (centre(a), centre(b)))
+    });
+    let (from, to) = pair.expect("two pins of one net");
+
+    let routed = edit(
+        &daemon,
+        session,
+        &mut board,
+        EditCommand::RouteSegment { from, to, layer: 0 },
+    );
+    let Response::Edited { route, diff, .. } = &routed else {
+        panic!("route segment applies: {routed:?}");
+    };
+    assert!(route.is_some() && diff.added > 0);
+
+    let Response::Components { components, .. } =
+        session_call(&daemon, session, SessionOp::Components { limit: None })
+    else {
+        panic!("components are listed");
+    };
+    let moved = components.iter().filter(|c| !c.fixed).find_map(|c| {
+        let [x, y] = c.location?;
+        let response = edit(
+            &daemon,
+            session,
+            &mut board,
+            EditCommand::MoveComponent {
+                component: c.name.clone(),
+                to: [x, y],
+                rotation: 90.0,
+                flip: false,
+            },
+        );
+
+        matches!(response, Response::Edited { .. }).then_some(())
+    });
+    assert!(moved.is_some(), "a component rotates in place");
+
+    for command in [EditCommand::Undo, EditCommand::Undo, EditCommand::Redo] {
+        let response = edit(&daemon, session, &mut board, command);
+        assert!(matches!(response, Response::Edited { .. }), "{response:?}");
+    }
+
+    let exported = session_call(
+        &daemon,
+        session,
+        SessionOp::Export {
+            format: ExportFormat::Ses,
+        },
+    );
+    let Response::File { bytes, .. } = exported else {
+        panic!("session exports SES");
+    };
+    assert!(String::from_utf8_lossy(&bytes).contains("(wire"));
+}
+
+fn centre(item: &ItemView) -> [i32; 2] {
+    let Geometry::Shapes { shapes } = &item.geometry else {
+        panic!("pins have shapes");
+    };
+    let points = &shapes[0].points;
+    let n = points.len() as i64;
+    let (x, y) = points.iter().fold((0i64, 0i64), |(x, y), p| {
+        (x + i64::from(p[0]), y + i64::from(p[1]))
+    });
+
+    [(x / n) as i32, (y / n) as i32]
 }

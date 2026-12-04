@@ -109,6 +109,10 @@ pub enum Response {
     Edited {
         diff: DiffCounts,
         unrouted: i32,
+        #[serde(default)]
+        changes: DiffView,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        route: Option<RouteStep>,
     },
     Routed {
         attempts: Vec<AttemptSummary>,
@@ -227,6 +231,8 @@ pub struct ItemView {
     pub kind: String,
     pub nets: Vec<i32>,
     pub fixed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
     #[serde(flatten)]
     pub geometry: Geometry,
 }
@@ -303,12 +309,33 @@ pub enum EditCommand {
     DeleteItems {
         ids: Vec<i32>,
     },
+    RouteSegment {
+        from: [i32; 2],
+        to: [i32; 2],
+        layer: i32,
+    },
+    InsertVia {
+        at: [i32; 2],
+        from_layer: i32,
+        to_layer: i32,
+    },
     MoveComponent {
         component: String,
         to: [i32; 2],
+        #[serde(default)]
+        rotation: f64,
+        #[serde(default)]
+        flip: bool,
     },
     Undo,
     Redo,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteStep {
+    pub end: [i32; 2],
+    pub layer: i32,
+    pub completed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

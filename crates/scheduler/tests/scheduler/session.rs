@@ -113,6 +113,8 @@ fn session_routes_nets_with_undo_and_redo() {
         EditCommand::MoveComponent {
             component: component.name.clone(),
             to: [x + 1000, y],
+            rotation: 0.0,
+            flip: false,
         },
     );
     assert!(matches!(moved, Response::Edited { diff, .. } if diff.changed > 0));

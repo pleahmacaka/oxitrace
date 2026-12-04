@@ -19,21 +19,22 @@ fn add_trace_undo_redo_and_delete_report_diffs() {
         width: 0,
     };
 
-    let added = add.apply(board).expect("trace is added");
+    let added = add.apply(board).expect("trace is added").diff;
     assert!(!added.added.is_empty());
     assert!(added.removed.is_empty());
     let ids: Vec<i32> = added.added.iter().map(|i| i.id).collect();
 
-    let undone = Command::Undo.apply(board).expect("undo works");
+    let undone = Command::Undo.apply(board).expect("undo works").diff;
     assert_eq!(undone.removed, ids);
     assert_eq!(board.items().count(), count);
 
-    let redone = Command::Redo.apply(board).expect("redo works");
+    let redone = Command::Redo.apply(board).expect("redo works").diff;
     assert_eq!(redone.added.iter().map(|i| i.id).collect::<Vec<_>>(), ids);
 
     let deleted = Command::DeleteItems { ids: ids.clone() }
         .apply(board)
-        .expect("delete works");
+        .expect("delete works")
+        .diff;
     assert_eq!(deleted.removed, ids);
     assert_eq!(board.items().count(), count);
 }
@@ -47,9 +48,15 @@ fn move_component_changes_its_items_and_undoes() {
     };
     let to = IntPoint::new(from.x + 1000, from.y);
 
-    let moved = Command::MoveComponent { component: 1, to }
-        .apply(board)
-        .expect("component moves");
+    let moved = Command::MoveComponent {
+        component: 1,
+        to,
+        rotation: 0.0,
+        flip: false,
+    }
+    .apply(board)
+    .expect("component moves")
+    .diff;
     assert!(!moved.changed.is_empty());
     assert!(moved.changed.iter().all(|i| i.component_id == 1));
     assert_eq!(board.components.get(1).location(), Some(Point::Int(to)));
@@ -89,6 +96,8 @@ fn invalid_commands_are_rejected_without_changes() {
     let missing = Command::MoveComponent {
         component: 100_000,
         to: point,
+        rotation: 0.0,
+        flip: false,
     };
     assert_eq!(
         missing.apply(board).err(),

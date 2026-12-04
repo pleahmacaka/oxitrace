@@ -40,6 +40,8 @@ pub fn item_view(board: &BasicBoard, item: &Item) -> ItemView {
         kind: item.class_name().to_string(),
         nets: item.net_numbers.clone(),
         fixed: item.fixed_state != FixedState::Unfixed,
+        component: (item.component_id > 0)
+            .then(|| board.components.get(item.component_id).name.clone()),
         geometry,
     }
 }

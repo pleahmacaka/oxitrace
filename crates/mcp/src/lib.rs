@@ -85,6 +85,10 @@ pub struct MoveParams {
     pub component: String,
     pub x: i32,
     pub y: i32,
+    #[schemars(description = "Rotation in degrees around the new location")]
+    pub rotation: Option<f64>,
+    #[schemars(description = "Move the component to the other board side")]
+    pub flip: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -166,7 +170,7 @@ fn payload(response: Response) -> ToolResult {
         Response::Components { total, components } => {
             text(&serde_json::json!({ "total": total, "components": components }))
         }
-        Response::Edited { diff, unrouted } => {
+        Response::Edited { diff, unrouted, .. } => {
             text(&serde_json::json!({ "diff": diff, "unrouted": unrouted }))
         }
         Response::Routed {
@@ -290,11 +294,15 @@ impl OxtServer {
             .await
     }
 
-    #[tool(description = "Move a component to a new location in board units. Undoable.")]
+    #[tool(
+        description = "Move a component to a new location in board units, optionally rotating or flipping it. Rejected when it would cause clearance violations or the component is routed to others. Undoable."
+    )]
     async fn component_move(&self, Parameters(p): Parameters<MoveParams>) -> ToolResult {
         let command = EditCommand::MoveComponent {
             component: p.component,
             to: [p.x, p.y],
+            rotation: p.rotation.unwrap_or(0.0),
+            flip: p.flip.unwrap_or(false),
         };
 
         self.session_tool(p.session, SessionOp::Edit { command })
