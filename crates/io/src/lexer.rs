@@ -741,7 +741,7 @@ impl Lexer {
     }
 }
 
-fn parse_java_double(s: &str) -> Option<f64> {
+pub(crate) fn parse_java_double(s: &str) -> Option<f64> {
     let trimmed = s.trim_matches(|c: char| c <= ' ');
     let body = trimmed
         .strip_suffix(['d', 'D', 'f', 'F'])

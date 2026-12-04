@@ -1,0 +1,489 @@
+// ported from: io/specctra/parser/Wiring.java
+
+use std::rc::Rc;
+
+use oxitrace_board::facade::BasicBoard;
+use oxitrace_board::items::Item;
+use oxitrace_board::library::Padstack;
+use oxitrace_board::rules::{BoardRules, ItemClass};
+use oxitrace_board::structure::FixedState;
+use oxitrace_geometry::java::round_i32;
+use oxitrace_geometry::{IntPoint, Line, Point, Polygon, Polyline, TileShape};
+
+use crate::DsnError;
+use crate::dsn_file::{read_string_scope, strip_dot_digits};
+use crate::keyword::Keyword;
+use crate::lexer::{Lexer, Token};
+use crate::net::NetId;
+use crate::read_scope_parameter::ReadScopeParameter;
+use crate::scope_keyword::skip_scope;
+use crate::shape::{PolygonPath, PolylinePath, Shape};
+
+enum WirePath {
+    Polygon(PolygonPath),
+    Polyline(PolylinePath),
+}
+
+pub fn read_scope(p: &mut ReadScopeParameter) -> Result<bool, DsnError> {
+    let mut next_token = Token::Eof;
+
+    loop {
+        let prev_token = next_token;
+        next_token = p.lexer.next_token()?;
+
+        match &next_token {
+            Token::Eof => return Ok(false),
+            Token::Keyword(Keyword::ClosedBracket) => break,
+            _ => {}
+        }
+
+        if !prev_token.is(Keyword::OpenBracket) {
+            continue;
+        }
+
+        if next_token.is(Keyword::Wire) {
+            read_wire_scope(p)?;
+        } else if next_token.is(Keyword::Via) {
+            if !read_via_scope(p)? {
+                return Ok(false);
+            }
+        } else {
+            skip_scope(&mut p.lexer);
+        }
+    }
+
+    let board = p.board.as_mut().expect("board created");
+    connect_wire_ends_inside_pads(board);
+    board.normalize_all_traces();
+
+    Ok(true)
+}
+
+fn connect_wire_ends_inside_pads(board: &mut BasicBoard) {
+    for wire in board.traces() {
+        let Some(trace) = wire.trace() else {
+            continue;
+        };
+        let (first, last) = (trace.first_corner(), trace.last_corner());
+        connect_end_to_enclosing_pad(board, &wire, &first);
+        connect_end_to_enclosing_pad(board, &wire, &last);
+    }
+}
+
+fn connect_end_to_enclosing_pad(board: &mut BasicBoard, wire: &Rc<Item>, end: &Point) {
+    let Some(pad) = enclosing_pad(board, wire, end) else {
+        return;
+    };
+    let Some(center) = pad.drill_center(board) else {
+        return;
+    };
+
+    if Point::Int(center) == *end || is_connected(board, wire, &pad) {
+        return;
+    }
+
+    let Ok(stub) = Polyline::between(end, &Point::Int(center)) else {
+        return;
+    };
+    let trace = wire.trace().expect("wire trace");
+    let (layer, half_width) = (trace.layer, trace.half_width);
+
+    if !board.check_polyline_trace(
+        &stub,
+        layer,
+        half_width,
+        &wire.net_numbers,
+        wire.clearance_class,
+    ) {
+        return;
+    }
+
+    board.insert_trace_without_cleaning(
+        stub,
+        layer,
+        half_width,
+        &wire.net_numbers,
+        wire.clearance_class,
+        wire.fixed_state,
+    );
+}
+
+fn is_connected(board: &BasicBoard, wire: &Rc<Item>, pad: &Rc<Item>) -> bool {
+    wire.net_numbers.iter().any(|&net| {
+        pad.contains_net(net) && wire.connected_set(board, net).contains_key(&pad.key())
+    })
+}
+
+fn enclosing_pad(board: &BasicBoard, wire: &Item, end: &Point) -> Option<Rc<Item>> {
+    let layer = wire.trace()?.layer;
+
+    board.pick_items(end, layer).into_values().find(|item| {
+        item.is_drill_item() && item.shares_net(wire) && item.contains_copper(board, end, layer)
+    })
+}
+
+fn subnets(net_id: Option<&NetId>, rules: &BoardRules) -> Vec<(i32, usize)> {
+    let Some(net_id) = net_id else {
+        return Vec::new();
+    };
+
+    if net_id.subnet_number > 0 {
+        return rules
+            .nets
+            .get_subnet(&net_id.name, net_id.subnet_number)
+            .map(|n| (n.net_number, n.net_class()))
+            .into_iter()
+            .collect();
+    }
+
+    rules
+        .nets
+        .get_by_name(&net_id.name)
+        .iter()
+        .map(|n| (n.net_number, n.net_class()))
+        .collect()
+}
+
+fn calc_fixed(lexer: &mut Lexer) -> Result<FixedState, DsnError> {
+    let result = match lexer.next_token()? {
+        Token::Keyword(Keyword::ShoveFixed) => FixedState::ShoveFixed,
+        Token::Keyword(Keyword::Fix) => FixedState::InputFixed,
+        Token::Keyword(Keyword::Normal) => FixedState::Unfixed,
+        _ => FixedState::UserFixed,
+    };
+
+    if !lexer.next_token()?.is(Keyword::ClosedBracket) {
+        return Ok(FixedState::Unfixed);
+    }
+
+    Ok(result)
+}
+
+fn read_net_id(lexer: &mut Lexer) -> Result<NetId, DsnError> {
+    let net_name = lexer.next_string();
+    lexer.set_scope_identifier(&net_name);
+
+    let mut subnet_number = 0;
+
+    if let Token::Int(i) = lexer.next_token()? {
+        subnet_number = i;
+        lexer.next_token()?;
+    }
+
+    Ok(NetId::new(&net_name, subnet_number))
+}
+
+fn item_class_index(rules: &BoardRules, net_class: usize, item: ItemClass) -> i32 {
+    rules
+        .net_classes
+        .get(net_class)
+        .default_item_clearance_classes
+        .get(item)
+}
+
+fn read_wire_scope(p: &mut ReadScopeParameter) -> Result<(), DsnError> {
+    let mut net_id = None;
+    let mut clearance_class_name = None;
+    let mut fixed = FixedState::Unfixed;
+    let mut path: Option<WirePath> = None;
+    let mut border_shape: Option<Shape> = None;
+    let mut hole_list: Vec<Option<Shape>> = Vec::new();
+    let layer_structure = p.layer_structure.as_ref();
+    let lexer = &mut p.lexer;
+    let mut next_token = Token::Eof;
+
+    loop {
+        let prev_token = next_token;
+        next_token = lexer.next_token()?;
+
+        match &next_token {
+            Token::Eof => return Ok(()),
+            Token::Keyword(Keyword::ClosedBracket) => break,
+            _ => {}
+        }
+
+        if !prev_token.is(Keyword::OpenBracket) {
+            continue;
+        }
+
+        match next_token {
+            Token::Keyword(Keyword::PolygonPath) => {
+                path =
+                    Shape::read_polygon_path_scope(lexer, layer_structure)?.map(WirePath::Polygon);
+            }
+            Token::Keyword(Keyword::PolylinePath) => {
+                path = Shape::read_polyline_path_scope(lexer, layer_structure)?
+                    .map(WirePath::Polyline);
+            }
+            Token::Keyword(Keyword::Rectangle) => {
+                border_shape =
+                    Shape::read_rectangle_scope(lexer, layer_structure)?.map(Shape::Rectangle);
+            }
+            Token::Keyword(Keyword::Polygon) => {
+                border_shape =
+                    Shape::read_polygon_scope(lexer, layer_structure)?.map(Shape::Polygon);
+            }
+            Token::Keyword(Keyword::Circle) => {
+                border_shape = Shape::read_circle_scope(lexer, layer_structure)?.map(Shape::Circle);
+            }
+            Token::Keyword(Keyword::Window) => {
+                hole_list.push(Shape::read_scope(lexer, layer_structure)?);
+                next_token = lexer.next_token()?;
+
+                if !next_token.is(Keyword::ClosedBracket) {
+                    return Ok(());
+                }
+            }
+            Token::Keyword(Keyword::Net) => net_id = Some(read_net_id(lexer)?),
+            Token::Keyword(Keyword::ClearanceClass) => {
+                clearance_class_name = Some(read_string_scope(lexer)?);
+            }
+            Token::Keyword(Keyword::Type) => fixed = calc_fixed(lexer)?,
+            _ => {
+                skip_scope(lexer);
+            }
+        }
+    }
+
+    if path.is_none() && border_shape.is_none() {
+        return Ok(());
+    }
+
+    let board = p.board.as_mut().expect("board created");
+    let transform = &p.coordinate_transform;
+    let found_nets = subnets(net_id.as_ref(), &board.rules);
+    let net_numbers: Vec<i32> = found_nets.iter().map(|n| n.0).collect();
+    let net_class = match found_nets.last() {
+        Some(n) => n.1,
+        None => board.rules.default_net_class(),
+    };
+    let mut clearance_class = clearance_class_name
+        .as_deref()
+        .and_then(|name| board.rules.clearance_matrix.get_no(name))
+        .map_or(-1, |c| c as i32);
+    let (layer, half_width) = match (&path, &border_shape) {
+        (Some(WirePath::Polygon(path)), _) => (
+            path.layer.no,
+            round_i32(transform.dsn_to_board(path.width / 2.0)),
+        ),
+        (Some(WirePath::Polyline(path)), _) => {
+            let Some(layer) = &path.layer else {
+                return Ok(());
+            };
+
+            (
+                layer.no,
+                round_i32(transform.dsn_to_board(path.width / 2.0)),
+            )
+        }
+        (None, Some(border)) => {
+            let Some(layer) = border.layer() else {
+                return Ok(());
+            };
+
+            (layer.no, 0)
+        }
+        (None, None) => return Ok(()),
+    };
+
+    if layer < 0 || layer >= board.layer_count() {
+        return Ok(());
+    }
+
+    if let Some(border) = border_shape {
+        if clearance_class < 0 {
+            clearance_class = item_class_index(&board.rules, net_class, ItemClass::Area);
+        }
+
+        let mut area = vec![Some(border)];
+        area.extend(hole_list);
+        let conduction_area = Shape::transform_area_to_board(&area, transform)?;
+        board.insert_conduction_area(
+            conduction_area,
+            layer,
+            &net_numbers,
+            clearance_class.max(0) as usize,
+            false,
+            fixed,
+        );
+
+        return Ok(());
+    }
+
+    if clearance_class < 0 {
+        clearance_class = item_class_index(&board.rules, net_class, ItemClass::Trace);
+    }
+
+    let clearance_class = clearance_class.max(0) as usize;
+    let polyline = match path {
+        Some(WirePath::Polygon(path)) => {
+            let bounding_box = TileShape::Box(board.bounding_box);
+            let mut corners = Vec::with_capacity(path.coordinate_arr.len() / 2);
+
+            for pair in path.coordinate_arr.as_chunks::<2>().0 {
+                let corner = transform.dsn_to_board_point([pair[0], pair[1]]);
+
+                if !bounding_box.contains_float(corner) {
+                    return Ok(());
+                }
+
+                corners.push(Point::Int(corner.round()));
+            }
+
+            let polygon = Polygon::new(&corners);
+            let polygon_corners = polygon.corner_array();
+            let has_distinct_corner = polygon_corners
+                .iter()
+                .skip(1)
+                .any(|c| *c != polygon_corners[0]);
+
+            if polygon_corners.len() < 2 || !has_distinct_corner {
+                return Ok(());
+            }
+
+            let Ok(polyline) = Polyline::from_polygon(&polygon) else {
+                return Ok(());
+            };
+
+            polyline
+        }
+        Some(WirePath::Polyline(path)) => {
+            let lines = path
+                .coordinate_arr
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| {
+                    let a = transform.dsn_to_board_point([c[0], c[1]]).round();
+                    let b = transform.dsn_to_board_point([c[2], c[3]]).round();
+
+                    Line::new(a, b)
+                })
+                .collect();
+
+            Polyline::from_lines(lines)
+        }
+        None => return Ok(()),
+    };
+    board.insert_trace_without_cleaning(
+        polyline,
+        layer,
+        half_width,
+        &net_numbers,
+        clearance_class,
+        fixed,
+    );
+
+    Ok(())
+}
+
+fn via_exists(
+    location: IntPoint,
+    padstack: &Padstack,
+    net_numbers: &[i32],
+    board: &BasicBoard,
+) -> bool {
+    let from_layer = padstack.from_layer();
+    let to_layer = padstack.to_layer();
+
+    board
+        .pick_items(&Point::Int(location), from_layer)
+        .into_values()
+        .filter(|i| i.is_via())
+        .any(|via| {
+            via.nets_equal(net_numbers)
+                && via.drill_center(board) == Some(location)
+                && via.first_layer(board) == from_layer
+                && via.last_layer(board) == to_layer
+        })
+}
+
+fn read_via_scope(p: &mut ReadScopeParameter) -> Result<bool, DsnError> {
+    let lexer = &mut p.lexer;
+    let mut fixed = FixedState::Unfixed;
+    let mut next_token = lexer.next_token()?;
+    let Token::Str(padstack_name) = &next_token else {
+        return Ok(false);
+    };
+    let padstack_name = padstack_name.clone();
+    lexer.set_scope_identifier(&padstack_name);
+    let mut location = [0.0; 2];
+
+    for coor in &mut location {
+        next_token = lexer.next_token()?;
+
+        let Some(value) = next_token.number() else {
+            return Ok(false);
+        };
+        *coor = value;
+    }
+
+    let mut net_id = None;
+    let mut clearance_class_name = None;
+
+    loop {
+        let prev_token = next_token;
+        next_token = lexer.next_token()?;
+
+        match &next_token {
+            Token::Eof => return Ok(false),
+            Token::Keyword(Keyword::ClosedBracket) => break,
+            _ => {}
+        }
+
+        if !prev_token.is(Keyword::OpenBracket) {
+            continue;
+        }
+
+        match next_token {
+            Token::Keyword(Keyword::Net) => net_id = Some(read_net_id(lexer)?),
+            Token::Keyword(Keyword::ClearanceClass) => {
+                clearance_class_name = Some(read_string_scope(lexer)?);
+            }
+            Token::Keyword(Keyword::Type) => fixed = calc_fixed(lexer)?,
+            _ => {
+                skip_scope(lexer);
+            }
+        }
+    }
+
+    let board = p.board.as_mut().expect("board created");
+    let padstacks = board.library.padstacks.as_ref();
+    let Some(padstack) = padstacks
+        .and_then(|ps| ps.get_by_name(&padstack_name))
+        .or_else(|| padstacks.and_then(|ps| ps.get_by_name(&strip_dot_digits(&padstack_name))))
+        .cloned()
+    else {
+        return Ok(false);
+    };
+    let found_nets = subnets(net_id.as_ref(), &board.rules);
+    let net_numbers: Vec<i32> = found_nets.iter().map(|n| n.0).collect();
+    let net_class = match found_nets.last() {
+        Some(n) => n.1,
+        None => board.rules.default_net_class(),
+    };
+    let mut clearance_class = clearance_class_name
+        .as_deref()
+        .and_then(|name| board.rules.clearance_matrix.get_no(name))
+        .map_or(-1, |c| c as i32);
+
+    if clearance_class < 0 {
+        clearance_class = item_class_index(&board.rules, net_class, ItemClass::Via);
+    }
+
+    let board_location = p.coordinate_transform.dsn_to_board_point(location).round();
+
+    if !via_exists(board_location, &padstack, &net_numbers, board) {
+        let attach_allowed = p.via_at_smd_allowed && padstack.attach_allowed;
+        board.insert_via(
+            padstack.id,
+            board_location,
+            &net_numbers,
+            clearance_class.max(0) as usize,
+            fixed,
+            attach_allowed,
+        );
+    }
+
+    Ok(true)
+}

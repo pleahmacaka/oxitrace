@@ -92,7 +92,9 @@ name = "oxitrace-io"
 version = "0.1.0"
 dependencies = [
  "indexmap",
+ "oxitrace-board",
  "oxitrace-geometry",
+ "serde_json",
 ]
 
 [[package]]

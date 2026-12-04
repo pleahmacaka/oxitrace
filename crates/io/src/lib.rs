@@ -1,11 +1,33 @@
+mod autoroute_settings;
+mod circuit;
+mod component;
+mod component_placement;
 mod coordinate_transform;
 mod dsn_file;
+mod dsn_reader;
 mod keyword;
+mod kicad_round_rect_pad;
 mod lexer;
+mod library;
+mod net;
+mod net_class;
+mod net_list;
+mod network;
+mod package;
 mod parser;
+mod part_library;
+mod place_control;
+mod plane;
 mod polygon_wire_scan;
+mod read_scope_parameter;
+mod resolution;
+mod rule;
 mod scope_keyword;
 mod shape;
+mod structure;
+mod wiring;
+
+pub use dsn_reader::{BoardReadResult, read_board};
 
 pub use coordinate_transform::CoordinateTransform;
 pub use dsn_file::{

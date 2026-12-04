@@ -1,5 +1,6 @@
 // ported from: io/specctra/parser/Shape.java
 
+use oxitrace_board::library::PadOval;
 use oxitrace_geometry::java::round_i32;
 use std::rc::Rc;
 
@@ -765,5 +766,24 @@ impl PolygonPath {
             layer: self.layer.clone(),
             coor: bounds,
         }
+    }
+}
+
+impl PolygonPath {
+    pub fn pad_oval_rel(&self, transform: &CoordinateTransform) -> Option<PadOval> {
+        let corner_count = self.coordinate_arr.len() / 2;
+        let radius = transform.dsn_to_board(self.width) / 2.0;
+
+        if !(1..=2).contains(&corner_count)
+            || radius.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
+        {
+            return None;
+        }
+
+        let c = &self.coordinate_arr;
+        let start = transform.dsn_to_board_rel([c[0], c[1]]);
+        let end = transform.dsn_to_board_rel([c[2 * corner_count - 2], c[2 * corner_count - 1]]);
+
+        Some(PadOval { start, end, radius })
     }
 }
