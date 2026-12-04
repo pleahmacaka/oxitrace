@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use oxitrace_board::datastructures::TimeLimit;
+use oxitrace_board::datastructures::{TimeBudget, TimeLimit, WorkLimit};
 use oxitrace_board::facade::{BasicBoard, OptChangedAreaRequest};
 use oxitrace_board::items::{Item, ItemKind, ItemSet};
 use oxitrace_geometry::FloatLine;
@@ -97,13 +97,17 @@ fn power_layer_planes(board: &BasicBoard, items: &ItemSet) -> ItemSet {
 struct Endpoints<'a> {
     start: &'a ItemSet,
     dest: &'a ItemSet,
-    time_limit: &'a TimeLimit,
+    time_limit: &'a dyn TimeBudget,
 }
 
-fn connection_time_limit(pass_no: i32) -> TimeLimit {
-    let max_milliseconds = 100_000.0 * 2f64.powi(pass_no - 1);
+fn connection_time_limit(pass_no: i32, deterministic: bool) -> Box<dyn TimeBudget> {
+    let max_milliseconds = (100_000.0 * 2f64.powi(pass_no - 1)).min(f64::from(i32::MAX)) as i32;
 
-    TimeLimit::new(max_milliseconds.min(f64::from(i32::MAX)) as i32)
+    if deterministic {
+        Box::new(WorkLimit::new(max_milliseconds.saturating_mul(10)))
+    } else {
+        Box::new(TimeLimit::new(max_milliseconds))
+    }
 }
 
 impl ConnectionRouter {
@@ -293,11 +297,11 @@ impl ConnectionRouter {
         };
 
         self.air_line = calculate_airline(board, &start_set, &dest_set);
-        let time_limit = connection_time_limit(attempt.pass_no);
+        let time_limit = connection_time_limit(attempt.pass_no, self.settings.deterministic);
         let endpoints = Endpoints {
             start: &start_set,
             dest: &dest_set,
-            time_limit: &time_limit,
+            time_limit: time_limit.as_ref(),
         };
         let neck_width_um = self.settings.neck_width_um();
 

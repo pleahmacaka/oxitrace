@@ -1,0 +1,345 @@
+// ported from: autoroute/pipeline/RoutingPipeline.java, autoroute/pipeline/RoutingFallback.java, autoroute/pipeline/RoutingFallbackRunner.java, autoroute/pipeline/RoutingSupervisor.java
+
+use std::cmp::Ordering;
+use std::rc::Rc;
+
+use oxitrace_board::facade::BasicBoard;
+
+use super::batch_autorouter::{BatchAutorouter, JobBudget, StopReason, board_score};
+use super::design_blocks::blocked_airline_count;
+use crate::net_incompletes::all_airlines;
+use crate::settings::RouterSettings;
+
+const AUTO_NECK_WIDTH_UM: f64 = 150.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Strategy {
+    pub name: &'static str,
+    pub needs_fanout: bool,
+    pub continue_best: bool,
+}
+
+const KNOWN: [Strategy; 10] = [
+    strategy("no-neck", false, false),
+    strategy("continue-auto-neck", false, false),
+    strategy("continue-fine-neck", false, true),
+    strategy("fanout-retry", true, false),
+    strategy("short-escape", true, false),
+    strategy("open-escape", true, false),
+    strategy("direct-first", true, false),
+    strategy("no-fanout", true, false),
+    strategy("continue", false, false),
+    strategy("continue-no-neck", false, false),
+];
+
+const fn strategy(name: &'static str, needs_fanout: bool, continue_best: bool) -> Strategy {
+    Strategy {
+        name,
+        needs_fanout,
+        continue_best,
+    }
+}
+
+impl Strategy {
+    pub fn find(name: &str) -> Option<Strategy> {
+        KNOWN
+            .into_iter()
+            .find(|s| s.name.eq_ignore_ascii_case(name))
+    }
+
+    fn apply(self, settings: &mut RouterSettings) {
+        match self.name {
+            "no-neck" | "continue-no-neck" => settings.neck_width_um = 0.0,
+            "continue-auto-neck" => settings.neck_width_um = AUTO_NECK_WIDTH_UM,
+            "continue-fine-neck" => settings.neck_width_um = settings.neck_width_um.min(100.0),
+            "no-fanout" => settings.fanout_enabled = false,
+            _ => {}
+        }
+    }
+}
+
+pub fn parse_strategies(spec: &str) -> Vec<Strategy> {
+    let mut result = Vec::new();
+
+    for name in spec.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        if name.eq_ignore_ascii_case("none") {
+            return Vec::new();
+        }
+
+        if let Some(known) = Strategy::find(name)
+            && !result.contains(&known)
+        {
+            result.push(known);
+        }
+    }
+
+    result
+}
+
+fn applicable(
+    strategies: &[Strategy],
+    settings: &RouterSettings,
+    fanout_runs: bool,
+) -> Vec<Strategy> {
+    let neck = settings.neck_width_um;
+    let necking = neck > 0.0;
+
+    strategies
+        .iter()
+        .copied()
+        .filter(|s| {
+            !(s.needs_fanout && !fanout_runs)
+                && match s.name {
+                    "no-neck" | "continue-no-neck" => necking,
+                    "continue-fine-neck" => neck > 100.0,
+                    "continue-auto-neck" => !necking && settings.automatic_neckdown,
+                    _ => true,
+                }
+        })
+        .collect()
+}
+
+fn is_retryable(reason: Option<StopReason>) -> bool {
+    matches!(
+        reason,
+        Some(StopReason::Stagnation | StopReason::NoImprovement | StopReason::Completed)
+    )
+}
+
+fn residual(settings: &RouterSettings, open: i32) -> bool {
+    open > 0 && open <= settings.residual_repair_max_open
+}
+
+#[derive(Clone, Debug)]
+pub struct Outcome {
+    pub strategy: &'static str,
+    pub unrouted: i32,
+    pub design_blocked: i32,
+    pub score: f32,
+}
+
+impl Outcome {
+    fn of(strategy: &'static str, board: &BasicBoard) -> Outcome {
+        let (score, unrouted) = board_score(board);
+        let design_blocked = if unrouted > 0 {
+            blocked_airline_count(board, &all_airlines(board))
+        } else {
+            0
+        };
+
+        Outcome {
+            strategy,
+            unrouted,
+            design_blocked,
+            score,
+        }
+    }
+
+    fn is_complete_and_clean(&self) -> bool {
+        self.unrouted - self.design_blocked == 0
+    }
+
+    fn compare(&self, other: &Outcome) -> Ordering {
+        self.unrouted
+            .cmp(&other.unrouted)
+            .then_with(|| other.score.total_cmp(&self.score))
+    }
+}
+
+struct Attempt {
+    id: usize,
+    outcome: Outcome,
+    board: BasicBoard,
+    router: BatchAutorouter,
+}
+
+fn replaces(candidate: &Attempt, incumbent: &Attempt) -> bool {
+    candidate.outcome.compare(&incumbent.outcome) == Ordering::Less
+}
+
+fn stop_alternatives(best: &Outcome, reason: Option<StopReason>) -> bool {
+    best.is_complete_and_clean()
+        || matches!(reason, Some(StopReason::TimedOut | StopReason::Cancelled))
+}
+
+struct FallbackRunner<'a> {
+    settings: &'a RouterSettings,
+    job: Rc<JobBudget>,
+    next_id: usize,
+}
+
+impl FallbackRunner<'_> {
+    fn run_prepared(
+        &mut self,
+        mut board: BasicBoard,
+        settings: RouterSettings,
+        keep_fanout_vias: bool,
+        name: &'static str,
+    ) -> Attempt {
+        let remove_unconnected_vias = !keep_fanout_vias && !settings.fanout_enabled;
+        let mut router = BatchAutorouter::new(
+            &board,
+            settings,
+            remove_unconnected_vias,
+            Rc::clone(&self.job),
+        );
+        router.strategy_name = Some(name.to_string());
+        router.run_batch_loop(&mut board);
+        self.next_id += 1;
+
+        Attempt {
+            id: self.next_id,
+            outcome: Outcome::of(name, &board),
+            board,
+            router,
+        }
+    }
+
+    fn run_continuations(&mut self, mut best: Attempt, continuations: &[Strategy]) -> Attempt {
+        for strategy in continuations {
+            if best.outcome.is_complete_and_clean() || self.job.is_timed_out() {
+                break;
+            }
+
+            if !strategy.continue_best && !residual(self.settings, best.outcome.unrouted) {
+                break;
+            }
+
+            let mut settings = self.settings.clone();
+            strategy.apply(&mut settings);
+            settings.fanout_enabled = false;
+            let attempt = self.run_prepared(best.board.clone(), settings, true, strategy.name);
+
+            if replaces(&attempt, &best) {
+                best = attempt;
+            } else if !strategy.continue_best {
+                break;
+            }
+        }
+
+        best
+    }
+
+    fn run(
+        &mut self,
+        board: &mut BasicBoard,
+        default: BatchAutorouter,
+        strategies: &[Strategy],
+        input: &BasicBoard,
+    ) -> BatchAutorouter {
+        let best = Outcome::of("default", board);
+
+        if best.is_complete_and_clean() || !is_retryable(default.last_stop_reason) {
+            return default;
+        }
+
+        let fanout_runs = self.settings.fanout_enabled;
+        let (continuations, alternatives): (Vec<Strategy>, Vec<Strategy>) =
+            applicable(strategies, self.settings, fanout_runs)
+                .into_iter()
+                .partition(|s| s.continue_best);
+        let residual_repair = residual(self.settings, best.unrouted);
+
+        if alternatives.is_empty() && continuations.is_empty() && !residual_repair {
+            return default;
+        }
+
+        let mut best_attempt = Attempt {
+            id: 0,
+            outcome: best,
+            board: board.clone(),
+            router: default,
+        };
+        let mut continued_from = None;
+
+        if residual_repair && !alternatives.is_empty() {
+            best_attempt = self.run_continuations(best_attempt, &self.automatic_continuations());
+            continued_from = Some(best_attempt.id);
+        }
+
+        for strategy in alternatives {
+            if self.job.is_timed_out() || best_attempt.outcome.is_complete_and_clean() {
+                break;
+            }
+
+            let mut settings = self.settings.clone();
+            strategy.apply(&mut settings);
+            let attempt = self.run_prepared(input.clone(), settings, false, strategy.name);
+            let reason = attempt.router.last_stop_reason;
+
+            if replaces(&attempt, &best_attempt) {
+                best_attempt = attempt;
+            }
+
+            if stop_alternatives(&best_attempt.outcome, reason) {
+                break;
+            }
+        }
+
+        let mut after = continuations;
+
+        if continued_from != Some(best_attempt.id) {
+            after.extend(self.automatic_continuations());
+        }
+
+        if !after.is_empty() {
+            best_attempt = self.run_continuations(best_attempt, &after);
+        }
+
+        *board = best_attempt.board;
+
+        best_attempt.router
+    }
+
+    fn automatic_continuations(&self) -> Vec<Strategy> {
+        let mut result: Vec<Strategy> = Strategy::find("continue").into_iter().collect();
+
+        if self.settings.neck_width_um > 0.0 {
+            result.extend(Strategy::find("continue-no-neck"));
+        }
+
+        result
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RoutingSummary {
+    pub stop_reason: Option<StopReason>,
+    pub strategy: Option<String>,
+    pub passes: i32,
+}
+
+pub fn route_board(board: &mut BasicBoard, settings: &RouterSettings) -> RoutingSummary {
+    board.deterministic_limits = settings.deterministic;
+    let job = Rc::new(JobBudget::new(settings));
+    let router_enabled = settings.enabled && settings.max_passes >= 0;
+    let mut router = BatchAutorouter::new(
+        board,
+        settings.clone(),
+        !settings.fanout_enabled,
+        Rc::clone(&job),
+    );
+
+    if router_enabled && !job.is_timed_out() {
+        let strategies = parse_strategies(&settings.fallback_strategies);
+        let input = (!strategies.is_empty()).then(|| board.clone());
+        router.run_batch_loop(board);
+
+        if let Some(input) = input {
+            let mut runner = FallbackRunner {
+                settings,
+                job,
+                next_id: 0,
+            };
+            router = runner.run(board, router, &strategies, &input);
+        }
+    }
+
+    router.connection_router.database.finish_autoroute(board);
+
+    RoutingSummary {
+        stop_reason: router.last_stop_reason,
+        strategy: router.strategy_name,
+        passes: router.passes,
+    }
+}
