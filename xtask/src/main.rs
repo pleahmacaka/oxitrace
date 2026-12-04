@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-const USAGE: &str = "usage: cargo xtask oracle [--force] [--jobs N] [path-filter]
+const USAGE: &str =
+    "usage: cargo xtask oracle [--force] [--autoroute-only] [--jobs N] [path-filter]
        cargo xtask geometry-oracle [CASES SEED OUT-DIR]
        cargo xtask board-oracle
        cargo xtask ses-oracle";
@@ -18,15 +19,22 @@ const JOB_TIMEOUT: &str = "00:30:00";
 const KILL_AFTER: Duration = Duration::from_secs(31 * 60);
 const HEAP: &str = "-Xmx4g";
 const DEFAULT_JOBS: usize = 6;
+const AUTOROUTE_ONLY: &[&str] = &[
+    "--router.optimizer.enabled=false",
+    "--router.fanout.enabled=false",
+];
 
 struct Options {
     force: bool,
+    autoroute_only: bool,
     jobs: usize,
     filter: String,
 }
 
 struct Paths {
-    root: PathBuf,
+    out: PathBuf,
+    work: PathBuf,
+    extra_args: &'static [&'static str],
     vendor: PathBuf,
     java: PathBuf,
     jar: PathBuf,
@@ -34,21 +42,19 @@ struct Paths {
 
 impl Paths {
     fn ses(&self, board: &Path) -> PathBuf {
-        self.root.join("oracle").join(board.with_extension("ses"))
+        self.out.join(board.with_extension("ses"))
     }
 
     fn manifest(&self, board: &Path) -> PathBuf {
-        self.root.join("oracle").join(board.with_extension("json"))
+        self.out.join(board.with_extension("json"))
     }
 
     fn rejected(&self, board: &Path) -> PathBuf {
-        self.root
-            .join("oracle")
-            .join(board.with_extension("rejected"))
+        self.out.join(board.with_extension("rejected"))
     }
 
     fn work(&self, board: &Path) -> PathBuf {
-        self.root.join("target/oracle").join(board)
+        self.work.join(board)
     }
 
     fn has_outcome(&self, board: &Path) -> bool {
@@ -87,6 +93,7 @@ fn main() -> ExitCode {
 fn parse_options(args: &[String]) -> Result<Options> {
     let mut options = Options {
         force: false,
+        autoroute_only: false,
         jobs: DEFAULT_JOBS,
         filter: String::new(),
     };
@@ -96,6 +103,7 @@ fn parse_options(args: &[String]) -> Result<Options> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--force" => options.force = true,
+            "--autoroute-only" => options.autoroute_only = true,
             "--jobs" => {
                 options.jobs = args
                     .next()
@@ -180,8 +188,20 @@ fn oracle(options: &Options) -> Result<()> {
     let vendor = root.join("vendor/freerouting");
     let jar = build_jar(&vendor)?;
     let java = java();
+    let (out, work, extra_args) = if options.autoroute_only {
+        (
+            root.join("oracle/autoroute"),
+            root.join("target/oracle-autoroute"),
+            AUTOROUTE_ONLY,
+        )
+    } else {
+        (root.join("oracle"), root.join("target/oracle"), &[][..])
+    };
+
     let paths = Paths {
-        root,
+        out,
+        work,
+        extra_args,
         vendor,
         java,
         jar,
@@ -315,6 +335,7 @@ fn route(paths: &Paths, board: &Path) -> Result<Option<ExitStatus>> {
             "--usage_and_diagnostic_data.disable_analytics=true",
             "--router.max_threads=1",
         ])
+        .args(paths.extra_args)
         .arg(format!("--router.job_timeout={JOB_TIMEOUT}"))
         .arg(prefixed("--router.result_json=", &manifest))
         // keeps the user's own freerouting.json settings out of the oracle runs
