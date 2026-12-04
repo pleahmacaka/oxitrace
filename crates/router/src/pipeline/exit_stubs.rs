@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use oxitrace_board::drc::is_same_logical_pad;
-use oxitrace_board::facade::{BasicBoard, java_hash_map_positions};
+use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind};
 use oxitrace_board::rules::clearance_matrix::ClearanceMatrix;
 use oxitrace_board::structure::{FixedState, Unit};
@@ -390,6 +390,30 @@ fn row_pitch(laterals: impl Iterator<Item = i32> + Clone) -> i32 {
     values.windows(2).map(|w| w[1] - w[0]).min().unwrap_or(0)
 }
 
+fn compute_if_absent_order(hashes: &[i32]) -> Vec<usize> {
+    let spread = |h: i32| (h ^ ((h as u32) >> 16) as i32) as u32 as usize;
+    let mut table: Vec<Vec<usize>> = Vec::new();
+
+    for (position, &hash) in hashes.iter().enumerate() {
+        if table.is_empty() || position > table.len() * 3 / 4 {
+            let capacity = (table.len() * 2).max(16);
+            let mut grown = vec![Vec::new(); capacity];
+
+            for p in table.into_iter().flatten() {
+                grown[spread(hashes[p]) & (capacity - 1)].push(p);
+            }
+
+            table = grown;
+        }
+
+        let index = spread(hash) & (table.len() - 1);
+        // HashMap.computeIfAbsent links a new key at the head of its bucket, unlike put
+        table[index].insert(0, position);
+    }
+
+    table.into_iter().flatten().collect()
+}
+
 fn fans(board: &mut BasicBoard, stubs: Vec<Stub>) -> Vec<Stub> {
     let inward_pins: HashSet<i32> = stubs
         .iter()
@@ -451,7 +475,7 @@ fn fans(board: &mut BasicBoard, stubs: Vec<Stub>) -> Vec<Stub> {
         .collect();
     let mut rows: Vec<Option<Vec<RowEntry>>> = rows.into_iter().map(Some).collect();
 
-    for position in java_hash_map_positions(&hashes) {
+    for position in compute_if_absent_order(&hashes) {
         let (dx, dy, line) = keys[position];
         let mut all = rows[position].take().expect("row visited once");
         all.sort_by_key(|e| e.lateral);

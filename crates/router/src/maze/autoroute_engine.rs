@@ -167,15 +167,6 @@ impl AutorouteEngine {
         self.room_count = 0;
         self.item_infos.clear();
         self.room_by_tree_id.clear();
-        self.rooms.clear();
-        self.doors.clear();
-        self.target_doors.clear();
-        self.drills.clear();
-        let pages: Vec<_> = self.drill_page_array.page_ids().collect();
-
-        for page in pages {
-            self.invalidate_drill_page(page);
-        }
     }
 
     pub fn add_incomplete_expansion_room(

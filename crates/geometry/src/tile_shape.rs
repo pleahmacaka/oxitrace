@@ -737,7 +737,8 @@ impl TileShape {
             |distance: f64, point: FloatPoint, nearest: &mut Vec<Option<FloatPoint>>| {
                 for j in 0..result_count {
                     if distance < min_dists[j] {
-                        for k in (j + 1..result_count).rev() {
+                        // the original shifts forward, repeating the entry at j; results depend on it
+                        for k in j + 1..result_count {
                             min_dists[k] = min_dists[k - 1];
                             nearest[k] = nearest[k - 1];
                         }
@@ -846,7 +847,8 @@ impl TileShape {
 
             for j in 0..result_count {
                 if current_max < min_dists[j] {
-                    for k in (j + 1..result_count).rev() {
+                    // the original shifts forward, repeating the entry at j; results depend on it
+                    for k in j + 1..result_count {
                         min_dists[k] = min_dists[k - 1];
                         translations[k] = translations[k - 1];
                     }
