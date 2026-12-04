@@ -9,7 +9,10 @@ use clap::{Args, Parser, Subcommand};
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind};
 use oxitrace_board::state::{BoardEvent, BoardObservers};
-use oxitrace_daemon::{Client, Endpoint, serve};
+use std::sync::Arc;
+
+use oxitrace_analytics::{AnalyticsSink, JsonlSink, NullSink, default_data_dir};
+use oxitrace_daemon::{Client, Endpoint, serve_with_analytics};
 use oxitrace_geometry::Point;
 use oxitrace_protocol::{JobId, JobInfo, JobState, Request, Response, RouteOptions};
 use oxitrace_router::net_incompletes::{incomplete_count, maximum_connections};
@@ -135,6 +138,59 @@ enum Command {
         #[command(flatten)]
         client: ClientArgs,
     },
+    Mcp {
+        #[arg(long, value_name = "ADDR")]
+        http: Option<SocketAddr>,
+
+        #[command(flatten)]
+        client: ClientArgs,
+    },
+    Api {
+        #[arg(long, value_name = "ADDR", default_value = "127.0.0.1:37864")]
+        addr: SocketAddr,
+
+        #[command(flatten)]
+        client: ClientArgs,
+    },
+}
+
+#[derive(Args, Clone, Default)]
+struct AnalyticsArgs {
+    #[arg(long = "data-dir", value_name = "DIR")]
+    data_dir: Option<PathBuf>,
+
+    #[arg(long = "no-analytics")]
+    no_analytics: bool,
+}
+
+impl AnalyticsArgs {
+    fn daemon_args(&self) -> Vec<String> {
+        let mut args = Vec::new();
+
+        if let Some(dir) = &self.data_dir {
+            args.push("--data-dir".to_string());
+            args.push(dir.display().to_string());
+        }
+
+        if self.no_analytics {
+            args.push("--no-analytics".to_string());
+        }
+
+        args
+    }
+
+    fn sink(&self) -> Result<Arc<dyn AnalyticsSink>, String> {
+        if self.no_analytics {
+            return Ok(Arc::new(NullSink));
+        }
+
+        let Some(dir) = self.data_dir.clone().or_else(default_data_dir) else {
+            return Ok(Arc::new(NullSink));
+        };
+        let sink = JsonlSink::new(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+
+        Ok(Arc::new(sink))
+    }
 }
 
 #[derive(Subcommand)]
@@ -142,6 +198,9 @@ enum DaemonAction {
     Start {
         #[arg(long, value_name = "ADDR")]
         tcp: Option<SocketAddr>,
+
+        #[command(flatten)]
+        analytics: AnalyticsArgs,
 
         #[command(flatten)]
         client: ClientArgs,
@@ -152,6 +211,9 @@ enum DaemonAction {
 
         #[arg(long = "max-jobs", value_name = "N")]
         max_jobs: Option<usize>,
+
+        #[command(flatten)]
+        analytics: AnalyticsArgs,
 
         #[command(flatten)]
         client: ClientArgs,
@@ -432,11 +494,13 @@ fn ping(client: &ClientArgs) -> Option<String> {
     }
 }
 
-fn start_daemon(tcp: Option<SocketAddr>, client: &ClientArgs) -> Result<(), String> {
+fn start_daemon(
+    tcp: Option<SocketAddr>,
+    analytics: &AnalyticsArgs,
+    client: &ClientArgs,
+) -> Result<String, String> {
     if ping(client).is_some() {
-        println!("daemon already running at {}", client.endpoint);
-
-        return Ok(());
+        return Ok(format!("daemon already running at {}", client.endpoint));
     }
 
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -451,6 +515,8 @@ fn start_daemon(tcp: Option<SocketAddr>, client: &ClientArgs) -> Result<(), Stri
         command.args(["--tcp", &tcp.to_string()]);
     }
 
+    command.args(analytics.daemon_args());
+
     detach(&mut command);
     command
         .spawn()
@@ -460,9 +526,7 @@ fn start_daemon(tcp: Option<SocketAddr>, client: &ClientArgs) -> Result<(), Stri
 
     while Instant::now() < deadline {
         if ping(client).is_some() {
-            println!("daemon started at {}", client.endpoint);
-
-            return Ok(());
+            return Ok(format!("daemon started at {}", client.endpoint));
         }
 
         std::thread::sleep(Duration::from_millis(100));
@@ -489,10 +553,15 @@ fn detach(command: &mut std::process::Command) {
 
 fn daemon(action: &DaemonAction) -> Result<(), String> {
     match action {
-        DaemonAction::Start { tcp, client } => start_daemon(*tcp, client),
+        DaemonAction::Start {
+            tcp,
+            analytics,
+            client,
+        } => start_daemon(*tcp, analytics, client).map(|m| println!("{m}")),
         DaemonAction::Run {
             tcp,
             max_jobs,
+            analytics,
             client,
         } => {
             let mut endpoints = vec![client.endpoint.clone()];
@@ -504,7 +573,8 @@ fn daemon(action: &DaemonAction) -> Result<(), String> {
                 config.max_concurrent_jobs = *max_jobs;
             }
 
-            serve(&endpoints, config).map_err(|e| format!("{}: {e}", client.endpoint))
+            serve_with_analytics(&endpoints, config, analytics.sink()?)
+                .map_err(|e| format!("{}: {e}", client.endpoint))
         }
         DaemonAction::Stop { client } => {
             call(client, &Request::Shutdown)?;
@@ -572,6 +642,22 @@ fn run_command(command: &Command) -> Result<(), String> {
             follow(client, *id, |line| {
                 let _ = writeln!(stdout, "{line}");
             })
+        }
+        Command::Mcp { http, client } => {
+            start_daemon(None, &AnalyticsArgs::default(), client)?;
+            let endpoint = client.endpoint.clone();
+            let outcome = match http {
+                Some(addr) => oxitrace_mcp::run_http(endpoint, *addr),
+                None => oxitrace_mcp::run_stdio(endpoint),
+            };
+
+            outcome.map_err(|e| e.to_string())
+        }
+        Command::Api { addr, client } => {
+            start_daemon(None, &AnalyticsArgs::default(), client)?;
+            eprintln!("api listening on http://{addr}/api/v1");
+
+            oxitrace_api::run(client.endpoint.clone(), *addr).map_err(|e| e.to_string())
         }
     }
 }

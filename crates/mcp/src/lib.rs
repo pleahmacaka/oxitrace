@@ -1,0 +1,462 @@
+use std::io;
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use oxitrace_daemon::{Client, Endpoint};
+use oxitrace_protocol::{
+    EditCommand, ExportFormat, JobId, Request, Response, RouteOptions, SessionId, SessionOp,
+};
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
+use rmcp::{ErrorData, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone)]
+pub struct OxtServer {
+    endpoint: Endpoint,
+    current: Arc<Mutex<Option<SessionId>>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct LoadParams {
+    #[schemars(description = "Path of a Specctra DSN file on this machine")]
+    pub path: String,
+    #[serde(flatten)]
+    pub options: RouteParams,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct RouteParams {
+    #[schemars(
+        description = "Use work limits instead of wall-clock limits for reproducible results"
+    )]
+    pub deterministic: Option<bool>,
+    pub optimizer: Option<bool>,
+    pub fanout: Option<bool>,
+    pub max_passes: Option<i32>,
+    pub timeout_seconds: Option<u64>,
+}
+
+impl RouteParams {
+    fn options(&self) -> RouteOptions {
+        RouteOptions {
+            optimizer_enabled: self.optimizer,
+            fanout_enabled: self.fanout,
+            max_passes: self.max_passes,
+            job_timeout_seconds: self.timeout_seconds,
+            deterministic: self.deterministic.unwrap_or(false),
+        }
+    }
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+pub struct SessionParams {
+    #[schemars(description = "Session id from board_load; defaults to the last loaded board")]
+    pub session: Option<SessionId>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct QueryParams {
+    pub session: Option<SessionId>,
+    #[schemars(description = "Net name")]
+    pub net: Option<String>,
+    #[schemars(description = "Area [x0, y0, x1, y1] in board units")]
+    pub area: Option<[i32; 4]>,
+    #[schemars(description = "Maximum items listed, default 50")]
+    pub limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct LimitParams {
+    pub session: Option<SessionId>,
+    pub limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct MoveParams {
+    pub session: Option<SessionId>,
+    #[schemars(description = "Component name, as in component_list")]
+    pub component: String,
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ConnectionParams {
+    pub session: Option<SessionId>,
+    #[schemars(description = "Id of a pin, via or trace to connect to the rest of its net")]
+    pub item: i32,
+    #[schemars(description = "Net name, when the item belongs to several nets")]
+    pub net: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct NetParams {
+    pub session: Option<SessionId>,
+    pub net: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct AutorouteParams {
+    pub session: Option<SessionId>,
+    #[serde(flatten)]
+    pub options: RouteParams,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct JobParams {
+    pub job: JobId,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ExportParams {
+    pub session: Option<SessionId>,
+    #[schemars(description = "ses (default) or kicad")]
+    pub format: Option<Format>,
+    #[schemars(description = "Write the file here instead of returning its text")]
+    pub path: Option<String>,
+}
+
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Format {
+    Ses,
+    Kicad,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct RenderParams {
+    pub session: Option<SessionId>,
+    #[schemars(description = "Image width in pixels, default 800")]
+    pub width: Option<u32>,
+    #[schemars(description = "Image height in pixels, default 600")]
+    pub height: Option<u32>,
+}
+
+type ToolResult = Result<CallToolResult, ErrorData>;
+
+fn text(value: &impl Serialize) -> ToolResult {
+    let json =
+        serde_json::to_string(value).map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+
+    Ok(CallToolResult::success(vec![ContentBlock::text(json)]))
+}
+
+fn failure(message: impl Into<String>) -> ToolResult {
+    Ok(CallToolResult::error(vec![ContentBlock::text(message)]))
+}
+
+fn payload(response: Response) -> ToolResult {
+    match response {
+        Response::Error { message } => failure(message),
+        Response::Ok => text(&serde_json::json!({ "ok": true })),
+        Response::Session { session, summary } => {
+            text(&serde_json::json!({ "session": session, "summary": summary }))
+        }
+        Response::Summary { summary } => text(&summary),
+        Response::Items { total, items } => {
+            text(&serde_json::json!({ "total": total, "items": items }))
+        }
+        Response::Components { total, components } => {
+            text(&serde_json::json!({ "total": total, "components": components }))
+        }
+        Response::Edited { diff, unrouted } => {
+            text(&serde_json::json!({ "diff": diff, "unrouted": unrouted }))
+        }
+        Response::Routed {
+            attempts,
+            diff,
+            unrouted,
+        } => text(&serde_json::json!({ "attempts": attempts, "diff": diff, "unrouted": unrouted })),
+        Response::Drc { total, violations } => {
+            text(&serde_json::json!({ "total": total, "violations": violations }))
+        }
+        Response::Metrics { metrics } => text(&metrics),
+        Response::Submitted { job } => text(&serde_json::json!({ "job": job })),
+        Response::Job { job } => text(&job),
+        other => failure(format!("unexpected daemon response {other:?}")),
+    }
+}
+
+impl OxtServer {
+    pub fn new(endpoint: Endpoint) -> OxtServer {
+        OxtServer {
+            endpoint,
+            current: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    async fn call(&self, request: Request) -> Result<Response, ErrorData> {
+        let endpoint = self.endpoint.clone();
+
+        tokio::task::spawn_blocking(move || {
+            Client::connect(&endpoint)
+                .and_then(|mut c| c.request(&request))
+                .map_err(|e| {
+                    ErrorData::internal_error(
+                        format!("cannot reach the oxitrace daemon at {endpoint}: {e}"),
+                        None,
+                    )
+                })
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+    }
+
+    fn session(&self, explicit: Option<SessionId>) -> Result<SessionId, ErrorData> {
+        explicit
+            .or(*self.current.lock().unwrap_or_else(|e| e.into_inner()))
+            .ok_or_else(|| {
+                ErrorData::invalid_params("no board loaded; call board_load first", None)
+            })
+    }
+
+    async fn session_call(
+        &self,
+        session: Option<SessionId>,
+        op: SessionOp,
+    ) -> Result<Response, ErrorData> {
+        let session = self.session(session)?;
+
+        self.call(Request::Session { session, op }).await
+    }
+
+    async fn session_tool(&self, session: Option<SessionId>, op: SessionOp) -> ToolResult {
+        payload(self.session_call(session, op).await?)
+    }
+}
+
+#[tool_router]
+impl OxtServer {
+    #[tool(
+        description = "Load a Specctra DSN board into a new session and make it the current board. Returns the session id and a summary."
+    )]
+    async fn board_load(&self, Parameters(p): Parameters<LoadParams>) -> ToolResult {
+        let dsn = match std::fs::read(&p.path) {
+            Ok(bytes) => bytes,
+            Err(e) => return failure(format!("{}: {e}", p.path)),
+        };
+        let file_name = Path::new(&p.path)
+            .file_name()
+            .map_or_else(|| p.path.clone(), |n| n.to_string_lossy().into_owned());
+        let response = self
+            .call(Request::SessionLoad {
+                file_name,
+                dsn,
+                options: p.options.options(),
+            })
+            .await?;
+
+        if let Response::Session { session, .. } = &response {
+            *self.current.lock().unwrap_or_else(|e| e.into_inner()) = Some(*session);
+        }
+
+        payload(response)
+    }
+
+    #[tool(
+        description = "Board summary: layers, nets, components, size in board units, unit scale, and routing metrics."
+    )]
+    async fn board_summary(&self, Parameters(p): Parameters<SessionParams>) -> ToolResult {
+        self.session_tool(p.session, SessionOp::Summary).await
+    }
+
+    #[tool(
+        description = "List items (pins, vias, traces, areas) filtered by net and/or area. Short summaries with ids, nets, layers and bounds."
+    )]
+    async fn board_query(&self, Parameters(p): Parameters<QueryParams>) -> ToolResult {
+        self.session_tool(
+            p.session,
+            SessionOp::Query {
+                net: p.net,
+                area: p.area,
+                limit: p.limit,
+            },
+        )
+        .await
+    }
+
+    #[tool(
+        description = "List components with location, rotation, side and whether they are fixed."
+    )]
+    async fn component_list(&self, Parameters(p): Parameters<LimitParams>) -> ToolResult {
+        self.session_tool(p.session, SessionOp::Components { limit: p.limit })
+            .await
+    }
+
+    #[tool(description = "Move a component to a new location in board units. Undoable.")]
+    async fn component_move(&self, Parameters(p): Parameters<MoveParams>) -> ToolResult {
+        let command = EditCommand::MoveComponent {
+            component: p.component,
+            to: [p.x, p.y],
+        };
+
+        self.session_tool(p.session, SessionOp::Edit { command })
+            .await
+    }
+
+    #[tool(
+        description = "Route one item (usually a pin) to the rest of its net with the maze router. Undoable."
+    )]
+    async fn route_connection(&self, Parameters(p): Parameters<ConnectionParams>) -> ToolResult {
+        self.session_tool(
+            p.session,
+            SessionOp::RouteConnection {
+                item: p.item,
+                net: p.net,
+            },
+        )
+        .await
+    }
+
+    #[tool(description = "Route the open connections of one net. Undoable.")]
+    async fn route_net(&self, Parameters(p): Parameters<NetParams>) -> ToolResult {
+        self.session_tool(p.session, SessionOp::RouteNet { net: p.net })
+            .await
+    }
+
+    #[tool(
+        description = "Start the batch autorouter (fanout, routing passes, optimizer) on the session board. Returns a job id; poll job_status. The result lands in the session and is undoable."
+    )]
+    async fn autoroute_start(&self, Parameters(p): Parameters<AutorouteParams>) -> ToolResult {
+        self.session_tool(
+            p.session,
+            SessionOp::Autoroute {
+                options: p.options.options(),
+            },
+        )
+        .await
+    }
+
+    #[tool(description = "Job state, phase, pass and unrouted count.")]
+    async fn job_status(&self, Parameters(p): Parameters<JobParams>) -> ToolResult {
+        payload(self.call(Request::Status { job: p.job }).await?)
+    }
+
+    #[tool(description = "Cancel a job; it stops at the next connection.")]
+    async fn job_cancel(&self, Parameters(p): Parameters<JobParams>) -> ToolResult {
+        payload(self.call(Request::Cancel { job: p.job }).await?)
+    }
+
+    #[tool(
+        description = "Run the clearance check. Returns the violation count and the first violations."
+    )]
+    async fn drc_run(&self, Parameters(p): Parameters<LimitParams>) -> ToolResult {
+        self.session_tool(p.session, SessionOp::Drc { limit: p.limit })
+            .await
+    }
+
+    #[tool(
+        description = "Routing metrics: connections, unrouted, completion, vias, traces, total trace length in mm."
+    )]
+    async fn metrics(&self, Parameters(p): Parameters<SessionParams>) -> ToolResult {
+        self.session_tool(p.session, SessionOp::Metrics).await
+    }
+
+    #[tool(description = "Undo the last edit, routing call or autoroute job on the session board.")]
+    async fn undo(&self, Parameters(p): Parameters<SessionParams>) -> ToolResult {
+        let command = EditCommand::Undo;
+
+        self.session_tool(p.session, SessionOp::Edit { command })
+            .await
+    }
+
+    #[tool(description = "Redo the last undone change.")]
+    async fn redo(&self, Parameters(p): Parameters<SessionParams>) -> ToolResult {
+        let command = EditCommand::Redo;
+
+        self.session_tool(p.session, SessionOp::Edit { command })
+            .await
+    }
+
+    #[tool(description = "Export the routed board as a Specctra session (SES) file.")]
+    async fn export(&self, Parameters(p): Parameters<ExportParams>) -> ToolResult {
+        let format = match p.format {
+            Some(Format::Kicad) => ExportFormat::Kicad,
+            _ => ExportFormat::Ses,
+        };
+
+        match self
+            .session_call(p.session, SessionOp::Export { format })
+            .await?
+        {
+            Response::File { bytes, .. } => match p.path {
+                Some(path) => match std::fs::write(&path, &bytes) {
+                    Ok(()) => text(&serde_json::json!({ "path": path, "bytes": bytes.len() })),
+                    Err(e) => failure(format!("{path}: {e}")),
+                },
+                None => Ok(CallToolResult::success(vec![ContentBlock::text(
+                    String::from_utf8_lossy(&bytes).into_owned(),
+                )])),
+            },
+            other => payload(other),
+        }
+    }
+
+    #[tool(description = "Render the current board as a PNG image, layers colored.")]
+    async fn render_preview(&self, Parameters(p): Parameters<RenderParams>) -> ToolResult {
+        let op = SessionOp::Render {
+            width: p.width.unwrap_or(800),
+            height: p.height.unwrap_or(600),
+        };
+
+        match self.session_call(p.session, op).await? {
+            Response::File { bytes, .. } => Ok(CallToolResult::success(vec![ContentBlock::image(
+                STANDARD.encode(bytes),
+                "image/png",
+            )])),
+            other => payload(other),
+        }
+    }
+}
+
+#[tool_handler]
+impl ServerHandler for OxtServer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("oxitrace", env!("CARGO_PKG_VERSION")))
+            .with_instructions(
+                "PCB autorouter. Call board_load with a DSN path, inspect with board_summary, \
+                 board_query and render_preview, route with autoroute_start (poll job_status) \
+                 or route_net and route_connection, check with drc_run and metrics, then export.",
+            )
+    }
+}
+
+fn runtime() -> io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+}
+
+pub fn run_stdio(endpoint: Endpoint) -> io::Result<()> {
+    runtime()?.block_on(async {
+        let service = OxtServer::new(endpoint)
+            .serve(rmcp::transport::stdio())
+            .await
+            .map_err(io::Error::other)?;
+        service.waiting().await.map_err(io::Error::other)?;
+
+        Ok(())
+    })
+}
+
+pub fn run_http(endpoint: Endpoint, addr: SocketAddr) -> io::Result<()> {
+    runtime()?.block_on(async {
+        let service = StreamableHttpService::new(
+            move || Ok(OxtServer::new(endpoint.clone())),
+            Arc::new(LocalSessionManager::default()),
+            StreamableHttpServerConfig::default(),
+        );
+        let app = axum::Router::new().nest_service("/mcp", service);
+        let listener = tokio::net::TcpListener::bind(addr).await?;
+
+        axum::serve(listener, app).await
+    })
+}
