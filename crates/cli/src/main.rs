@@ -151,6 +151,18 @@ enum Command {
         #[command(flatten)]
         client: ClientArgs,
     },
+    Edit {
+        dsn: PathBuf,
+
+        #[arg(long = "out", value_name = "SES")]
+        out: Option<PathBuf>,
+
+        #[command(flatten)]
+        route: RouteArgs,
+
+        #[command(flatten)]
+        client: ClientArgs,
+    },
     Mcp {
         #[arg(long, value_name = "ADDR")]
         http: Option<SocketAddr>,
@@ -481,6 +493,33 @@ fn fetch_result(client: &ClientArgs, id: JobId, output: &Path) -> Result<JobInfo
     }
 }
 
+fn edit(
+    dsn: &Path,
+    out: Option<&Path>,
+    route: &RouteArgs,
+    client: &ClientArgs,
+) -> Result<(), String> {
+    let bytes = std::fs::read(dsn).map_err(|e| format!("{}: {e}", dsn.display()))?;
+    let request = Request::SessionLoad {
+        file_name: file_name(dsn),
+        dsn: bytes,
+        options: route.options(),
+    };
+    let Response::Session { session, .. } = call(client, &request)? else {
+        return Err("unexpected response to session load".to_string());
+    };
+    println!("{session}");
+
+    let save_path = out.map_or_else(|| dsn.with_extension("ses"), Path::to_path_buf);
+    oxitrace_viewer::run(
+        client.endpoint.clone(),
+        Target::Session(session),
+        Some(save_path),
+    );
+
+    Ok(())
+}
+
 fn submit(
     dsn: &Path,
     out: Option<&Path>,
@@ -500,7 +539,7 @@ fn submit(
     println!("{job}");
 
     if view {
-        oxitrace_viewer::run(client.endpoint.clone(), Target::Job(job));
+        oxitrace_viewer::run(client.endpoint.clone(), Target::Job(job), None);
     }
 
     let Some(out) = out else {
@@ -644,10 +683,16 @@ fn run_command(command: &Command) -> Result<(), String> {
                 (Some(job), None) => Target::Job(*job),
                 (None, None) => Target::Job(latest_job(client)?),
             };
-            oxitrace_viewer::run(client.endpoint.clone(), target);
+            oxitrace_viewer::run(client.endpoint.clone(), target, None);
 
             Ok(())
         }
+        Command::Edit {
+            dsn,
+            out,
+            route,
+            client,
+        } => edit(dsn, out.as_deref(), route, client),
         Command::Jobs { client } => {
             let Response::Jobs { jobs } = call(client, &Request::Jobs)? else {
                 return Err("unexpected response to jobs".to_string());

@@ -190,6 +190,7 @@ fn item(id: i32) -> ItemView {
         kind: "PolylineTrace".to_string(),
         nets: vec![1],
         fixed: false,
+        component: None,
         geometry: Geometry::Trace {
             layer: 0,
             width: 10,

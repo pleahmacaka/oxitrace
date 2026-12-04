@@ -1,14 +1,16 @@
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels,
-    Point, Render, ScrollWheelEvent, SharedString, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, canvas, div, point, prelude::*, px, rgb, rgba, size,
+    App, Bounds, Context, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render, ScrollWheelEvent,
+    SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, canvas, div, point,
+    prelude::*, px, rgb, rgba, size,
 };
 use oxitrace_protocol::transport::Endpoint;
 use oxitrace_protocol::{Geometry, ItemView};
@@ -16,6 +18,7 @@ use oxitrace_protocol::{Geometry, ItemView};
 use crate::attach::{
     Attachment, BoardModel, Target, connection_label, group, phase_label, state_label,
 };
+use crate::edit::{Editor, RouteCursor, Tool, pick};
 
 const FONT: &[u8] = include_bytes!("../assets/fonts/Pretendard-Regular.otf");
 
@@ -29,6 +32,23 @@ const POLL: Duration = Duration::from_millis(100);
 
 const LOG_LINES: usize = 40;
 
+const PICK_SLACK: f32 = 4.0;
+
+const KEYS: [(&str, &str); 12] = [
+    ("V", "선택"),
+    ("W", "배선"),
+    ("M", "부품 이동"),
+    ("D", "삭제"),
+    ("1 ~ 9", "레이어 전환, 배선 중 비아 추가"),
+    ("R", "부품 회전"),
+    ("F", "부품 뒤집기"),
+    ("Esc", "배선 종료"),
+    ("Delete", "선택 아이템 삭제"),
+    ("Ctrl+Z", "실행 취소"),
+    ("Ctrl+Y", "다시 실행"),
+    ("Ctrl+S", "저장"),
+];
+
 fn layer_color(layer: usize, alpha: f32) -> Hsla {
     let mut color: Hsla = rgb(LAYER_COLORS[layer % LAYER_COLORS.len()]).into();
     color.a = alpha;
@@ -36,16 +56,24 @@ fn layer_color(layer: usize, alpha: f32) -> Hsla {
     color
 }
 
-pub fn run(endpoint: Endpoint, target: Target) {
+pub fn run(endpoint: Endpoint, target: Target, save_path: Option<PathBuf>) {
     gpui_platform::application().run(move |cx: &mut App| {
         if let Err(e) = cx.text_system().add_fonts(vec![Cow::Borrowed(FONT)]) {
             eprintln!("oxt view: {e}");
         }
 
+        let editing = matches!(target, Target::Session(_));
         let bounds = Bounds::centered(None, size(px(1280.), px(820.)), cx);
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
-                title: Some("oxitrace 미리보기".into()),
+                title: Some(
+                    if editing {
+                        "oxitrace 편집"
+                    } else {
+                        "oxitrace 미리보기"
+                    }
+                    .into(),
+                ),
                 ..Default::default()
             }),
             focus: true,
@@ -53,8 +81,19 @@ pub fn run(endpoint: Endpoint, target: Target) {
             ..Default::default()
         };
 
-        if let Err(e) = cx.open_window(options, |_, cx| {
-            cx.new(|cx| Viewer::new(Attachment::start(endpoint, target), cx))
+        if let Err(e) = cx.open_window(options, |window, cx| {
+            let attachment = Attachment::start(endpoint.clone(), target);
+            let editor = match target {
+                Target::Session(session) => Some(Editor::start(
+                    endpoint.clone(),
+                    session,
+                    attachment.shared(),
+                    save_path.clone(),
+                )),
+                Target::Job(_) => None,
+            };
+
+            cx.new(|cx| Viewer::new(attachment, editor, window, cx))
         }) {
             eprintln!("oxt view: {e}");
             cx.quit();
@@ -67,25 +106,38 @@ pub fn run(endpoint: Endpoint, target: Target) {
 
 struct Viewer {
     attachment: Attachment,
+    editor: Option<Editor>,
+    focus: FocusHandle,
+    tool: Tool,
+    layer: i32,
+    selected: Option<i32>,
+    mouse: Option<Point<Pixels>>,
+    move_drag: Option<(String, Point<Pixels>)>,
     hidden: BTreeSet<usize>,
     zoom: f32,
     pan: Point<Pixels>,
     drag: Option<(Point<Pixels>, Point<Pixels>)>,
     canvas_bounds: Rc<Cell<Bounds<Pixels>>>,
-    seen: u64,
+    seen: (u64, u64),
 }
 
 impl Viewer {
-    fn new(attachment: Attachment, cx: &mut Context<Self>) -> Viewer {
+    fn new(
+        attachment: Attachment,
+        editor: Option<Editor>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Viewer {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(POLL).await;
 
                 let updated = this.update(cx, |viewer, cx| {
-                    let revision = viewer.attachment.state().revision;
+                    let seen = viewer.revisions();
 
-                    if revision != viewer.seen {
-                        viewer.seen = revision;
+                    if seen != viewer.seen {
+                        viewer.seen = seen;
+                        viewer.follow_route();
                         cx.notify();
                     }
                 });
@@ -97,15 +149,70 @@ impl Viewer {
         })
         .detach();
 
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+
         Viewer {
             attachment,
+            editor,
+            focus,
+            tool: Tool::default(),
+            layer: 0,
+            selected: None,
+            mouse: None,
+            move_drag: None,
             hidden: BTreeSet::new(),
             zoom: 1.0,
             pan: point(px(0.), px(0.)),
             drag: None,
             canvas_bounds: Rc::new(Cell::new(Bounds::default())),
-            seen: 0,
+            seen: (0, 0),
         }
+    }
+
+    fn revisions(&self) -> (u64, u64) {
+        let edit = self.editor.as_ref().map_or(0, |e| e.state().revision);
+
+        (self.attachment.state().revision, edit)
+    }
+
+    fn route(&self) -> Option<RouteCursor> {
+        self.editor.as_ref().and_then(|e| e.state().route)
+    }
+
+    fn follow_route(&mut self) {
+        if let Some(route) = self.route() {
+            self.layer = route.layer;
+        }
+    }
+
+    fn board(&self) -> Option<Arc<BoardModel>> {
+        self.attachment.state().board.clone()
+    }
+
+    fn projection(&self, board: &BoardModel) -> Projection {
+        Projection::new(self.canvas_bounds.get(), board, self.zoom, self.pan)
+    }
+
+    fn picked(&self, position: Point<Pixels>) -> Option<ItemView> {
+        let board = self.board()?;
+        let projection = self.projection(&board);
+        let visible = |layer: i32| !self.hidden.contains(&(layer as usize));
+        let slack = f64::from(PICK_SLACK) / projection.scale;
+
+        pick(&board, projection.unproject(position), &visible, slack).cloned()
+    }
+
+    fn board_point(&self, position: Point<Pixels>) -> Option<[f64; 2]> {
+        let board = self.board()?;
+
+        Some(self.projection(&board).unproject(position))
+    }
+
+    fn selected_component(&self) -> Option<String> {
+        let board = self.board()?;
+
+        board.items.get(&self.selected?)?.component.clone()
     }
 
     fn reset_view(&mut self, cx: &mut Context<Self>) {
@@ -122,6 +229,129 @@ impl Viewer {
 
         self.pan += (position - centre) * (1.0 - applied);
         self.zoom = zoom;
+        cx.notify();
+    }
+
+    fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        if let Some(editor) = &self.editor {
+            editor.cancel_route();
+        }
+
+        self.tool = tool;
+        self.move_drag = None;
+        cx.notify();
+    }
+
+    fn mouse_down(&mut self, e: &MouseDownEvent, cx: &mut Context<Self>) {
+        let position = e.position;
+
+        match (self.tool, &self.editor) {
+            (Tool::Route, Some(editor)) => {
+                if let Some([x, y]) = self.board_point(position) {
+                    editor.route_click([x.round() as i32, y.round() as i32], self.layer);
+                }
+            }
+            (Tool::Move, Some(_)) => {
+                let picked = self.picked(position);
+                self.selected = picked.as_ref().map(|i| i.id);
+                self.move_drag = picked
+                    .and_then(|i| i.component)
+                    .map(|name| (name, position));
+            }
+            (Tool::Delete, Some(editor)) => {
+                if let Some(item) = self.picked(position) {
+                    editor.delete(item.id);
+                }
+            }
+            _ => {
+                self.selected = self.picked(position).map(|i| i.id);
+                self.drag = Some((position, self.pan));
+            }
+        }
+
+        cx.notify();
+    }
+
+    fn mouse_up(&mut self, e: &MouseUpEvent, cx: &mut Context<Self>) {
+        self.drag = None;
+
+        let Some((name, start)) = self.move_drag.take() else {
+            return;
+        };
+        let moved =
+            f32::from((e.position - start).x).abs() + f32::from((e.position - start).y).abs();
+
+        if let (Some(editor), Some(from), Some(to), true) = (
+            &self.editor,
+            self.board_point(start),
+            self.board_point(e.position),
+            moved > 3.0,
+        ) {
+            let delta = [
+                (to[0] - from[0]).round() as i32,
+                (to[1] - from[1]).round() as i32,
+            ];
+            editor.move_component(&name, delta, 0.0, false);
+        }
+
+        cx.notify();
+    }
+
+    fn key_down(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(editor) = &self.editor else {
+            return;
+        };
+        let key = e.keystroke.key.as_str();
+        let control = e.keystroke.modifiers.control || e.keystroke.modifiers.platform;
+
+        match (control, key) {
+            (true, "z") => editor.undo(),
+            (true, "y") => editor.redo(),
+            (true, "s") => editor.save(),
+            (false, "v" | "w" | "m" | "d") => {
+                let tool = match key {
+                    "w" => Tool::Route,
+                    "m" => Tool::Move,
+                    "d" => Tool::Delete,
+                    _ => Tool::Select,
+                };
+
+                return self.set_tool(tool, cx);
+            }
+            (false, "escape") => {
+                editor.cancel_route();
+                self.selected = None;
+            }
+            (false, "delete" | "backspace") => {
+                if let Some(id) = self.selected.take() {
+                    editor.delete(id);
+                }
+            }
+            (false, "r" | "f") => {
+                if let Some(name) = self.selected_component() {
+                    let flip = key == "f";
+                    editor.move_component(&name, [0, 0], if flip { 0.0 } else { 90.0 }, flip);
+                }
+            }
+            (false, digit) => {
+                let layers = self.board().map_or(0, |b| b.layers.len());
+                let Some(layer) = digit.parse::<usize>().ok().and_then(|d| d.checked_sub(1)) else {
+                    return;
+                };
+
+                if layer >= layers {
+                    return;
+                }
+
+                if editor.state().route.is_some() {
+                    editor.change_layer(layer as i32);
+                } else {
+                    self.layer = layer as i32;
+                }
+            }
+            _ => return,
+        }
+
         cx.notify();
     }
 
@@ -148,6 +378,30 @@ impl Viewer {
 
         if let Some(vias) = state.vias {
             parts.push(format!("비아 {}", group(vias as i64)));
+        }
+
+        if let Some(editor) = &self.editor {
+            let layer = state
+                .board
+                .as_ref()
+                .and_then(|b| b.layers.get(self.layer as usize).cloned())
+                .unwrap_or_default();
+            let edit = editor.state();
+
+            parts.push(self.tool.label().to_string());
+            parts.push(format!("레이어 {layer}"));
+
+            if edit.route.is_some() {
+                parts.push("배선 중".to_string());
+            }
+
+            if edit.pending > 0 {
+                parts.push("요청 처리 중".to_string());
+            }
+
+            if let Some(message) = &edit.message {
+                parts.push(message.clone());
+            }
         }
 
         parts
@@ -180,7 +434,7 @@ impl Projection {
                 (f64::from(x0) + f64::from(x1)) / 2.0,
                 (f64::from(y0) + f64::from(y1)) / 2.0,
             ),
-            scale: fit * f64::from(zoom),
+            scale: (fit * f64::from(zoom)).max(f64::MIN_POSITIVE),
         }
     }
 
@@ -189,6 +443,13 @@ impl Projection {
             self.centre.x + px(((f64::from(x) - self.board_centre.0) * self.scale) as f32),
             self.centre.y - px(((f64::from(y) - self.board_centre.1) * self.scale) as f32),
         )
+    }
+
+    fn unproject(&self, p: Point<Pixels>) -> [f64; 2] {
+        [
+            self.board_centre.0 + f64::from(f32::from(p.x - self.centre.x)) / self.scale,
+            self.board_centre.1 - f64::from(f32::from(p.y - self.centre.y)) / self.scale,
+        ]
     }
 
     fn length(&self, value: i32) -> Pixels {
@@ -226,7 +487,13 @@ fn polygon(
     builder.build().ok()
 }
 
-fn paint_item(window: &mut Window, projection: &Projection, item: &ItemView, layer: usize) {
+fn paint_item(
+    window: &mut Window,
+    projection: &Projection,
+    item: &ItemView,
+    layer: usize,
+    highlight: Option<Hsla>,
+) {
     let keepout = item.kind.ends_with("ObstacleArea");
     let conduction = item.kind == "ConductionArea";
 
@@ -238,13 +505,13 @@ fn paint_item(window: &mut Window, projection: &Projection, item: &ItemView, lay
         } if *trace_layer as usize == layer => {
             if let Some(path) = polygon(projection, corners, false, Some(projection.length(*width)))
             {
-                window.paint_path(path, layer_color(layer, 0.85));
+                window.paint_path(path, highlight.unwrap_or(layer_color(layer, 0.85)));
             }
         }
         Geometry::Shapes { shapes } => {
             for shape in shapes.iter().filter(|s| s.layer as usize == layer) {
-                let path = if keepout {
-                    polygon(projection, &shape.points, true, Some(px(1.)))
+                let path = if keepout || highlight.is_some() {
+                    polygon(projection, &shape.points, true, Some(px(1.5)))
                 } else {
                     polygon(projection, &shape.points, true, None)
                 };
@@ -255,12 +522,18 @@ fn paint_item(window: &mut Window, projection: &Projection, item: &ItemView, lay
                 };
 
                 if let Some(path) = path {
-                    window.paint_path(path, layer_color(layer, alpha));
+                    window.paint_path(path, highlight.unwrap_or(layer_color(layer, alpha)));
                 }
             }
         }
         _ => {}
     }
+}
+
+struct Overlay {
+    selected: BTreeSet<i32>,
+    route: Option<RouteCursor>,
+    mouse: Option<Point<Pixels>>,
 }
 
 fn paint_board(
@@ -270,8 +543,10 @@ fn paint_board(
     hidden: &BTreeSet<usize>,
     zoom: f32,
     pan: Point<Pixels>,
+    overlay: &Overlay,
 ) {
     let projection = Projection::new(bounds, board, zoom, pan);
+    let highlight: Hsla = rgba(0xf4f6f8f0).into();
 
     for layer in (0..board.layers.len()).rev() {
         if hidden.contains(&layer) {
@@ -279,7 +554,7 @@ fn paint_board(
         }
 
         for item in board.items.values() {
-            paint_item(window, &projection, item, layer);
+            paint_item(window, &projection, item, layer, None);
         }
     }
 
@@ -288,6 +563,34 @@ fn paint_board(
             window.paint_path(path, rgba(0xd0d4d8ff));
         }
     }
+
+    for item in overlay.selected.iter().filter_map(|id| board.items.get(id)) {
+        for layer in 0..board.layers.len() {
+            paint_item(window, &projection, item, layer, Some(highlight));
+        }
+    }
+
+    if let (Some(route), Some(mouse)) = (overlay.route, overlay.mouse) {
+        let mut builder = PathBuilder::stroke(px(2.));
+        builder.move_to(projection.point(route.end));
+        builder.line_to(mouse);
+
+        if let Ok(path) = builder.build() {
+            window.paint_path(path, layer_color(route.layer as usize, 1.0));
+        }
+    }
+}
+
+fn button(id: &'static str, label: &'static str, active: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .bg(rgb(if active { 0x3d5a80 } else { 0x2a3038 }))
+        .hover(|s| s.bg(rgb(0x353c45)))
+        .cursor_pointer()
+        .child(label)
 }
 
 impl Render for Viewer {
@@ -303,13 +606,32 @@ impl Render for Viewer {
         let (zoom, pan) = (self.zoom, self.pan);
         let canvas_bounds = Rc::clone(&self.canvas_bounds);
         let layers = board.as_ref().map(|b| b.layers.clone()).unwrap_or_default();
+        let selected_component = self.selected_component();
+        let overlay = Overlay {
+            selected: board
+                .as_ref()
+                .map(|b| {
+                    b.items
+                        .values()
+                        .filter(|i| {
+                            Some(i.id) == self.selected
+                                || (selected_component.is_some()
+                                    && i.component == selected_component)
+                        })
+                        .map(|i| i.id)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            route: self.route(),
+            mouse: self.mouse,
+        };
 
         let board_area = match board {
             Some(board) => div().size_full().child(
                 canvas(
                     move |bounds, _, _| canvas_bounds.set(bounds),
                     move |bounds, _, window, _| {
-                        paint_board(window, bounds, &board, &hidden, zoom, pan);
+                        paint_board(window, bounds, &board, &hidden, zoom, pan, &overlay);
                     },
                 )
                 .size_full(),
@@ -340,6 +662,9 @@ impl Render for Viewer {
                 .cursor_pointer()
                 .hover(|s| s.bg(rgb(0x2a3038)))
                 .when(!visible, |s| s.opacity(0.4))
+                .when(self.editor.is_some() && index as i32 == self.layer, |s| {
+                    s.border_1().border_color(rgb(0x6b7480))
+                })
                 .child(div().size_3().rounded_sm().bg(layer_color(index, 1.0)))
                 .child(SharedString::from(name))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -349,6 +674,56 @@ impl Render for Viewer {
 
                     cx.notify();
                 }))
+        });
+
+        let tools = self.editor.is_some().then(|| {
+            let tool_buttons = Tool::ALL.into_iter().map(|tool| {
+                button(tool.label(), tool.label(), tool == self.tool)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_tool(tool, cx)))
+            });
+            let actions = [
+                ("undo", "실행 취소"),
+                ("redo", "다시 실행"),
+                ("save", "저장"),
+            ]
+            .into_iter()
+            .map(|(id, label)| {
+                button(id, label, false).on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(editor) = &this.editor {
+                        match id {
+                            "undo" => editor.undo(),
+                            "redo" => editor.redo(),
+                            _ => editor.save(),
+                        }
+                    }
+
+                    cx.notify();
+                }))
+            });
+            let keys = KEYS.into_iter().map(|(key, action)| {
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(div().text_color(rgb(0xe6e9ec)).child(key))
+                    .child(action)
+            });
+
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().text_sm().text_color(rgb(0x9aa3ad)).child("도구"))
+                .child(div().flex().flex_wrap().gap_1().children(tool_buttons))
+                .child(div().flex().flex_wrap().gap_1().children(actions))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(rgb(0x9aa3ad))
+                        .children(keys),
+                )
         });
 
         let panel = div()
@@ -361,18 +736,11 @@ impl Render for Viewer {
             .bg(rgb(0x1a1e23))
             .border_l_1()
             .border_color(rgb(0x2c3138))
+            .children(tools)
             .child(div().text_sm().text_color(rgb(0x9aa3ad)).child("레이어"))
             .child(div().flex().flex_col().gap_1().children(layer_rows))
             .child(
-                div()
-                    .id("fit")
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .bg(rgb(0x2a3038))
-                    .hover(|s| s.bg(rgb(0x353c45)))
-                    .cursor_pointer()
-                    .child("화면 맞춤")
+                button("fit", "화면 맞춤", false)
                     .on_click(cx.listener(|this, _, _, cx| this.reset_view(cx))),
             )
             .child(div().text_sm().text_color(rgb(0x9aa3ad)).child("이벤트"))
@@ -401,22 +769,38 @@ impl Render for Viewer {
             }))
             .on_mouse_down(
                 MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.mouse_down(e, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
                 cx.listener(|this, e: &MouseDownEvent, _, _| {
                     this.drag = Some((e.position, this.pan));
                 }),
             )
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                this.mouse = Some(e.position);
+
                 if let Some((start, pan)) = this.drag {
-                    if e.dragging() {
+                    if e.pressed_button.is_some() {
                         this.pan = pan + (e.position - start);
-                        cx.notify();
                     } else {
                         this.drag = None;
                     }
                 }
+
+                if this.drag.is_some() || this.route().is_some() {
+                    cx.notify();
+                }
             }))
             .on_mouse_up(
                 MouseButton::Left,
+                cx.listener(|this, e: &MouseUpEvent, _, cx| this.mouse_up(e, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
                 cx.listener(|this, _, _, _| this.drag = None),
             );
 
@@ -424,6 +808,8 @@ impl Render for Viewer {
             .size_full()
             .flex()
             .flex_col()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.key_down(e, cx)))
             .font_family(FONT_FAMILY)
             .bg(rgb(0x14171b))
             .text_color(rgb(0xe6e9ec))

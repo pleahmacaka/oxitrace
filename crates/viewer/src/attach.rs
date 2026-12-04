@@ -248,6 +248,10 @@ impl Attachment {
     pub fn state(&self) -> MutexGuard<'_, ViewState> {
         lock(&self.state)
     }
+
+    pub fn shared(&self) -> Arc<Mutex<ViewState>> {
+        Arc::clone(&self.state)
+    }
 }
 
 impl Drop for Attachment {
