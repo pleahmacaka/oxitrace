@@ -7,13 +7,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod compare;
+
+use compare::compare;
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const USAGE: &str =
     "usage: cargo xtask oracle [--force] [--autoroute-only] [--jobs N] [path-filter]
        cargo xtask geometry-oracle [CASES SEED OUT-DIR]
        cargo xtask board-oracle
-       cargo xtask ses-oracle";
+       cargo xtask ses-oracle
+       cargo xtask compare [--jobs N] [path-filter]";
 const BOARD_DIRS: [&str; 2] = ["fixtures", "examples"];
 const JOB_TIMEOUT: &str = "00:30:00";
 const KILL_AFTER: Duration = Duration::from_secs(31 * 60);
@@ -77,6 +82,9 @@ fn main() -> ExitCode {
         }
         Some((command, [])) if command == "ses-oracle" => {
             board_load_oracle("SesOracle.java", "target/ses-oracle")
+        }
+        Some((command, rest)) if command == "compare" => {
+            parse_options(rest).and_then(|o| compare(&o))
         }
         _ => Err(USAGE.into()),
     };
