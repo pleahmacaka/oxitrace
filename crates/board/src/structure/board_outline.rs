@@ -1,0 +1,561 @@
+// ported from: board/model/structure/BoardOutline.java
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+
+use oxitrace_geometry::{
+    FloatLine, FloatPoint, IntBox, Point, Polyline, PolylineShape, PolylineShapeOps,
+    RegularTileShape, Shape, TileShape,
+};
+
+use crate::facade::BasicBoard;
+use crate::items::Item;
+
+const HALF_WIDTH: i32 = 100;
+const MAX_LINE_SLICES: f64 = 256.0;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EdgeWindow {
+    bounds: IntBox,
+    layer: i32,
+    nets: Vec<i32>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct SliceCache {
+    line_slices: Option<Vec<usize>>,
+    slice_tolerance: i32,
+    edge_windows: Option<Vec<EdgeWindow>>,
+    line_cuts: Vec<Option<Vec<i32>>>,
+    line_cut_along_x: Vec<bool>,
+    piece_windows: Option<Vec<Option<Vec<usize>>>>,
+    line_slice_total: Option<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub struct BoardOutline {
+    pub shapes: Vec<PolylineShape>,
+    cache: RefCell<SliceCache>,
+}
+
+impl BoardOutline {
+    pub fn new(shapes: Vec<PolylineShape>) -> BoardOutline {
+        BoardOutline {
+            shapes,
+            cache: RefCell::new(SliceCache::default()),
+        }
+    }
+
+    pub fn half_width(&self) -> i32 {
+        HALF_WIDTH
+    }
+
+    pub fn tile_shape_count(&self, item: &Item, board: &BasicBoard) -> usize {
+        self.line_slice_count(item, board) * board.layer_structure.layers.len()
+    }
+
+    pub fn shape_layer(&self, item: &Item, board: &BasicBoard, index: usize) -> i32 {
+        let shape_count = self.tile_shape_count(item, board);
+
+        if shape_count == 0 {
+            return 0;
+        }
+
+        (index * board.layer_structure.layers.len() / shape_count) as i32
+    }
+
+    pub fn bounding_box(&self) -> IntBox {
+        self.shapes
+            .iter()
+            .fold(IntBox::EMPTY, |result, s| result.union(&s.bounding_box()))
+    }
+
+    pub fn line_count(&self) -> usize {
+        self.shapes
+            .iter()
+            .map(PolylineShapeOps::border_line_count)
+            .sum()
+    }
+
+    pub fn contains(&self, point: &Point) -> bool {
+        self.shapes.iter().any(|s| s.contains(point))
+    }
+
+    pub fn contains_float(&self, point: FloatPoint) -> bool {
+        self.shapes.iter().any(|s| s.contains_float(point))
+    }
+
+    pub fn line_shape(&self, line_index: usize, half_width: i32) -> Option<TileShape> {
+        let mut index = line_index;
+
+        for shape in &self.shapes {
+            let count = shape.border_line_count();
+
+            if index < count {
+                let lines = vec![
+                    shape.border_line((index + count - 1) % count),
+                    shape.border_line(index),
+                    shape.border_line((index + 1) % count),
+                ];
+
+                return Polyline::from_lines(lines).offset_shape(half_width, 0);
+            }
+
+            index -= count;
+        }
+
+        None
+    }
+
+    fn line_slices(&self, item: &Item, board: &BasicBoard, line_index: usize) -> usize {
+        if self.cache.borrow().line_slices.is_none() {
+            let tolerance = f64::from(self.slice_tolerance(board));
+            let mut slices: Vec<usize> = (0..self.line_count())
+                .map(|i| {
+                    let excess = self
+                        .line_shape(i, HALF_WIDTH)
+                        .map_or(0.0, |s| s.bounding_octagon_excess());
+
+                    (excess / tolerance).ceil().clamp(1.0, MAX_LINE_SLICES) as usize
+                })
+                .collect();
+            let windows = self.compute_edge_windows(item, board);
+            self.cut_at_edge_windows(&mut slices, windows);
+            self.cache.borrow_mut().line_slices = Some(slices);
+        }
+
+        self.cache
+            .borrow()
+            .line_slices
+            .as_ref()
+            .map_or(0, |s| s[line_index])
+    }
+
+    pub fn line_slice_count(&self, item: &Item, board: &BasicBoard) -> usize {
+        let cached = {
+            let cache = self.cache.borrow();
+
+            if cache.line_slices.is_some() {
+                cache.line_slice_total
+            } else {
+                None
+            }
+        };
+
+        if let Some(total) = cached {
+            return total;
+        }
+
+        let total = (0..self.line_count())
+            .map(|i| self.line_slices(item, board, i))
+            .sum();
+        self.cache.borrow_mut().line_slice_total = Some(total);
+
+        total
+    }
+
+    fn cut_at_edge_windows(&self, slices: &mut [usize], windows: Vec<EdgeWindow>) {
+        let mut line_cuts = vec![None; slices.len()];
+        let mut line_cut_along_x = vec![false; slices.len()];
+
+        if windows.is_empty() {
+            let mut cache = self.cache.borrow_mut();
+            cache.edge_windows = Some(windows);
+            cache.line_cuts = line_cuts;
+            cache.line_cut_along_x = line_cut_along_x;
+            cache.piece_windows = None;
+
+            return;
+        }
+
+        let mut pieces: Vec<Option<Vec<usize>>> = Vec::new();
+
+        for (i, slice) in slices.iter_mut().enumerate() {
+            let Some(base) = self.line_shape(i, HALF_WIDTH) else {
+                pieces.extend((0..*slice).map(|_| None));
+
+                continue;
+            };
+            let bounds = base.bounding_box();
+            let along_x = bounds.width() >= bounds.height();
+            let low = if along_x { bounds.ll.x } else { bounds.ll.y };
+            let high = if along_x { bounds.ur.x } else { bounds.ur.y };
+            let mut cuts = BTreeSet::new();
+
+            for window in &windows {
+                if !window.bounds.intersects(&bounds)
+                    || base
+                        .intersection_with_simplify(&TileShape::Box(window.bounds))
+                        .dimension()
+                        < 2
+                {
+                    continue;
+                }
+
+                cuts.insert(if along_x {
+                    window.bounds.ll.x
+                } else {
+                    window.bounds.ll.y
+                });
+                cuts.insert(if along_x {
+                    window.bounds.ur.x
+                } else {
+                    window.bounds.ur.y
+                });
+            }
+
+            cuts.retain(|&c| c > low && c < high);
+
+            if cuts.is_empty() {
+                pieces.extend((0..*slice).map(|_| None));
+
+                continue;
+            }
+
+            let extent = i64::from(high) - i64::from(low);
+
+            for k in 1..*slice {
+                cuts.insert((i64::from(low) + extent * k as i64 / *slice as i64) as i32);
+            }
+
+            let cut_array: Vec<i32> = cuts.into_iter().collect();
+            *slice = cut_array.len() + 1;
+
+            for k in 0..=cut_array.len() {
+                let from = if k == 0 { low } else { cut_array[k - 1] };
+                let to = if k == cut_array.len() {
+                    high
+                } else {
+                    cut_array[k]
+                };
+                let slab = slab_box(along_x, &bounds, from, to);
+                let piece = base.intersection_with_simplify(&TileShape::Box(slab));
+                let mut inside = Vec::new();
+
+                if !piece.is_empty() && piece.dimension() >= 2 {
+                    let piece_box = piece.bounding_box();
+
+                    for (w, window) in windows.iter().enumerate() {
+                        if RegularTileShape::Box(window.bounds)
+                            .contains(&RegularTileShape::Box(piece_box))
+                        {
+                            inside.push(w);
+                        }
+                    }
+                }
+
+                pieces.push((!inside.is_empty()).then_some(inside));
+            }
+
+            line_cuts[i] = Some(cut_array);
+            line_cut_along_x[i] = along_x;
+        }
+
+        let mut cache = self.cache.borrow_mut();
+        cache.edge_windows = Some(windows);
+        cache.line_cuts = line_cuts;
+        cache.line_cut_along_x = line_cut_along_x;
+        cache.piece_windows = Some(pieces);
+    }
+
+    pub fn split_line(
+        &self,
+        item: &Item,
+        board: &BasicBoard,
+        line_index: usize,
+        line_shape: Option<&TileShape>,
+        widening: i32,
+    ) -> Vec<Option<TileShape>> {
+        let count = self.line_slices(item, board, line_index);
+        let Some(line_shape) = line_shape else {
+            return vec![None; count];
+        };
+        let (cuts, along_x) = {
+            let cache = self.cache.borrow();
+
+            (
+                cache.line_cuts.get(line_index).cloned().flatten(),
+                cache
+                    .line_cut_along_x
+                    .get(line_index)
+                    .copied()
+                    .unwrap_or(false),
+            )
+        };
+        let Some(cuts) = cuts else {
+            return line_shape
+                .split_into_slices(count as i32)
+                .into_iter()
+                .map(Some)
+                .collect();
+        };
+        let bounds = line_shape.bounding_box();
+        let low = if along_x { bounds.ll.x } else { bounds.ll.y };
+        let high = if along_x { bounds.ur.x } else { bounds.ur.y };
+
+        (0..count)
+            .map(|k| {
+                let from = if k == 0 {
+                    low
+                } else {
+                    low.max(cuts[k - 1] - widening)
+                };
+                let to = if k == cuts.len() {
+                    high
+                } else {
+                    high.min(cuts[k] + widening)
+                };
+                let piece = (to > from).then(|| {
+                    line_shape.intersection_with_simplify(&TileShape::Box(slab_box(
+                        along_x, &bounds, from, to,
+                    )))
+                });
+
+                match piece {
+                    Some(p) if !p.is_empty() && p.dimension() >= 2 => Some(p),
+                    _ => Some(line_shape.clone()),
+                }
+            })
+            .collect()
+    }
+
+    fn compute_edge_windows(&self, item: &Item, board: &BasicBoard) -> Vec<EdgeWindow> {
+        let mut result = Vec::new();
+
+        for pin in board.pins() {
+            let nets: Vec<i32> = pin.net_numbers.iter().copied().filter(|&n| n > 0).collect();
+
+            if nets.is_empty() {
+                continue;
+            }
+
+            let edge_pin = self.is_edge_pin(&pin, board);
+
+            for layer in pin.first_layer(board)..=pin.last_layer(board) {
+                let Some(shape) = pin.drill_shape(board, (layer - pin.first_layer(board)) as usize)
+                else {
+                    continue;
+                };
+
+                if shape.is_empty() || !shape.is_bounded() {
+                    continue;
+                }
+
+                let gap = if edge_pin {
+                    -1.0
+                } else {
+                    self.shape_gap(&shape)
+                };
+                let mut margin = 0;
+                let mut window_nets = Vec::new();
+
+                for &net in &nets {
+                    let clearance = Self::outline_clearance_for_net(item, board, net, layer);
+
+                    if clearance < 0 {
+                        continue;
+                    }
+
+                    if edge_pin || gap < f64::from(clearance) {
+                        window_nets.push(net);
+                        margin = margin
+                            .max(clearance + board.rules.trace_half_width(net, layer) + HALF_WIDTH);
+                    }
+                }
+
+                if window_nets.is_empty() {
+                    continue;
+                }
+
+                result.push(EdgeWindow {
+                    bounds: shape.bounding_box().offset(f64::from(margin)),
+                    layer,
+                    nets: window_nets,
+                });
+            }
+        }
+
+        result
+    }
+
+    pub fn needs_edge_window(&self, item: &Item, board: &BasicBoard, pin: &Item) -> bool {
+        if self.is_edge_pin(pin, board) {
+            return true;
+        }
+
+        let nets: Vec<i32> = pin.net_numbers.iter().copied().filter(|&n| n > 0).collect();
+
+        if nets.is_empty() {
+            return false;
+        }
+
+        for layer in pin.first_layer(board)..=pin.last_layer(board) {
+            let Some(shape) = pin.drill_shape(board, (layer - pin.first_layer(board)) as usize)
+            else {
+                continue;
+            };
+
+            if shape.is_empty() || !shape.is_bounded() {
+                continue;
+            }
+
+            let gap = self.shape_gap(&shape);
+
+            for &net in &nets {
+                let clearance = Self::outline_clearance_for_net(item, board, net, layer);
+
+                if clearance >= 0 && gap < f64::from(clearance) {
+                    return true;
+                }
+            }
+        }
+
+        false
+    }
+
+    fn outline_clearance_for_net(
+        item: &Item,
+        board: &BasicBoard,
+        net_number: i32,
+        layer: i32,
+    ) -> i32 {
+        let Some(net) = board.rules.nets.get(net_number) else {
+            return -1;
+        };
+        let trace_class = board
+            .rules
+            .net_classes
+            .get(net.net_class())
+            .trace_clearance_class();
+
+        board
+            .rules
+            .clearance_matrix
+            .value(item.clearance_class as i32, trace_class, layer, false)
+    }
+
+    pub fn is_edge_pin(&self, pin: &Item, board: &BasicBoard) -> bool {
+        if let Some(center) = pin.drill_center_point(board)
+            && !self.contains(&center)
+        {
+            return true;
+        }
+
+        for layer in pin.first_layer(board)..=pin.last_layer(board) {
+            if let Some(Shape::Tile(tile)) =
+                pin.drill_shape(board, (layer - pin.first_layer(board)) as usize)
+            {
+                for c in 0..tile.border_line_count() {
+                    if !self.contains(&tile.corner(c)) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        false
+    }
+
+    fn shape_gap(&self, pad_shape: &Shape) -> f64 {
+        if pad_shape.is_empty() || !pad_shape.is_bounded() {
+            return f64::INFINITY;
+        }
+
+        if let Shape::Circle(circle) = pad_shape {
+            return (self.distance_to_outline(circle.center.to_float()) - f64::from(circle.radius))
+                .max(0.0);
+        }
+
+        self.corner_gap(pad_shape)
+    }
+
+    fn corner_gap(&self, pad_shape: &Shape) -> f64 {
+        let mut result = f64::INFINITY;
+
+        if pad_shape.is_empty() || !pad_shape.is_bounded() {
+            return result;
+        }
+
+        match pad_shape {
+            Shape::Tile(t) => {
+                for c in 0..t.border_line_count() {
+                    result = result.min(self.distance_to_outline(t.corner_approx(c)));
+                }
+            }
+            Shape::Polygon(p) => {
+                for c in 0..p.border_line_count() {
+                    result = result.min(self.distance_to_outline(p.corner_approx(c)));
+                }
+            }
+            Shape::Circle(_) => {
+                let bounds = pad_shape.bounding_box();
+
+                for c in 0..4 {
+                    result = result.min(self.distance_to_outline(bounds.corner(c).to_float()));
+                }
+            }
+        }
+
+        result
+    }
+
+    fn distance_to_outline(&self, point: FloatPoint) -> f64 {
+        if !self.contains_float(point) {
+            return 0.0;
+        }
+
+        let mut result = f64::INFINITY;
+
+        for shape in &self.shapes {
+            let corner_count = shape.border_line_count();
+
+            for i in 0..corner_count {
+                let from = shape.corner(i).to_float();
+                let to = shape.corner((i + 1) % corner_count).to_float();
+                result = result.min(FloatLine::new(from, to).segment_distance(point));
+            }
+        }
+
+        result
+    }
+
+    fn slice_tolerance(&self, board: &BasicBoard) -> i32 {
+        let current = self.cache.borrow().slice_tolerance;
+
+        if current != 0 {
+            return current;
+        }
+
+        let tolerance = Self::current_slice_tolerance(board);
+        self.cache.borrow_mut().slice_tolerance = tolerance;
+
+        tolerance
+    }
+
+    fn current_slice_tolerance(board: &BasicBoard) -> i32 {
+        HALF_WIDTH.max(board.rules.min_net_class_trace_half_width())
+    }
+
+    pub(crate) fn slices_up_to_date(&self, item: &Item, board: &BasicBoard) -> bool {
+        let cache = self.cache.borrow();
+
+        if cache.line_slices.is_none() || cache.slice_tolerance == 0 {
+            return true;
+        }
+
+        cache.slice_tolerance == Self::current_slice_tolerance(board)
+            && cache.edge_windows.as_ref() == Some(&self.compute_edge_windows(item, board))
+    }
+
+    pub(crate) fn reset_slices(&self) {
+        *self.cache.borrow_mut() = SliceCache::default();
+    }
+}
+
+fn slab_box(along_x: bool, bounds: &IntBox, from: i32, to: i32) -> IntBox {
+    if along_x {
+        IntBox::new(from, bounds.ll.y, to, bounds.ur.y)
+    } else {
+        IntBox::new(bounds.ll.x, from, bounds.ur.x, to)
+    }
+}

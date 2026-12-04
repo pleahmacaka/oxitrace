@@ -1,0 +1,733 @@
+// ported from: board/facade/BasicBoard.java
+
+use std::cmp::Reverse;
+use std::rc::Rc;
+
+use oxitrace_geometry::{
+    Area, IntBox, IntPoint, Point, Polyline, PolylineShape, TileShape, Vector,
+};
+
+use crate::actions::ItemIdGenerator;
+use crate::datastructures::UndoableObjects;
+use crate::items::{
+    ComponentOutline, ConductionArea, Item, ItemKind, ItemSet, ObstacleArea, Pin,
+    StopConnectionOption, Via,
+};
+use crate::library::{BoardLibrary, Packages, Padstacks};
+use crate::rules::BoardRules;
+use crate::searchtree::{SearchTreeManager, ShapeSearchTree};
+use crate::state::Communication;
+use crate::structure::{BoardOutline, Components, FixedState, LayerStructure};
+use crate::trace::PolylineTrace;
+
+const MAX_NORMALIZE_ITERATIONS: u32 = 2000;
+
+#[derive(Clone, Debug)]
+pub struct BasicBoard {
+    pub layer_structure: LayerStructure,
+    pub rules: BoardRules,
+    pub library: BoardLibrary,
+    pub components: Components,
+    pub communication: Communication,
+    pub bounding_box: IntBox,
+    pub item_list: UndoableObjects<Rc<Item>>,
+    pub search_tree_manager: SearchTreeManager,
+    pub id_generator: ItemIdGenerator,
+    max_trace_half_width: i32,
+    min_trace_half_width: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObstacleKind {
+    Obstacle,
+    Via,
+    Wire,
+    Component,
+}
+
+impl BasicBoard {
+    pub fn new(
+        bounding_box: IntBox,
+        layer_structure: LayerStructure,
+        outline_shapes: Vec<PolylineShape>,
+        outline_clearance_class: usize,
+        rules: BoardRules,
+        communication: Communication,
+    ) -> BasicBoard {
+        let layer_count = layer_structure.layers.len();
+        let mut board = BasicBoard {
+            layer_structure,
+            rules,
+            library: BoardLibrary::new(Padstacks::new(layer_count), Packages::new()),
+            components: Components::new(),
+            communication,
+            bounding_box,
+            item_list: UndoableObjects::new(),
+            search_tree_manager: SearchTreeManager::default(),
+            id_generator: ItemIdGenerator::default(),
+            max_trace_half_width: 1000,
+            min_trace_half_width: 10000,
+        };
+        board.insert_outline(outline_shapes, outline_clearance_class);
+
+        board
+    }
+
+    pub fn layer_count(&self) -> i32 {
+        self.layer_structure.layers.len() as i32
+    }
+
+    pub fn max_trace_half_width(&self) -> i32 {
+        self.max_trace_half_width
+    }
+
+    pub fn min_trace_half_width(&self) -> i32 {
+        self.min_trace_half_width
+    }
+
+    pub fn item(&self, id: i32) -> Option<&Rc<Item>> {
+        self.item_list.get(&Reverse(id))
+    }
+
+    pub fn is_on_board(&self, id: i32) -> bool {
+        self.item_list.contains(&Reverse(id))
+    }
+
+    pub fn items(&self) -> impl Iterator<Item = &Rc<Item>> {
+        self.item_list.iter()
+    }
+
+    pub fn pins(&self) -> Vec<Rc<Item>> {
+        self.items().filter(|i| i.is_pin()).cloned().collect()
+    }
+
+    pub fn traces(&self) -> Vec<Rc<Item>> {
+        self.items()
+            .filter(|i| i.trace().is_some())
+            .cloned()
+            .collect()
+    }
+
+    pub fn outline(&self) -> Option<&Rc<Item>> {
+        self.items().find(|i| i.board_outline().is_some())
+    }
+
+    fn new_item(
+        &mut self,
+        net_numbers: &[i32],
+        clearance_class: usize,
+        component_id: i32,
+        fixed_state: FixedState,
+        kind: ItemKind,
+    ) -> Item {
+        Item {
+            id: self.id_generator.new_id(),
+            net_numbers: net_numbers.to_vec(),
+            clearance_class,
+            fixed_state,
+            component_id,
+            kind,
+        }
+    }
+
+    pub fn insert_item(&mut self, mut item: Item) -> Rc<Item> {
+        if item.clearance_class >= self.rules.clearance_matrix.class_count()
+            && self.rules.clearance_matrix.class_count() > 0
+        {
+            item.clearance_class = 0;
+        }
+
+        let id = item.id;
+        let item = Rc::new(item);
+        self.item_list.insert(Rc::clone(&item));
+        self.search_tree_manager_insert(id);
+
+        if item.is_pin()
+            && let Some(outline) = self.outline().cloned()
+            && outline
+                .board_outline()
+                .is_some_and(|o| o.needs_edge_window(&outline, self, &item))
+        {
+            self.update_outline_slices();
+        }
+
+        item
+    }
+
+    pub fn remove_item(&mut self, id: i32) {
+        let Some(item) = self.item(id).cloned() else {
+            return;
+        };
+
+        if item.is_deletion_forbidden(self) {
+            return;
+        }
+
+        self.search_tree_manager_remove(id);
+        self.item_list.delete(&Reverse(id));
+    }
+
+    pub fn remove_items(&mut self, items: &ItemSet) -> bool {
+        let mut result = true;
+
+        for item in items.values() {
+            if item.is_deletion_forbidden(self) || item.is_user_fixed() {
+                result = false;
+            } else {
+                self.remove_item(item.id);
+            }
+        }
+
+        result
+    }
+
+    pub(crate) fn search_tree_manager_insert(&mut self, id: i32) {
+        let Some(item) = self.item(id).cloned() else {
+            return;
+        };
+        let shapes: Vec<_> = self
+            .search_tree_manager
+            .trees()
+            .iter()
+            .map(|t| t.calculate_tree_shapes(self, &item))
+            .collect();
+
+        for (tree, shapes) in self.search_tree_manager.trees_mut().iter_mut().zip(shapes) {
+            tree.insert(id, shapes);
+        }
+    }
+
+    pub(crate) fn search_tree_manager_remove(&mut self, id: i32) {
+        if !self.is_on_board(id) {
+            return;
+        }
+
+        for tree in self.search_tree_manager.trees_mut() {
+            tree.remove(id);
+        }
+    }
+
+    fn link_half_widths(&self, to_trace: &Item) -> Vec<i32> {
+        let trace = to_trace.trace().expect("trace item");
+
+        self.search_tree_manager
+            .trees()
+            .iter()
+            .map(|t| {
+                trace.half_width
+                    + t.clearance_compensation_value(
+                        self,
+                        to_trace.clearance_class as i32,
+                        trace.layer,
+                    )
+            })
+            .collect()
+    }
+
+    pub(crate) fn merge_entries_in_front(
+        &mut self,
+        from_trace: &Item,
+        to_trace: &Item,
+        joined_polyline: &Polyline,
+        from_entry_no: i32,
+        to_entry_no: usize,
+    ) {
+        let widths = self.link_half_widths(to_trace);
+
+        for (tree, width) in self.search_tree_manager.trees_mut().iter_mut().zip(widths) {
+            tree.merge_entries_in_front(
+                from_trace,
+                to_trace,
+                joined_polyline,
+                from_entry_no,
+                to_entry_no,
+                width,
+            );
+        }
+    }
+
+    pub(crate) fn merge_entries_at_end(
+        &mut self,
+        from_trace: &Item,
+        to_trace: &Item,
+        joined_polyline: &Polyline,
+        from_entry_no: i32,
+        to_entry_no: usize,
+    ) {
+        let widths = self.link_half_widths(to_trace);
+
+        for (tree, width) in self.search_tree_manager.trees_mut().iter_mut().zip(widths) {
+            tree.merge_entries_at_end(
+                from_trace,
+                to_trace,
+                joined_polyline,
+                from_entry_no,
+                to_entry_no,
+                width,
+            );
+        }
+    }
+
+    pub fn set_clearance_compensation_used(&mut self, value: bool) {
+        if self.search_tree_manager.is_clearance_compensation_used() == value {
+            return;
+        }
+
+        self.search_tree_manager.reset(value);
+        self.insert_all_into_tree(0);
+    }
+
+    pub fn autoroute_tree(&mut self, clearance_class: i32) -> usize {
+        if let Some(index) = self
+            .search_tree_manager
+            .autoroute_tree_index(clearance_class)
+        {
+            return index;
+        }
+
+        let variant = SearchTreeManager::autoroute_variant(self.rules.trace_angle_restriction());
+        let index = self
+            .search_tree_manager
+            .add_tree(ShapeSearchTree::new(variant, clearance_class));
+        self.insert_all_into_tree(index);
+
+        index
+    }
+
+    fn insert_all_into_tree(&mut self, index: usize) {
+        let items: Vec<Rc<Item>> = self.items().cloned().collect();
+
+        for item in items {
+            let shapes = self.search_tree_manager.trees()[index].calculate_tree_shapes(self, &item);
+            self.search_tree_manager.trees_mut()[index].insert(item.id, shapes);
+        }
+    }
+
+    pub fn update_outline_slices(&mut self) {
+        let Some(outline_item) = self.outline().cloned() else {
+            return;
+        };
+        let Some(outline) = outline_item.board_outline() else {
+            return;
+        };
+
+        if outline.slices_up_to_date(&outline_item, self) {
+            return;
+        }
+
+        self.search_tree_manager_remove(outline_item.id);
+        outline.reset_slices();
+        self.search_tree_manager_insert(outline_item.id);
+    }
+
+    pub fn overlapping_objects(&self, shape: &TileShape, layer: i32) -> ItemSet {
+        self.search_tree_manager
+            .default_tree()
+            .overlapping_objects(self, shape, layer)
+    }
+
+    pub fn pick_items(&self, location: &Point, layer: i32) -> ItemSet {
+        self.overlapping_objects(&TileShape::Box(TileShape::from_point(location)), layer)
+    }
+
+    pub fn insert_outline(
+        &mut self,
+        outline_shapes: Vec<PolylineShape>,
+        clearance_class: usize,
+    ) -> Rc<Item> {
+        let item = self.new_item(
+            &[],
+            clearance_class,
+            0,
+            FixedState::SystemFixed,
+            ItemKind::BoardOutline(BoardOutline::new(outline_shapes)),
+        );
+
+        self.insert_item(item)
+    }
+
+    pub fn insert_pin(
+        &mut self,
+        component_id: i32,
+        pin_index: usize,
+        net_numbers: &[i32],
+        clearance_class: usize,
+        fixed_state: FixedState,
+    ) -> Rc<Item> {
+        let item = self.new_item(
+            net_numbers,
+            clearance_class,
+            component_id,
+            fixed_state,
+            ItemKind::Pin(Pin::new(pin_index)),
+        );
+
+        self.insert_item(item)
+    }
+
+    pub fn insert_trace_without_cleaning(
+        &mut self,
+        polyline: Polyline,
+        layer: i32,
+        half_width: i32,
+        net_numbers: &[i32],
+        clearance_class: usize,
+        fixed_state: FixedState,
+    ) -> Option<Rc<Item>> {
+        if polyline.corner_count() < 2 {
+            return None;
+        }
+
+        let layer = layer.max(0).min(self.layer_count() - 1);
+        let item = self.new_item(
+            net_numbers,
+            clearance_class,
+            0,
+            fixed_state,
+            ItemKind::PolylineTrace(PolylineTrace {
+                polyline,
+                layer,
+                half_width,
+            }),
+        );
+        let trace = item.trace().expect("trace item");
+
+        if trace.first_corner() == trace.last_corner() && fixed_state < FixedState::UserFixed {
+            return None;
+        }
+
+        let nets_normal = item.nets_normal();
+        let item = self.insert_item(item);
+
+        if nets_normal {
+            self.max_trace_half_width = self.max_trace_half_width.max(half_width);
+            self.min_trace_half_width = self.min_trace_half_width.min(half_width);
+        }
+
+        Some(item)
+    }
+
+    pub fn insert_trace(
+        &mut self,
+        polyline: Polyline,
+        layer: i32,
+        half_width: i32,
+        net_numbers: &[i32],
+        clearance_class: usize,
+        fixed_state: FixedState,
+    ) {
+        if let Some(trace) = self.insert_trace_without_cleaning(
+            polyline,
+            layer,
+            half_width,
+            net_numbers,
+            clearance_class,
+            fixed_state,
+        ) {
+            self.normalize_trace(trace.id, None);
+        }
+    }
+
+    pub fn insert_via(
+        &mut self,
+        padstack_id: i32,
+        center: IntPoint,
+        net_numbers: &[i32],
+        clearance_class: usize,
+        fixed_state: FixedState,
+        attach_allowed: bool,
+    ) -> Rc<Item> {
+        let item = self.new_item(
+            net_numbers,
+            clearance_class,
+            0,
+            fixed_state,
+            ItemKind::Via(Via::new(padstack_id, center, attach_allowed)),
+        );
+        let item = self.insert_item(item);
+        let (from_layer, to_layer) = self
+            .library
+            .padstacks
+            .get(padstack_id)
+            .map_or((0, -1), |p| (p.from_layer(), p.to_layer()));
+
+        for layer in from_layer..=to_layer {
+            for &net_number in net_numbers {
+                self.split_traces(&Point::Int(center), layer, net_number);
+            }
+        }
+
+        item
+    }
+
+    pub fn insert_obstacle_area(
+        &mut self,
+        kind: ObstacleKind,
+        area: ObstacleArea,
+        net_numbers: &[i32],
+        clearance_class: usize,
+        component_id: i32,
+        fixed_state: FixedState,
+    ) -> Rc<Item> {
+        let kind = match kind {
+            ObstacleKind::Obstacle => ItemKind::ObstacleArea(area),
+            ObstacleKind::Via => ItemKind::ViaObstacleArea(area),
+            ObstacleKind::Wire => ItemKind::WireObstacleArea(area),
+            ObstacleKind::Component => ItemKind::ComponentObstacleArea(area),
+        };
+        let item = self.new_item(
+            net_numbers,
+            clearance_class,
+            component_id,
+            fixed_state,
+            kind,
+        );
+
+        self.insert_item(item)
+    }
+
+    pub fn insert_simple_obstacle(
+        &mut self,
+        kind: ObstacleKind,
+        area: Option<Area>,
+        layer: i32,
+        clearance_class: usize,
+        fixed_state: FixedState,
+    ) -> Option<Rc<Item>> {
+        let area = ObstacleArea::new(area?, layer, Vector::ZERO, 0.0, false, None);
+
+        Some(self.insert_obstacle_area(kind, area, &[], clearance_class, 0, fixed_state))
+    }
+
+    pub fn insert_component_outline(
+        &mut self,
+        outline: ComponentOutline,
+        component_id: i32,
+        fixed_state: FixedState,
+    ) -> Option<Rc<Item>> {
+        if !outline.relative_area.is_bounded() {
+            return None;
+        }
+
+        let item = self.new_item(
+            &[],
+            0,
+            component_id,
+            fixed_state,
+            ItemKind::ComponentOutline(outline),
+        );
+
+        Some(self.insert_item(item))
+    }
+
+    pub fn insert_conduction_area(
+        &mut self,
+        area: Option<Area>,
+        layer: i32,
+        net_numbers: &[i32],
+        clearance_class: usize,
+        is_obstacle: bool,
+        fixed_state: FixedState,
+    ) -> Option<Rc<Item>> {
+        let area = ObstacleArea::new(area?, layer, Vector::ZERO, 0.0, false, None);
+        let item = self.new_item(
+            net_numbers,
+            clearance_class,
+            0,
+            fixed_state,
+            ItemKind::ConductionArea(ConductionArea { area, is_obstacle }),
+        );
+
+        Some(self.insert_item(item))
+    }
+
+    pub fn split_traces(&mut self, location: &Point, layer: i32, net_number: i32) -> bool {
+        let picked: Vec<Rc<Item>> = self
+            .pick_items(location, layer)
+            .into_values()
+            .filter(|i| i.trace().is_some())
+            .collect();
+        let Some(location_shape) =
+            TileShape::Box(TileShape::from_point(location)).bounding_octagon()
+        else {
+            return false;
+        };
+        let mut trace_split = false;
+
+        for trace in picked {
+            if trace.contains_net(net_number)
+                && self.split_trace(trace, Some(&location_shape)).len() != 1
+            {
+                trace_split = true;
+            }
+        }
+
+        trace_split
+    }
+
+    pub fn normalize_all_traces(&mut self) -> bool {
+        let mut result = false;
+        let mut net_order: Vec<i32> = Vec::new();
+        let mut traces_by_net: std::collections::HashMap<i32, Vec<i32>> =
+            std::collections::HashMap::new();
+
+        for item in self.items() {
+            if item.trace().is_none() {
+                continue;
+            }
+
+            for &net_number in &item.net_numbers {
+                traces_by_net
+                    .entry(net_number)
+                    .or_insert_with(|| {
+                        net_order.push(net_number);
+                        Vec::new()
+                    })
+                    .push(item.id);
+            }
+        }
+
+        for net_number in java_hash_map_order(&net_order) {
+            let mut net_traces = traces_by_net.remove(&net_number).unwrap_or_default();
+            let mut something_changed = true;
+            let mut iteration_count = 0;
+
+            while something_changed {
+                iteration_count += 1;
+
+                if iteration_count > MAX_NORMALIZE_ITERATIONS {
+                    break;
+                }
+
+                something_changed = false;
+
+                for &id in &net_traces {
+                    if !self.is_on_board(id) {
+                        continue;
+                    }
+
+                    if self.normalize_trace(id, None)
+                        || (self.item(id).is_some_and(|i| !i.is_user_fixed())
+                            && self.remove_if_cycle(id))
+                    {
+                        something_changed = true;
+                        result = true;
+                    }
+                }
+
+                if something_changed {
+                    net_traces = self
+                        .items()
+                        .filter(|i| i.contains_net(net_number) && i.trace().is_some())
+                        .map(|i| i.id)
+                        .collect();
+                }
+            }
+        }
+
+        result
+    }
+
+    pub fn remove_if_cycle(&mut self, id: i32) -> bool {
+        let Some(trace_item) = self.item(id).cloned() else {
+            return false;
+        };
+
+        if trace_item.is_deletion_forbidden(self) || !trace_item.trace_is_cycle(self) {
+            return false;
+        }
+
+        let mut connection_items = trace_item.connection_items(self, StopConnectionOption::None);
+
+        if !connection_items.contains_key(&trace_item.key()) {
+            return false;
+        }
+
+        self.keep_junction_vias(&mut connection_items);
+
+        let trace = trace_item.trace().expect("trace item");
+        let end_corners = [trace.first_corner(), trace.last_corner()];
+        let tail_at_endpoint_before = end_corners.clone().map(|c| {
+            self.trace_tail(&c, trace.layer, &trace_item.net_numbers)
+                .is_some()
+        });
+
+        self.remove_items(&connection_items);
+
+        for (corner, tail_before) in end_corners.iter().zip(tail_at_endpoint_before) {
+            if tail_before {
+                continue;
+            }
+
+            if let Some(tail) = self.trace_tail(corner, trace.layer, &trace_item.net_numbers) {
+                let mut tail_items = tail.connection_items(self, StopConnectionOption::None);
+                self.keep_junction_vias(&mut tail_items);
+                self.remove_items(&tail_items);
+            }
+        }
+
+        true
+    }
+
+    fn keep_junction_vias(&self, connection_items: &mut ItemSet) {
+        let walked = connection_items.clone();
+
+        connection_items.retain(|_, item| {
+            !(item.is_via()
+                && item
+                    .normal_contacts(self)
+                    .keys()
+                    .any(|k| !walked.contains_key(k)))
+        });
+    }
+
+    pub fn trace_tail(
+        &self,
+        location: &Point,
+        layer: i32,
+        net_numbers: &[i32],
+    ) -> Option<Rc<Item>> {
+        let point_shape = TileShape::Box(TileShape::from_point(location));
+
+        for current in self.overlapping_objects(&point_shape, layer).values() {
+            let Some(trace) = current.trace() else {
+                continue;
+            };
+
+            if !current.nets_equal(net_numbers) || current.trace_has_interior_contacts(self) {
+                continue;
+            }
+
+            if trace.first_corner() == *location && current.trace_start_contacts(self).is_empty() {
+                return Some(Rc::clone(current));
+            }
+
+            if trace.last_corner() == *location && current.trace_end_contacts(self).is_empty() {
+                return Some(Rc::clone(current));
+            }
+        }
+
+        None
+    }
+}
+
+pub fn java_hash_map_order(keys_in_insertion_order: &[i32]) -> Vec<i32> {
+    let mut capacity: usize = 16;
+
+    while keys_in_insertion_order.len() > capacity * 3 / 4 {
+        capacity *= 2;
+    }
+
+    let mut ordered: Vec<(usize, usize, i32)> = keys_in_insertion_order
+        .iter()
+        .enumerate()
+        .map(|(position, &key)| {
+            let hash = key ^ ((key as u32) >> 16) as i32;
+
+            ((hash as u32 as usize) & (capacity - 1), position, key)
+        })
+        .collect();
+    ordered.sort_unstable();
+
+    ordered.into_iter().map(|(_, _, key)| key).collect()
+}
