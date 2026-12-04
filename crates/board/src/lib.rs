@@ -4,6 +4,7 @@ pub mod facade;
 pub mod items;
 mod java_string;
 pub mod library;
+pub mod optimize;
 mod registry;
 pub mod rules;
 pub mod searchtree;

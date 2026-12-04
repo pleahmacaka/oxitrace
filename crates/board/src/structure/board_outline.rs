@@ -606,3 +606,53 @@ fn slab_box(along_x: bool, bounds: &IntBox, from: i32, to: i32) -> IntBox {
         IntBox::new(bounds.ll.x, from, bounds.ur.x, to)
     }
 }
+
+impl BoardOutline {
+    pub fn blocks_nets(&self, item: &Item, net_numbers: &[i32]) -> bool {
+        net_numbers.is_empty() || net_numbers.iter().any(|&n| item.is_trace_obstacle(n))
+    }
+
+    pub fn blocks_trace_at(
+        &self,
+        item: &Item,
+        board: &BasicBoard,
+        trace_shape: &TileShape,
+        layer: i32,
+        net_numbers: &[i32],
+        clearance_class: i32,
+    ) -> bool {
+        if !self.blocks_nets(item, net_numbers) {
+            return false;
+        }
+
+        if self.line_slice_count(item, board) == 0 || self.cache.borrow().piece_windows.is_none() {
+            return true;
+        }
+
+        let mut reached = false;
+
+        for entry in board
+            .search_tree_manager
+            .default_tree()
+            .overlapping_tree_entries_with_clearance(
+                board,
+                trace_shape,
+                layer,
+                &[],
+                clearance_class,
+            )
+        {
+            if entry.item.id != item.id {
+                continue;
+            }
+
+            reached = true;
+
+            if !self.exempts_trace(item, board, entry.shape_index, net_numbers) {
+                return true;
+            }
+        }
+
+        !reached
+    }
+}

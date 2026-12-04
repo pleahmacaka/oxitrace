@@ -5,6 +5,8 @@ pub mod components;
 pub mod fixed_state;
 pub mod layer;
 pub mod layer_structure;
+pub mod shape_and_entry_side;
+pub mod shape_entry_side;
 pub mod unit;
 
 pub use angle_restriction::AngleRestriction;
@@ -14,4 +16,6 @@ pub use components::Components;
 pub use fixed_state::FixedState;
 pub use layer::Layer;
 pub use layer_structure::LayerStructure;
+pub use shape_and_entry_side::ShapeAndEntrySide;
+pub use shape_entry_side::ShapeEntrySide;
 pub use unit::Unit;

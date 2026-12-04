@@ -93,6 +93,7 @@ impl BasicBoard {
 
         while self.is_on_board(id) && (self.combine_at_start(id) || self.combine_at_end(id)) {
             something_changed = true;
+            self.additional_update_after_change(id);
         }
 
         something_changed
@@ -449,6 +450,12 @@ impl BasicBoard {
 
         if !own_trace_split {
             result.push(this_item);
+        }
+
+        if result.len() > 1 {
+            for item in &result {
+                self.additional_update_after_change(item.id);
+            }
         }
 
         result

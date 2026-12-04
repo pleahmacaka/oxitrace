@@ -464,7 +464,7 @@ impl ShapeSearchTree {
         )))
     }
 
-    fn drill_hole_clearance_delta(
+    pub(crate) fn drill_hole_clearance_delta(
         &self,
         board: &BasicBoard,
         item: &Item,
@@ -938,6 +938,25 @@ impl ShapeSearchTree {
         ignore_net_nos: &[i32],
         clearance_class: i32,
     ) -> Vec<TreeEntry> {
+        self.overlapping_tree_entries_with_clearance_exact(
+            board,
+            shape,
+            layer,
+            ignore_net_nos,
+            clearance_class,
+            None,
+        )
+    }
+
+    pub fn overlapping_tree_entries_with_clearance_exact(
+        &self,
+        board: &BasicBoard,
+        shape: &TileShape,
+        layer: i32,
+        ignore_net_nos: &[i32],
+        clearance_class: i32,
+        exact_shape: Option<&Shape>,
+    ) -> Vec<TreeEntry> {
         if self.is_clearance_compensation_used()
             && clearance_class == self.compensated_clearance_class
         {
@@ -951,6 +970,7 @@ impl ShapeSearchTree {
             layer,
             ignore_net_nos,
             clearance_class,
+            exact_shape,
             &mut result,
         );
 
@@ -964,6 +984,7 @@ impl ShapeSearchTree {
         layer: i32,
         ignore_net_nos: &[i32],
         clearance_class: i32,
+        exact_shape: Option<&Shape>,
         result: &mut Vec<TreeEntry>,
     ) {
         if layer < 0 {
@@ -974,6 +995,7 @@ impl ShapeSearchTree {
                     current_layer,
                     ignore_net_nos,
                     clearance_class,
+                    exact_shape,
                     result,
                 );
             }
@@ -1027,7 +1049,8 @@ impl ShapeSearchTree {
         });
 
         let exact_copper = board.rules.is_exact_copper();
-        let mut query_copper: Option<Option<ExactCopper>> = None;
+        let mut query_copper: Option<Option<ExactCopper>> =
+            exact_shape.and_then(|s| ExactCopper::of(s, 0.0)).map(Some);
         let mut current_half_clearance = 0;
         let mut current_offset_shape = shape.clone();
         let mut current_offset_octagon = current_offset_shape.bounding_octagon();
@@ -1156,5 +1179,130 @@ fn bounding_octagons_apart(a: &TileShape, b: &TileShape) -> bool {
     match (a.bounding_octagon(), b.bounding_octagon()) {
         (Some(octagon_a), Some(octagon_b)) => !octagon_a.intersects_octagon(&octagon_b),
         _ => false,
+    }
+}
+
+impl ShapeSearchTree {
+    pub(crate) fn change_entries(
+        &mut self,
+        id: i32,
+        new_polyline: &Polyline,
+        compensated_half_width: i32,
+        keep_at_start_count: usize,
+        keep_at_end_count: usize,
+    ) {
+        let changed_shapes = self.offset_shapes(
+            new_polyline,
+            compensated_half_width,
+            keep_at_start_count as i32,
+            new_polyline.lines.len() - 1 - keep_at_end_count,
+        );
+        let old_entries = self.entries.remove(&id).unwrap_or_default();
+        let old_leaves = old_entries.leaves.unwrap_or_default();
+        let old_shape_count = old_entries.shapes.len();
+        let new_shape_count = changed_shapes.len() + keep_at_start_count + keep_at_end_count;
+        let mut new_leaves = vec![None; new_shape_count];
+        let mut new_shapes = vec![None; new_shape_count];
+
+        for i in 0..keep_at_start_count {
+            new_leaves[i] = old_leaves.get(i).copied().flatten();
+            new_shapes[i] = old_entries.shapes.get(i).cloned().flatten();
+        }
+
+        for i in keep_at_start_count..old_shape_count.saturating_sub(keep_at_end_count) {
+            self.remove_leaf(old_leaves.get(i).copied().flatten());
+        }
+
+        for i in 0..keep_at_end_count {
+            let new_index = new_shape_count - keep_at_end_count + i;
+            let old_index = old_shape_count - keep_at_end_count + i;
+            new_leaves[new_index] = old_leaves.get(old_index).copied().flatten();
+            self.relabel_leaf(new_leaves[new_index], id, new_index);
+            new_shapes[new_index] = old_entries.shapes.get(old_index).cloned().flatten();
+        }
+
+        for (i, shape) in changed_shapes.into_iter().enumerate() {
+            new_shapes[keep_at_start_count + i] = Some(shape);
+        }
+
+        for (i, leaf) in new_leaves
+            .iter_mut()
+            .enumerate()
+            .take(new_shape_count - keep_at_end_count)
+            .skip(keep_at_start_count)
+        {
+            *leaf = self.insert_leaf(id, i, &new_shapes);
+        }
+
+        self.entries.insert(
+            id,
+            ItemEntries {
+                shapes: new_shapes,
+                leaves: Some(new_leaves),
+            },
+        );
+    }
+
+    pub(crate) fn reuse_entries_after_cutout(
+        &mut self,
+        from_id: i32,
+        start_id: i32,
+        start_shapes: Vec<Option<TileShape>>,
+        end_id: i32,
+        end_shapes: Vec<Option<TileShape>>,
+    ) {
+        let mut from_leaves = self
+            .entries
+            .get_mut(&from_id)
+            .and_then(|e| e.leaves.take())
+            .unwrap_or_default();
+        let start_count = start_shapes.len();
+        let mut start_leaves = vec![None; start_count];
+
+        for (i, slot) in start_leaves
+            .iter_mut()
+            .enumerate()
+            .take(start_count.saturating_sub(1))
+        {
+            *slot = from_leaves.get_mut(i).and_then(Option::take);
+            self.relabel_leaf(*slot, start_id, i);
+        }
+
+        if start_count > 0 {
+            start_leaves[start_count - 1] =
+                self.insert_leaf(start_id, start_count - 1, &start_shapes);
+        }
+
+        let end_count = end_shapes.len();
+        let mut end_leaves = vec![None; end_count];
+
+        if end_count > 0 {
+            end_leaves[0] = self.insert_leaf(end_id, 0, &end_shapes);
+        }
+
+        for (i, slot) in end_leaves.iter_mut().enumerate().skip(1) {
+            let from_index = from_leaves.len() + i - end_count;
+            *slot = from_leaves.get_mut(from_index).and_then(Option::take);
+            self.relabel_leaf(*slot, end_id, i);
+        }
+
+        if let Some(entries) = self.entries.get_mut(&from_id) {
+            entries.leaves = Some(from_leaves);
+        }
+
+        self.entries.insert(
+            start_id,
+            ItemEntries {
+                shapes: start_shapes,
+                leaves: Some(start_leaves),
+            },
+        );
+        self.entries.insert(
+            end_id,
+            ItemEntries {
+                shapes: end_shapes,
+                leaves: Some(end_leaves),
+            },
+        );
     }
 }

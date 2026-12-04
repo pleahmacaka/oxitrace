@@ -12,3 +12,94 @@ pub fn has_hole(padstack: &Padstack) -> bool {
 pub fn gap(center1: FloatPoint, radius1: f64, center2: FloatPoint, radius2: f64) -> f64 {
     center1.distance(center2) - radius1 - radius2
 }
+
+pub fn clear(
+    board: &crate::facade::BasicBoard,
+    padstack: &Padstack,
+    location: &oxitrace_geometry::Point,
+    self_id: Option<i32>,
+    ignore: Option<&[i32]>,
+) -> bool {
+    let minimum = board.rules.min_hole_to_hole();
+
+    if minimum <= 0 || !has_hole(padstack) {
+        return true;
+    }
+
+    first_too_close(
+        board,
+        location.to_float(),
+        padstack.drill_radius(),
+        padstack.from_layer(),
+        padstack.to_layer(),
+        f64::from(minimum),
+        self_id,
+        ignore,
+    )
+    .is_none()
+}
+
+fn first_too_close(
+    board: &crate::facade::BasicBoard,
+    center: FloatPoint,
+    radius: f64,
+    from_layer: i32,
+    to_layer: i32,
+    minimum: f64,
+    self_id: Option<i32>,
+    ignore: Option<&[i32]>,
+) -> Option<i32> {
+    let max_other_drill = board
+        .library
+        .padstacks
+        .as_ref()
+        .map_or(0.0, |p| p.max_drill_radius());
+    let reach = (radius + minimum + max_other_drill).ceil() as i32 + 1;
+    let c = center.round();
+    let search_box = oxitrace_geometry::TileShape::Box(oxitrace_geometry::IntBox::new(
+        c.x - reach,
+        c.y - reach,
+        c.x + reach,
+        c.y + reach,
+    ));
+
+    for entry in board
+        .search_tree_manager
+        .default_tree()
+        .overlapping_tree_entries(board, &search_box, -1, &[])
+    {
+        let other = &entry.item;
+
+        if !other.is_drill_item()
+            || Some(other.id) == self_id
+            || other.last_layer(board) < from_layer
+            || other.first_layer(board) > to_layer
+        {
+            continue;
+        }
+
+        let Some(other_padstack) = other.padstack(board) else {
+            continue;
+        };
+
+        if !has_hole(other_padstack) || ignore.is_some_and(|i| i.contains(&other.id)) {
+            continue;
+        }
+
+        let Some(other_center) = other.drill_center(board) else {
+            continue;
+        };
+
+        if gap(
+            center,
+            radius,
+            other_center.to_float(),
+            other_padstack.drill_radius(),
+        ) < minimum
+        {
+            return Some(other.id);
+        }
+    }
+
+    None
+}

@@ -1,6 +1,8 @@
 // ported from: board/facade/BasicBoard.java
 
+use std::cell::RefCell;
 use std::cmp::Reverse;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use oxitrace_geometry::{
@@ -9,6 +11,7 @@ use oxitrace_geometry::{
 
 use crate::actions::ItemIdGenerator;
 use crate::datastructures::UndoableObjects;
+use crate::facade::AutorouteHook;
 use crate::items::{
     ComponentOutline, ConductionArea, Item, ItemKind, ItemSet, ObstacleArea, Pin,
     StopConnectionOption, Via, insert_into,
@@ -16,11 +19,11 @@ use crate::items::{
 use crate::library::BoardLibrary;
 use crate::rules::BoardRules;
 use crate::searchtree::{SearchTreeManager, ShapeSearchTree};
-use crate::state::Communication;
+use crate::state::{ChangedArea, Communication};
 use crate::structure::{BoardOutline, Components, FixedState, LayerStructure};
 use crate::trace::PolylineTrace;
 
-const MAX_NORMALIZE_ITERATIONS: u32 = 2000;
+pub(crate) const MAX_NORMALIZE_ITERATIONS: u32 = 2000;
 
 #[derive(Clone, Debug)]
 pub struct BasicBoard {
@@ -33,6 +36,11 @@ pub struct BasicBoard {
     pub item_list: UndoableObjects<Rc<Item>>,
     pub search_tree_manager: SearchTreeManager,
     pub id_generator: ItemIdGenerator,
+    pub changed_area: Option<ChangedArea>,
+    pub shove_failing_obstacle: Option<Rc<Item>>,
+    pub shove_failing_layer: i32,
+    pub autoroute_hook: Option<Rc<RefCell<dyn AutorouteHook>>>,
+    pub normalize_suppressed_net_nos: HashSet<i32>,
     max_trace_half_width: i32,
     min_trace_half_width: i32,
 }
@@ -64,6 +72,11 @@ impl BasicBoard {
             item_list: UndoableObjects::new(),
             search_tree_manager: SearchTreeManager::default(),
             id_generator: ItemIdGenerator::default(),
+            changed_area: None,
+            shove_failing_obstacle: None,
+            shove_failing_layer: -1,
+            autoroute_hook: None,
+            normalize_suppressed_net_nos: HashSet::new(),
             max_trace_half_width: 1000,
             min_trace_half_width: 10000,
         };
@@ -111,7 +124,7 @@ impl BasicBoard {
         self.items().find(|i| i.board_outline().is_some())
     }
 
-    fn new_item(
+    pub(crate) fn new_item(
         &mut self,
         net_numbers: &[i32],
         clearance_class: usize,
@@ -140,6 +153,7 @@ impl BasicBoard {
         let item = Rc::new(item);
         self.item_list.insert(Rc::clone(&item));
         self.search_tree_manager_insert(id);
+        self.additional_update_after_change(id);
 
         if item.is_pin()
             && let Some(outline) = self.outline().cloned()
@@ -162,6 +176,7 @@ impl BasicBoard {
             return;
         }
 
+        self.additional_update_after_change(id);
         self.search_tree_manager_remove(id);
         self.item_list.delete(&Reverse(id));
     }
