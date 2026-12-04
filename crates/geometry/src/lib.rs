@@ -6,7 +6,7 @@ mod float_line;
 mod float_point;
 mod int_box;
 mod int_octagon;
-mod java;
+pub mod java;
 mod line;
 mod line_segment;
 mod placement;

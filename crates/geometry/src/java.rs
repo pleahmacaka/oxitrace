@@ -1,4 +1,4 @@
-pub(crate) fn round(value: f64) -> i64 {
+pub fn round(value: f64) -> i64 {
     if value.is_nan() {
         return 0;
     }
@@ -13,31 +13,31 @@ pub(crate) fn round(value: f64) -> i64 {
     rounded as i64
 }
 
-pub(crate) fn round_i32(value: f64) -> i32 {
+pub fn round_i32(value: f64) -> i32 {
     round(value) as i32
 }
 
-pub(crate) fn floor_i32(value: f64) -> i32 {
+pub fn floor_i32(value: f64) -> i32 {
     value.floor() as i32
 }
 
-pub(crate) fn ceil_i32(value: f64) -> i32 {
+pub fn ceil_i32(value: f64) -> i32 {
     value.ceil() as i32
 }
 
-pub(crate) fn rint(value: f64) -> f64 {
+pub fn rint(value: f64) -> f64 {
     value.round_ties_even()
 }
 
-pub(crate) fn abs_i32(value: i32) -> i32 {
+pub fn abs_i32(value: i32) -> i32 {
     value.wrapping_abs()
 }
 
-pub(crate) fn float_max_value() -> f64 {
+pub fn float_max_value() -> f64 {
     f64::from(f32::MAX)
 }
 
-pub(crate) struct JavaRandom {
+pub struct JavaRandom {
     seed: i64,
 }
 
@@ -46,7 +46,7 @@ impl JavaRandom {
 
     const MASK: i64 = (1 << 48) - 1;
 
-    pub(crate) fn new(seed: i64) -> JavaRandom {
+    pub fn new(seed: i64) -> JavaRandom {
         JavaRandom {
             seed: (seed ^ Self::MULTIPLIER) & Self::MASK,
         }
@@ -58,7 +58,7 @@ impl JavaRandom {
         (self.seed >> (48 - bits)) as i32
     }
 
-    pub(crate) fn next_int(&mut self, bound: i32) -> i32 {
+    pub fn next_int(&mut self, bound: i32) -> i32 {
         assert!(bound > 0, "bound must be positive");
 
         if bound & (bound - 1) == 0 {
@@ -76,7 +76,7 @@ impl JavaRandom {
     }
 }
 
-pub(crate) fn sort<T: Copy>(a: &mut [T], compare: impl Fn(&T, &T) -> i32) {
+pub fn sort<T: Copy>(a: &mut [T], compare: impl Fn(&T, &T) -> i32) {
     const MIN_MERGE: usize = 32;
 
     let n = a.len();
