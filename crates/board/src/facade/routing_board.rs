@@ -763,13 +763,16 @@ impl BasicBoard {
         let old_lines = &trace.polyline.lines;
         let new_lines = &new_polyline.lines;
         let last_index = new_lines.len().min(old_lines.len());
+        // the original compares Line references: equal values from new objects must not keep tree entries
         let Some(index_of_first_different_line) =
-            (0..last_index).find(|&i| new_lines[i] != old_lines[i])
+            (0..last_index).find(|&i| !new_lines[i].is_same_object(&old_lines[i]))
         else {
             return;
         };
         let Some(index_of_last_different_line) = (1..=last_index)
-            .find(|&i| new_lines[new_lines.len() - i] != old_lines[old_lines.len() - i])
+            .find(|&i| {
+                !new_lines[new_lines.len() - i].is_same_object(&old_lines[old_lines.len() - i])
+            })
             .map(|i| new_lines.len() - i)
         else {
             return;

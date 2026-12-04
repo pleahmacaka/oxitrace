@@ -56,6 +56,10 @@ impl Pin {
         Self::package(item, board)?.pin(self.pin_index)
     }
 
+    pub fn name<'a>(&self, item: &Item, board: &'a BasicBoard) -> Option<&'a str> {
+        self.package_pin(item, board).map(|p| p.name.as_str())
+    }
+
     pub fn padstack<'a>(&self, item: &Item, board: &'a BasicBoard) -> Option<&'a Padstack> {
         let padstack_id = self.package_pin(item, board)?.padstack_id;
 

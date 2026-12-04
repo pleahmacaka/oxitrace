@@ -17,6 +17,10 @@ impl ViaInfos {
         Some(self.list.push(via_info))
     }
 
+    pub fn push(&mut self, via_info: ViaInfo) -> usize {
+        self.list.push(via_info)
+    }
+
     pub fn count(&self) -> usize {
         self.list.count()
     }

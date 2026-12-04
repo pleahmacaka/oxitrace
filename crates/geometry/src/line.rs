@@ -1,5 +1,8 @@
 // ported from: geometry/planar/Line.java
 
+use std::cell::Cell;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
@@ -18,6 +21,25 @@ pub struct Line {
     pub a: IntPoint,
     pub b: IntPoint,
     dir: IntDirection,
+    identity: u64,
+}
+
+const IDENTITIES_PER_THREAD: u64 = 1 << 40;
+
+static NEXT_THREAD_IDENTITY: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    static NEXT_IDENTITY: Cell<u64> =
+        Cell::new(NEXT_THREAD_IDENTITY.fetch_add(IDENTITIES_PER_THREAD, Ordering::Relaxed));
+}
+
+fn next_identity() -> u64 {
+    NEXT_IDENTITY.with(|c| {
+        let id = c.get();
+        c.set(id + 1);
+
+        id
+    })
 }
 
 fn normalized(v: IntVector) -> IntDirection {
@@ -32,7 +54,12 @@ impl Line {
             a,
             b,
             dir: normalized(b.difference_by(a)),
+            identity: next_identity(),
         }
+    }
+
+    pub fn is_same_object(&self, other: &Line) -> bool {
+        self.identity == other.identity
     }
 
     pub fn from_coordinates(ax: i32, ay: i32, bx: i32, by: i32) -> Line {
@@ -57,6 +84,7 @@ impl Line {
                 a: *pa,
                 b: *pb,
                 dir: *d,
+                identity: next_identity(),
             });
         }
 

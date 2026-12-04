@@ -466,7 +466,7 @@ impl Item {
     }
 }
 
-fn is_same_logical_pad(board: &BasicBoard, pin1: &Item, pin2: &Item) -> bool {
+pub fn is_same_logical_pad(board: &BasicBoard, pin1: &Item, pin2: &Item) -> bool {
     let (ItemKind::Pin(p1), ItemKind::Pin(p2)) = (&pin1.kind, &pin2.kind) else {
         return false;
     };

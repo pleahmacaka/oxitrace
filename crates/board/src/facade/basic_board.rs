@@ -783,24 +783,31 @@ impl BasicBoard {
 }
 
 pub fn java_hash_map_order(keys_in_insertion_order: &[i32]) -> Vec<i32> {
+    java_hash_map_positions(keys_in_insertion_order)
+        .into_iter()
+        .map(|position| keys_in_insertion_order[position])
+        .collect()
+}
+
+pub fn java_hash_map_positions(hashes_in_insertion_order: &[i32]) -> Vec<usize> {
     let mut capacity: usize = 16;
 
-    while keys_in_insertion_order.len() > capacity * 3 / 4 {
+    while hashes_in_insertion_order.len() > capacity * 3 / 4 {
         capacity *= 2;
     }
 
-    let mut ordered: Vec<(usize, usize, i32)> = keys_in_insertion_order
+    let mut ordered: Vec<(usize, usize)> = hashes_in_insertion_order
         .iter()
         .enumerate()
         .map(|(position, &key)| {
             let hash = key ^ ((key as u32) >> 16) as i32;
 
-            ((hash as u32 as usize) & (capacity - 1), position, key)
+            ((hash as u32 as usize) & (capacity - 1), position)
         })
         .collect();
     ordered.sort_unstable();
 
-    ordered.into_iter().map(|(_, _, key)| key).collect()
+    ordered.into_iter().map(|(_, position)| position).collect()
 }
 
 impl BasicBoard {
