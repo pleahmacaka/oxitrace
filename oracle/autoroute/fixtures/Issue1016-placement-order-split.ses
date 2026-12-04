@@ -1,0 +1,62 @@
+(session "Issue1016-placement-order-split"
+  (base_design "Issue1016-placement-order-split")
+  (placement
+    (resolution um 10)
+    (component PAD
+      (place A1 50000 50000 front 0)
+      (place A2 54000 50000 front 0)
+      (place B1 100000 20000 front 0)
+      (place C1 150000 50000 front 0)
+    )
+    (component GUARD
+      (place B2 100000 80000 back 12.5
+       (lock_type position))
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+    )
+    (library_out 
+      (padstack VIA
+        (shape
+          (circle F.Cu 5600 0 0)
+        )
+        (shape
+          (circle B.Cu 5600 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net A
+        (wire
+          (path F.Cu 1500
+            150000 50000
+            54000 50000
+          )
+        )
+      )
+      (net B
+        (wire
+          (path F.Cu 1500
+            112625 12500
+            107500 12500
+            100000 20000
+          )
+        )
+        (via VIA 112625 12500
+        )
+        (wire
+          (path B.Cu 1500
+            100000 80000
+            112625 67375
+            112625 12500
+          )
+        )
+      )
+    )
+  )
+)

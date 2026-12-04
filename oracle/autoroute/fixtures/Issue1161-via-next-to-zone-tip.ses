@@ -1,0 +1,44 @@
+(session "Issue1161-via-next-to-zone-tip"
+  (base_design "Issue1161-via-next-to-zone-tip")
+  (placement
+    (resolution um 10)
+    (component SMD
+      (place A 15000 15000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad hand)
+      (host_version "1")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle Top 6000 0 0)
+        )
+        (shape
+          (circle Bottom 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net SIG
+        (via "Via[0-1]_600:300_um" 80000 60000
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            15000 15000
+            80000 15000
+            80000 60000
+          )
+          (type protect)
+        )
+      )
+    )
+  )
+)

@@ -1,0 +1,191 @@
+(session "Issue508-SMD-routing-issue-demo"
+  (base_design "Issue508-SMD-routing-issue-demo")
+  (placement
+    (resolution um 10)
+    (component "MiniQFN-6"
+      (place U1 750000 -450000 front 0)
+    )
+    (component "0603"
+      (place R1 200000 -350000 front 0)
+      (place R2 1300000 -350000 front 0)
+      (place R3 200000 -550000 front 0)
+      (place R4 1300000 -550000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "freerouting-test")
+      (host_version "1.0")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle Top 6000 0 0)
+        )
+        (shape
+          (circle Bottom 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net "NET_CROSS_A"
+        (wire
+          (path Top 2000
+            720018 -445982
+            757574 -445982
+          )
+        )
+        (wire
+          (path Bottom 2000
+            829271 -341983
+            757574 -413680
+            757574 -445982
+          )
+        )
+        (wire
+          (path Top 2000
+            829271 -341983
+            1308500 -341983
+          )
+        )
+        (wire
+          (path Top 2000
+            1308500 -350000
+            1308500 -341983
+          )
+        )
+        (wire
+          (path Top 1500
+            720018 -445982
+            720000 -446000
+          )
+        )
+        (via "Via[0-1]_600:300_um" 829271 -341983
+        )
+        (via "Via[0-1]_600:300_um" 757574 -445982
+        )
+      )
+      (net "NET_CROSS_B"
+        (wire
+          (path Top 2000
+            191500 -358017
+            191586 -358103
+            692121 -358103
+            780000 -445982
+          )
+        )
+        (wire
+          (path Top 2000
+            191500 -350000
+            191500 -358017
+          )
+        )
+        (wire
+          (path Top 1500
+            780000 -446000
+            780000 -445982
+          )
+        )
+      )
+      (net "NET_LOCAL_LEFT_MID"
+        (wire
+          (path Top 2000
+            715000 -450000
+            514035 -450000
+          )
+        )
+        (wire
+          (path Bottom 2000
+            426040 -352087
+            426040 -362005
+            514035 -450000
+          )
+        )
+        (wire
+          (path Top 2000
+            208500 -350000
+            217017 -350000
+          )
+        )
+        (wire
+          (path Top 2000
+            426040 -352087
+            219104 -352087
+            217017 -350000
+          )
+        )
+        (via "Via[0-1]_600:300_um" 426040 -352087
+        )
+        (via "Via[0-1]_600:300_um" 514035 -450000
+        )
+        (wire
+          (path Top 1500
+            720000 -450000
+            715000 -450000
+          )
+        )
+      )
+      (net "NET_LOCAL_LEFT_BOT"
+        (wire
+          (path Top 2000
+            720000 -454018
+            624018 -550000
+            208500 -550000
+          )
+        )
+        (wire
+          (path Top 1500
+            720000 -454000
+            720000 -454018
+          )
+        )
+      )
+      (net "NET_LOCAL_RIGHT_MID"
+        (wire
+          (path Top 2000
+            1291500 -350000
+            1291500 -358017
+          )
+        )
+        (wire
+          (path Top 2000
+            785000 -450000
+            1199517 -450000
+            1291500 -358017
+          )
+        )
+        (wire
+          (path Top 1500
+            780000 -450000
+            785000 -450000
+          )
+        )
+      )
+      (net "NET_LOCAL_RIGHT_BOT"
+        (wire
+          (path Top 2000
+            1291500 -550000
+            1291500 -541983
+          )
+        )
+        (wire
+          (path Top 2000
+            780000 -454018
+            1203535 -454018
+            1291500 -541983
+          )
+        )
+        (wire
+          (path Top 1500
+            780000 -454000
+            780000 -454018
+          )
+        )
+      )
+    )
+  )
+)

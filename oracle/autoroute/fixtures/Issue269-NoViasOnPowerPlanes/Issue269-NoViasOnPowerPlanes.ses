@@ -1,0 +1,218 @@
+(session "Issue269-NoViasOnPowerPlanes"
+  (base_design "Issue269-NoViasOnPowerPlanes")
+  (placement
+    (resolution um 10)
+    (component "Capacitor_SMD:C_1206_3216Metric"
+      (place C3 1509250 -990600 front 0)
+    )
+    (component "Connector_BarrelJack:BarrelJack_Horizontal"
+      (place J1 1166805 -761315 front 0)
+    )
+    (component "Resistor_SMD:R_0805_2012Metric_Pad1.20x1.40mm_HandSolder"
+      (place R1 1833532 -991108 front 0)
+      (place R10 1270000 -838200 front 0)
+      (place R9 1197864 -934212 front 0)
+    )
+    (component "Connector_PinHeader_2.54mm:PinHeader_1x06_P2.54mm_Vertical"
+      (place J2 1676400 -762000 front 0)
+    )
+    (component "LED_SMD:LED_0805_2012Metric_Pad1.15x1.40mm_HandSolder"
+      (place D2 1285150 -990600 front 0)
+    )
+    (component "Resistor_SMD:R_0805_2012Metric_Pad1.20x1.40mm_HandSolder::1"
+      (place R6 1143000 -1158400 back 270)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "8.0.0")
+    )
+    (library_out 
+      (padstack "Via[0-3]_300:100_um"
+        (shape
+          (circle F.Cu 3000 0 0)
+        )
+        (shape
+          (circle GND 3000 0 0)
+        )
+        (shape
+          (circle PWR 3000 0 0)
+        )
+        (shape
+          (circle B.Cu 3000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net GNDREF
+        (wire
+          (path GND 2000
+            1139762 -1160783
+            1132981 -1154002
+            1132981 -1006865
+            1134868 -1004978
+          )
+        )
+        (wire
+          (path GND 2000
+            1136805 -808315
+            1134868 -810252
+            1134868 -1004978
+          )
+        )
+        (wire
+          (path PWR 2000
+            1531543 -989982
+            1516547 -1004978
+            1134868 -1004978
+          )
+        )
+        (via "Via[0-3]_300:100_um" 1134868 -1004978
+        )
+        (wire
+          (path GND 2000
+            1136805 -808315
+            1106805 -778315
+            1106805 -761315
+          )
+        )
+        (wire
+          (path GND 2000
+            1676400 -787400
+            1676400 -798417
+          )
+        )
+        (wire
+          (path PWR 2000
+            1687137 -989982
+            1828728 -989982
+            1836693 -997947
+          )
+        )
+        (wire
+          (path PWR 2000
+            1531543 -989982
+            1687137 -989982
+          )
+        )
+        (via "Via[0-3]_300:100_um" 1687137 -989982
+        )
+        (wire
+          (path GND 2000
+            1676400 -798417
+            1677777 -798417
+            1687418 -808058
+            1687418 -989701
+            1687137 -989982
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            1843532 -991108
+            1836693 -997947
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            1531543 -989982
+            1524618 -989982
+            1524000 -990600
+          )
+        )
+        (via "Via[0-3]_300:100_um" 1531543 -989982
+        )
+        (via "Via[0-3]_300:100_um" 1836693 -997947
+        )
+        (wire
+          (path B.Cu 2000
+            1143000 -1168400
+            1139762 -1165162
+            1139762 -1160783
+          )
+        )
+        (via "Via[0-3]_300:100_um" 1139762 -1160783
+        )
+      )
+      (net +3V3
+        (wire
+          (path GND 2000
+            1676400 -762000
+            1676400 -773017
+          )
+        )
+        (wire
+          (path GND 2000
+            1676400 -773017
+            1675023 -773017
+            1501926 -946114
+            1501926 -989982
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            1207864 -934212
+            1243118 -898958
+            1243118 -898144
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            1280000 -838200
+            1280000 -861262
+            1243118 -898144
+          )
+        )
+        (wire
+          (path PWR 2000
+            1501926 -989982
+            1334956 -989982
+            1243118 -898144
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            1501926 -989982
+            1495118 -989982
+            1494500 -990600
+          )
+        )
+        (via "Via[0-3]_300:100_um" 1501926 -989982
+        )
+        (via "Via[0-3]_300:100_um" 1243118 -898144
+        )
+      )
+      (net "/FPGA_DONE"
+        (wire
+          (path GND 1500
+            1255994 -989982
+            1255994 -1021949
+            1137058 -1140885
+          )
+        )
+        (wire
+          (path B.Cu 1500
+            1143000 -1148400
+            1137058 -1142458
+            1137058 -1140885
+          )
+        )
+        (wire
+          (path F.Cu 1500
+            1255994 -989982
+            1274282 -989982
+            1274900 -990600
+          )
+        )
+        (via "Via[0-3]_300:100_um" 1255994 -989982
+        )
+        (via "Via[0-3]_300:100_um" 1137058 -1140885
+        )
+      )
+    )
+  )
+)

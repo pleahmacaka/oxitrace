@@ -1,0 +1,76 @@
+(session "Zone-split-by-own-window-2layer"
+  (base_design "Zone-split-by-own-window-2layer")
+  (placement
+    (resolution um 10)
+    (component PIN
+      (place J1 200000 220000 front 0)
+      (place J2 200000 30000 front 0)
+      (place J3 600000 220000 front 0)
+      (place J4 600000 30000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad hand)
+      (host_version "1")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle F.Cu 6000 0 0)
+        )
+        (shape
+          (circle B.Cu 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net GND
+        (wire
+          (path B.Cu 2500
+            200000 30000
+            200000 220000
+          )
+        )
+        (wire 
+          (polygon F.Cu 0
+            150000 5000
+            250000 5000
+            250000 245000
+            150000 245000
+          )
+          (window
+            (polygon F.Cu 0
+              150000.0 120000.0
+              250000.0 120000.0
+              250000.0 130000.0
+              150000.0 130000.0
+            )
+          )
+        )
+      )
+      (net VCC
+        (wire 
+          (polygon F.Cu 0
+            550000 5000
+            650000 5000
+            650000 245000
+            550000 245000
+          )
+          (window
+            (polygon F.Cu 0
+              560000.0 120000.0
+              640000.0 120000.0
+              640000.0 130000.0
+              560000.0 130000.0
+            )
+          )
+        )
+      )
+    )
+  )
+)

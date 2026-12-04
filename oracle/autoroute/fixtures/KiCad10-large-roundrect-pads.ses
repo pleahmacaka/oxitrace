@@ -1,0 +1,68 @@
+(session "KiCad10-large-roundrect-pads"
+  (base_design "KiCad10-large-roundrect-pads")
+  (placement
+    (resolution um 10)
+    (component ""
+      (place P1 150000 -350000 front 0)
+      (place P2 301831.080000000000000000000000 -204486.380000000000000000000000 front 0)
+      (place Q1 150000 -580000 front 0)
+      (place Q2 531831.080000000000000000000000 -204486.380000000000000000000000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "10.0.8")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle F.Cu 6000 0 0)
+        )
+        (shape
+          (circle B.Cu 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net B
+        (wire
+          (path F.Cu 2000
+            531831 -204486
+            301831 -204486
+          )
+        )
+      )
+      (net A
+        (wire
+          (path F.Cu 2000
+            251803 -392237
+            192237 -392237
+            150000 -350000
+          )
+        )
+        (via "Via[0-1]_600:300_um" 251803 -392237
+        )
+        (wire
+          (path B.Cu 2000
+            251803 -539267
+            251803 -392237
+          )
+        )
+        (via "Via[0-1]_600:300_um" 251803 -539267
+        )
+        (wire
+          (path F.Cu 2000
+            150000 -580000
+            211070 -580000
+            251803 -539267
+          )
+        )
+      )
+    )
+  )
+)

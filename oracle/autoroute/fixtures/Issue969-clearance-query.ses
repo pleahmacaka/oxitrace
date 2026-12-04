@@ -1,0 +1,26 @@
+(session "Issue969-clearance-query"
+  (base_design "Issue969-clearance-query")
+  (placement
+    (resolution um 10)
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+    )
+    (library_out 
+      (padstack Via100
+        (shape
+          (circle F.Cu 1000 0 0)
+        )
+        (shape
+          (circle B.Cu 1000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+    )
+  )
+)

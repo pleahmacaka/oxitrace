@@ -1,0 +1,197 @@
+(session "PCBench-retroreflectors-CONGFLOCK"
+  (base_design "PCBench-retroreflectors-CONGFLOCK")
+  (placement
+    (resolution um 10)
+    (component "GSG-0402"
+      (place R1 812800 -519430 back 180)
+      (place R2 808990 -539750 front 0)
+    )
+    (component "GSG-SOT416-GDS"
+      (place Q1 807720 -524510 front 0)
+    )
+    (component "GSG-50MIL-HEADER-1x2-TH"
+      (place P1 812800 -551180 front 180)
+      (place P2 812800 -508000 front 0)
+    )
+    (component "GSG-0402-SHORT-10MIL"
+      (place R3 821690 -524510 front 270)
+      (place R4 812800 -538480 back 180)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "10.0.2")
+    )
+    (library_out 
+      (padstack "Via[0-1]_889:635_um"
+        (shape
+          (circle F.Cu 8890 0 0)
+        )
+        (shape
+          (circle B.Cu 8890 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net "/DRAIN"
+        (wire
+          (path F.Cu 5080
+            807720 -517500
+            807720 -509406
+          )
+        )
+        (wire
+          (path F.Cu 5080
+            807720 -509406
+            806450 -508136
+            806450 -508000
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            806450 -508000
+            806450 -518431
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            807466 -519430
+            806467 -518431
+            806450 -518431
+          )
+        )
+      )
+      (net "/GATE"
+        (wire
+          (path F.Cu 5080
+            803656 -539750
+            803656 -547641
+          )
+        )
+        (wire
+          (path F.Cu 5080
+            803656 -547641
+            806450 -550435
+            806450 -551180
+          )
+        )
+        (wire
+          (path F.Cu 5080
+            803656 -539750
+            803656 -531859
+          )
+        )
+        (wire
+          (path F.Cu 5080
+            803656 -531859
+            803055 -531859
+            802716 -531520
+          )
+        )
+      )
+      (net "/SOURCE"
+        (wire
+          (path F.Cu 5080
+            814324 -539750
+            814324 -531859
+          )
+        )
+        (wire
+          (path F.Cu 5080
+            814324 -531859
+            813063 -531859
+            812724 -531520
+          )
+        )
+        (wire
+          (path F.Cu 5080
+            821690 -529844
+            813799 -529844
+          )
+        )
+        (wire
+          (path F.Cu 5080
+            813799 -529844
+            813799 -530445
+            812724 -531520
+          )
+        )
+      )
+      (net GND
+        (wire
+          (path B.Cu 5080
+            818134 -519430
+            818134 -511539
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            818134 -511539
+            819150 -510523
+            819150 -508000
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            818134 -519430
+            818134 -524585
+            816882 -525837
+          )
+        )
+        (wire
+          (path F.Cu 5080
+            821690 -519176
+            821690 -511539
+          )
+        )
+        (wire
+          (path F.Cu 5080
+            821690 -511539
+            819150 -508999
+            819150 -508000
+          )
+        )
+        (wire
+          (path B.Cu 3810
+            811752 -527139
+            813054 -525837
+            816882 -525837
+          )
+        )
+        (wire
+          (path B.Cu 2540
+            807985 -537961
+            811752 -534194
+            811752 -527139
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            807466 -538480
+            807985 -537961
+          )
+        )
+      )
+      (net "N-000003"
+        (wire
+          (path B.Cu 5080
+            818134 -538480
+            818134 -546371
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            818134 -546371
+            819150 -547387
+            819150 -551180
+          )
+        )
+      )
+    )
+  )
+)

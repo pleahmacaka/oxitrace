@@ -1,0 +1,97 @@
+(session "Edge-pin-net-centre-on-outline-garland"
+  (base_design "Edge-pin-net-centre-on-outline-garland")
+  (placement
+    (resolution um 10)
+    (component SMD
+      (place A 50000 170000 front 0)
+      (place B 250000 170000 front 0)
+      (place C 50000 130000 front 0)
+      (place D 250000 130000 front 0)
+      (place E 50000 200000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad hand)
+      (host_version "1")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle Top 6000 0 0)
+        )
+        (shape
+          (circle Bottom 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net EDGE
+        (wire
+          (path Top 2000
+            50000 170000
+            50000 161983
+          )
+        )
+        (wire
+          (path Top 2000
+            250000 170000
+            238328 170000
+            188004 119676
+            188004 76297
+            170320 58613
+            106786 58613
+            41983 123416
+            41983 153966
+            50000 161983
+          )
+        )
+        (wire
+          (path Top 2000
+            50000 200000
+            50000 170000
+          )
+        )
+      )
+      (net CTRL
+        (wire
+          (path Top 2000
+            250000 130000
+            206995 130000
+          )
+        )
+        (wire
+          (path Bottom 2000
+            94730 131718
+            94730 93112
+            129355 58487
+            170193 58487
+            206995 95289
+            206995 130000
+          )
+        )
+        (wire
+          (path Top 2000
+            50000 130000
+            58017 130000
+          )
+        )
+        (wire
+          (path Top 2000
+            94730 131718
+            59735 131718
+            58017 130000
+          )
+        )
+        (via "Via[0-1]_600:300_um" 94730 131718
+        )
+        (via "Via[0-1]_600:300_um" 206995 130000
+        )
+      )
+    )
+  )
+)

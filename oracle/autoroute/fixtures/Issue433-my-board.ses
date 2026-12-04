@@ -1,0 +1,198 @@
+(session "Issue433-my-board"
+  (base_design "Issue433-my-board")
+  (placement
+    (resolution um 10)
+    (component "simple_resistor:1.6000x0.6000_mm"
+      (place "R1_source_component_2" -63568.93060790263000000000000000000000 -85004.361019207120000000000000000000 front 0)
+    )
+    (component "simple_chip:18.9150x18.1020_mm"
+      (place "XI_source_component_3" 20422.72000000000500000000000000000000 48840 front 0)
+    )
+    (component "simple_pin_header:1.5000x3.5000_mm"
+      (place "batt_source_component_0" 36885.63173866203600000000000000000000 -99642.0520580684000000000000000000 front 0)
+    )
+    (component "simple_pin_header:1.5000x12.0000_mm"
+      (place "conn_source_component_1" -107273.852942996860000000000000000000 -63294.53643315949000000000000000000000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle F.Cu 6000 0 0)
+        )
+        (shape
+          (circle B.Cu 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net "Net-(R1_source_component_2-Pad2)"
+        (wire
+          (path F.Cu 1000
+            -107270 -115790
+            -76484 -85004
+            -68569 -85004
+          )
+        )
+      )
+      (net "Net-(XI_source_component_3-Pad12)"
+        (wire
+          (path F.Cu 1000
+            84981 69930
+            84981 39882
+            82457 37358
+          )
+        )
+        (wire
+          (path B.Cu 1000
+            -12392 37358
+            82457 37358
+          )
+        )
+        (wire
+          (path F.Cu 1000
+            -58569 -79487
+            -12392 -33310
+            -12392 37358
+          )
+        )
+        (wire
+          (path F.Cu 1000
+            101248 69930
+            84981 69930
+          )
+        )
+        (wire
+          (path F.Cu 1000
+            -58569 -85004
+            -58569 -79487
+          )
+        )
+        (via "Via[0-1]_600:300_um" -12392 37358
+        )
+        (via "Via[0-1]_600:300_um" 82457 37358
+        )
+      )
+      (net "Net-(XI_source_component_3-Pad15)"
+        (wire
+          (path F.Cu 1000
+            -9285 48350
+            -9285 48117
+            -6419 45251
+            -7186 44484
+            -7186 41986
+            33873 927
+            33873 45
+            36890 -2972
+            36890 -89640
+          )
+        )
+        (wire
+          (path F.Cu 1000
+            -24302 48350
+            -9285 48350
+          )
+        )
+      )
+      (net "Net-(XI_source_component_3-Pad16)"
+        (wire
+          (path F.Cu 1000
+            -24302 67400
+            15258 67400
+            18464 64194
+            18464 21965
+            47439 -7010
+            47439 -99091
+            36890 -109640
+          )
+        )
+      )
+      (net "Net-(XI_source_component_3-Pad2)"
+        (wire
+          (path F.Cu 1000
+            -68569 -85004
+            -68569 -79487
+          )
+        )
+        (wire
+          (path F.Cu 1000
+            -60402 95330
+            -44135 95330
+          )
+        )
+        (wire
+          (path F.Cu 1000
+            -44135 95330
+            -44135 -55053
+            -68569 -79487
+          )
+        )
+      )
+      (net "Net-(XI_source_component_3-Pad3)"
+        (wire
+          (path F.Cu 1000
+            -60402 69930
+            -76669 69930
+          )
+        )
+        (wire
+          (path F.Cu 1000
+            -107270 -45790
+            -76669 -15189
+            -76669 69930
+          )
+        )
+      )
+      (net "GND_source_net_0"
+        (wire
+          (path F.Cu 1000
+            32848 105450
+            21831 105450
+          )
+        )
+        (wire
+          (path F.Cu 1000
+            21831 105450
+            21831 112336
+            17596 116571
+            -23777 116571
+            -32318 108030
+            -75195 108030
+            -107270 75955
+            -107270 -10790
+          )
+        )
+        (wire
+          (path F.Cu 1000
+            101248 95330
+            84981 95330
+          )
+        )
+        (wire
+          (path F.Cu 1000
+            32848 105450
+            74861 105450
+            84981 95330
+          )
+        )
+        (wire
+          (path F.Cu 1000
+            -107270 -10790
+            -117922 -21442
+            -117922 -70138
+            -107270 -80790
+          )
+        )
+      )
+    )
+  )
+)

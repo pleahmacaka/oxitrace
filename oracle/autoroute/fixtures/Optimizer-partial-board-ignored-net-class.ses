@@ -1,0 +1,61 @@
+(session "Optimizer-partial-board-ignored-net-class"
+  (base_design "Optimizer-partial-board-ignored-net-class")
+  (placement
+    (resolution um 10)
+    (component C
+      (place D1 30000 30000 front 0)
+      (place D2 370000 30000 front 0)
+      (place S1 30000 220000 front 0)
+      (place S2 120000 220000 front 0)
+      (place W0 140000 180000 front 0)
+      (place W1 240000 180000 front 0)
+      (place W2 300000 180000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+    )
+    (library_out 
+      (padstack V
+        (shape
+          (circle top 6000 0 0)
+        )
+        (shape
+          (circle bottom 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net DETOUR
+        (wire
+          (path top 2000
+            30000 30000
+            30000 120000
+            370000 120000
+            370000 30000
+          )
+        )
+      )
+      (net WALLED
+        (wire
+          (path top 2000
+            140000 180000
+            240000 180000
+          )
+        )
+      )
+      (net SKIP
+        (wire
+          (path top 2000
+            120000 220000
+            30000 220000
+          )
+        )
+      )
+    )
+  )
+)

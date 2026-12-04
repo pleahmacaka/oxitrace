@@ -1,0 +1,259 @@
+(session "Plane-fill-like-kicad-2layer"
+  (base_design "Plane-fill-like-kicad-2layer")
+  (placement
+    (resolution um 10)
+    (component ""
+      (place PC 1283000 -23000 front 0)
+    )
+    (component ::1
+      (place PN 1500000 -300000 front 0)
+      (place PR 910000 -80000 front 0)
+      (place REFC 1380000 -80000 front 0)
+      (place REFE 530000 -80000 front 0)
+      (place REFF 290000 -80000 front 0)
+      (place REFM 50000 -80000 front 0)
+      (place REFN 200000 -300000 front 0)
+      (place REFR 770000 -80000 front 0)
+      (place REFT 1010000 -80000 front 0)
+    )
+    (component ::2
+      (place PE 620000 -30000 front 0)
+      (place PT 1220000 -80000 front 0)
+    )
+    (component ::3
+      (place PF 380000 -80000 front 0)
+      (place SF370 370000 -80000 front 0)
+      (place SF375 375000 -80000 front 0)
+      (place SF385 385000 -80000 front 0)
+      (place SF390 390000 -80000 front 0)
+    )
+    (component ::4
+      (place PM1 120000 -80000 front 0)
+      (place PM2 132700 -80000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "10.0.8-10.0.8~ubuntu24.04.1")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle F.Cu 6000 0 0)
+        )
+        (shape
+          (circle B.Cu 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net EDGE
+        (wire
+          (path B.Cu 2500
+            530000 -80000
+            541767 -80000
+          )
+        )
+        (wire
+          (path B.Cu 2500
+            610930 -31461
+            590306 -31461
+            541767 -80000
+          )
+        )
+        (via "Via[0-1]_600:300_um" 610930 -31461
+        )
+      )
+      (net NECK
+        (via "Via[0-1]_600:300_um" 850122 -286278
+        )
+        (wire
+          (path B.Cu 2500
+            883610 -286278
+            850122 -286278
+          )
+        )
+        (via "Via[0-1]_600:300_um" 883610 -286278
+        )
+      )
+      (net TRK
+        (wire
+          (path F.Cu 2500
+            1160300 -79999
+            1182249 -79999
+            1182250 -80000
+          )
+        )
+        (wire
+          (path F.Cu 2500
+            1220000 -80000
+            1182250 -80000
+          )
+          (type protect)
+        )
+      )
+      (net SIG
+        (wire
+          (path F.Cu 2500
+            370000 -74420
+            370000 -80000
+          )
+        )
+        (wire
+          (path F.Cu 2500
+            375000 -72233
+            372187 -72233
+            370000 -74420
+          )
+        )
+        (wire
+          (path F.Cu 2500
+            370000 -74420
+            370000 -72233
+          )
+        )
+        (wire
+          (path F.Cu 2500
+            375000 -80000
+            375000 -72233
+          )
+        )
+        (wire
+          (path F.Cu 2500
+            402233 -60000
+            382233 -60000
+            370000 -72233
+          )
+        )
+        (wire
+          (path F.Cu 2500
+            120000 -69000
+            120826 -68174
+            365941 -68174
+            370000 -72233
+          )
+        )
+        (wire
+          (path F.Cu 2500
+            590000 -60000
+            402233 -60000
+          )
+        )
+        (wire
+          (path F.Cu 2500
+            402233 -60000
+            390000 -72233
+          )
+        )
+        (wire
+          (path F.Cu 2500
+            385000 -80000
+            385000 -72233
+          )
+        )
+        (wire
+          (path F.Cu 2500
+            390000 -72233
+            385000 -72233
+          )
+        )
+        (wire
+          (path F.Cu 2500
+            870000 -304250
+            870000 -295750
+          )
+        )
+        (wire
+          (path B.Cu 2500
+            840000 -80000
+            840000 -205005
+            870000 -235005
+          )
+        )
+        (via "Via[0-1]_600:300_um" 870000 -235005
+        )
+        (wire
+          (path F.Cu 2500
+            390000 -80000
+            390000 -72233
+          )
+        )
+        (wire
+          (path F.Cu 2500
+            840000 -80000
+            820000 -60000
+            650000 -60000
+          )
+        )
+        (wire
+          (path B.Cu 2500
+            109000 -80000
+            109000 -80693
+            119307 -91000
+            120000 -91000
+          )
+        )
+        (wire
+          (path B.Cu 2500
+            109000 -80000
+            109000 -79215
+            119215 -69000
+            120000 -69000
+          )
+        )
+        (via "Via[0-1]_600:300_um" 109000 -80000
+          (type protect)
+        )
+        (via "Via[0-1]_600:300_um" 120000 -69000
+          (type protect)
+        )
+        (via "Via[0-1]_600:300_um" 120000 -91000
+          (type protect)
+        )
+        (via "Via[0-1]_600:300_um" 840000 -80000
+          (type protect)
+        )
+        (wire
+          (path F.Cu 2500
+            590000 -9000
+            590000 -60000
+          )
+          (type protect)
+        )
+        (wire
+          (path F.Cu 2500
+            590000 -60000
+            650000 -60000
+          )
+          (type protect)
+        )
+        (wire
+          (path F.Cu 2500
+            650000 -60000
+            650000 -9000
+          )
+          (type protect)
+        )
+        (wire
+          (path F.Cu 2500
+            870000 -190000
+            870000 -295750
+          )
+          (type protect)
+        )
+        (wire
+          (path F.Cu 2500
+            870000 -304250
+            870000 -410000
+          )
+          (type protect)
+        )
+      )
+    )
+  )
+)
