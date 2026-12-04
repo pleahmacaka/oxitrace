@@ -7,5 +7,6 @@ publish.workspace = true
 
 [dependencies]
 interprocess = "2.4.11"
+oxitrace-analytics = { version = "0.1.0", path = "../analytics" }
 oxitrace-protocol = { version = "0.1.0", path = "../protocol" }
 oxitrace-scheduler = { version = "0.1.0", path = "../scheduler" }

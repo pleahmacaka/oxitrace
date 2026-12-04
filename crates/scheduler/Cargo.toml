@@ -6,10 +6,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+oxitrace-analytics = { version = "0.1.0", path = "../analytics" }
 oxitrace-board = { version = "0.1.0", path = "../board" }
+oxitrace-geometry = { version = "0.1.0", path = "../geometry" }
 oxitrace-io = { version = "0.1.0", path = "../io" }
 oxitrace-protocol = { version = "0.1.0", path = "../protocol" }
 oxitrace-router = { version = "0.1.0", path = "../router" }
-
-[dev-dependencies]
-oxitrace-geometry = { path = "../geometry" }
+tiny-skia = "0.12.0"

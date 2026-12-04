@@ -1,5 +1,6 @@
 mod command;
 mod scheduler;
+mod session;
 
 use std::path::PathBuf;
 

@@ -1,4 +1,6 @@
+mod render;
 mod routing;
+mod session;
 mod views;
 
 use std::cell::{Cell, RefCell};
@@ -8,14 +10,17 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use oxitrace_analytics::{AnalyticsSink, JobRecord, NullSink};
 use oxitrace_board::command::{BoardDiff, ItemSnapshot};
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_protocol::{Event, EventKind, JobId, JobInfo, JobState, Phase, RouteOptions};
 use oxitrace_router::net_incompletes::incomplete_count;
 use oxitrace_router::pipeline::{JobControl, RoutePhase};
 
-pub use routing::LoadedBoard;
+pub use routing::{LoadedBoard, apply_route_options};
+pub use session::{Session, SessionHandle, Sessions, session_request};
 pub use views::{board_view, diff_view, item_view, metrics};
 
 #[derive(Clone, Debug)]
@@ -23,6 +28,7 @@ pub struct SchedulerConfig {
     pub max_concurrent_jobs: usize,
     pub event_capacity: usize,
     pub snapshot_interval: u32,
+    pub keep_finished: usize,
 }
 
 impl Default for SchedulerConfig {
@@ -31,6 +37,7 @@ impl Default for SchedulerConfig {
             max_concurrent_jobs: 2,
             event_capacity: 4096,
             snapshot_interval: 10,
+            keep_finished: 64,
         }
     }
 }
@@ -42,6 +49,7 @@ pub struct Scheduler {
 
 struct Shared {
     config: SchedulerConfig,
+    analytics: Arc<dyn AnalyticsSink>,
     queue: Mutex<Queue>,
     queue_ready: Condvar,
 }
@@ -54,14 +62,34 @@ struct Queue {
     shutdown: bool,
 }
 
-struct JobInput {
-    file_name: String,
-    dsn: Vec<u8>,
-    options: RouteOptions,
+pub type Task = Box<dyn FnOnce(&JobHandle) -> Result<JobOutput, String> + Send>;
+
+#[derive(Default)]
+pub struct JobOutput {
+    pub stop_reason: Option<String>,
+    pub ses: Option<Vec<u8>>,
+}
+
+#[derive(Clone)]
+pub struct JobHandle(Arc<Job>);
+
+impl JobHandle {
+    pub fn control(&self) -> Rc<dyn JobControl> {
+        Rc::new(Control {
+            job: Arc::clone(&self.0),
+            base: RefCell::new(None),
+            checkpoints: Cell::new(0),
+        })
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.cancel.load(Ordering::SeqCst)
+    }
 }
 
 struct Job {
-    input: Mutex<Option<JobInput>>,
+    task: Mutex<Option<Task>>,
+    snapshot_interval: u32,
     status: Mutex<JobStatus>,
     changed: Condvar,
     cancel: AtomicBool,
@@ -115,8 +143,13 @@ impl Job {
 
 impl Scheduler {
     pub fn new(config: SchedulerConfig) -> Scheduler {
+        Scheduler::with_analytics(config, Arc::new(NullSink))
+    }
+
+    pub fn with_analytics(config: SchedulerConfig, analytics: Arc<dyn AnalyticsSink>) -> Scheduler {
         let shared = Arc::new(Shared {
             config,
+            analytics,
             queue: Mutex::new(Queue {
                 next_id: 1,
                 ..Queue::default()
@@ -135,6 +168,23 @@ impl Scheduler {
     }
 
     pub fn submit(&self, file_name: String, dsn: Vec<u8>, options: RouteOptions) -> JobId {
+        let name = file_name.clone();
+
+        self.submit_task(
+            name,
+            Box::new(move |handle: &JobHandle| {
+                let mut loaded = LoadedBoard::load(&dsn, &file_name, &options)?;
+                let summary = loaded.route(Some(handle.control()));
+
+                Ok(JobOutput {
+                    stop_reason: summary.stop_reason.map(|r| format!("{r:?}")),
+                    ses: Some(loaded.ses()?),
+                })
+            }),
+        )
+    }
+
+    pub fn submit_task(&self, name: String, task: Task) -> JobId {
         let mut queue = self.shared.lock_queue();
         let id = queue.next_id;
         queue.next_id += 1;
@@ -142,7 +192,7 @@ impl Scheduler {
         let mut status = JobStatus {
             info: JobInfo {
                 id,
-                name: file_name.clone(),
+                name,
                 state: JobState::Queued,
                 phase: None,
                 pass: 0,
@@ -161,11 +211,8 @@ impl Scheduler {
         });
 
         let job = Arc::new(Job {
-            input: Mutex::new(Some(JobInput {
-                file_name,
-                dsn,
-                options,
-            })),
+            task: Mutex::new(Some(task)),
+            snapshot_interval: self.shared.config.snapshot_interval.max(1),
             status: Mutex::new(status),
             changed: Condvar::new(),
             cancel: AtomicBool::new(false),
@@ -290,6 +337,21 @@ impl Shared {
     fn lock_queue(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    fn prune_finished(&self) {
+        let mut queue = self.lock_queue();
+        let finished: Vec<JobId> = queue
+            .jobs
+            .iter()
+            .filter(|(_, j)| j.lock().info.state.is_finished())
+            .map(|(id, _)| *id)
+            .collect();
+        let excess = finished.len().saturating_sub(self.config.keep_finished);
+
+        for id in &finished[..excess] {
+            queue.jobs.remove(id);
+        }
+    }
 }
 
 fn worker(shared: &Shared) {
@@ -314,35 +376,30 @@ fn worker(shared: &Shared) {
         };
 
         if !job.cancel.load(Ordering::SeqCst) {
-            run_job(&job, shared.config.snapshot_interval);
+            run_job(shared, &job);
         }
+
+        shared.prune_finished();
     }
 }
 
-fn run_job(job: &Arc<Job>, snapshot_interval: u32) {
-    let Some(input) = job.input.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+fn run_job(shared: &Shared, job: &Arc<Job>) {
+    let Some(task) = job.task.lock().unwrap_or_else(|e| e.into_inner()).take() else {
         return;
     };
     job.update(|s| s.set_state(JobState::Running));
 
-    let control = Rc::new(Control {
-        job: Arc::clone(job),
-        base: RefCell::new(None),
-        checkpoints: Cell::new(0),
-        snapshot_interval: snapshot_interval.max(1),
-    });
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let mut loaded = LoadedBoard::load(&input.dsn, &input.file_name, &input.options)?;
-        let summary = loaded.route(Some(Rc::clone(&control) as Rc<dyn JobControl>));
-        let ses = loaded.ses()?;
+    let started = Instant::now();
+    let handle = JobHandle(Arc::clone(job));
+    let outcome = catch_unwind(AssertUnwindSafe(|| task(&handle)));
 
-        Ok::<_, String>((summary, ses))
-    }));
+    let mut status = job.lock();
+    let s = &mut *status;
 
-    job.update(|s| match outcome {
-        Ok(Ok((summary, ses))) => {
-            s.ses = Some(ses);
-            s.info.stop_reason = summary.stop_reason.map(|r| format!("{r:?}"));
+    match outcome {
+        Ok(Ok(output)) => {
+            s.ses = output.ses;
+            s.info.stop_reason = output.stop_reason;
 
             let state = if job.cancel.load(Ordering::SeqCst) {
                 JobState::Cancelled
@@ -353,7 +410,28 @@ fn run_job(job: &Arc<Job>, snapshot_interval: u32) {
         }
         Ok(Err(message)) => fail(s, message),
         Err(_) => fail(s, "router panicked".to_string()),
+    }
+
+    let info = &s.info;
+    let started_unix_seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+        .saturating_sub(started.elapsed().as_secs());
+    shared.analytics.record(&JobRecord {
+        job: info.id,
+        name: info.name.clone(),
+        state: format!("{:?}", info.state).to_lowercase(),
+        started_unix_seconds,
+        duration_seconds: started.elapsed().as_secs_f64(),
+        passes: info.pass,
+        unrouted: info.unrouted,
+        stop_reason: info.stop_reason.clone(),
+        failure: info.error.clone(),
     });
+    drop(status);
+
+    shared.prune_finished();
+    job.changed.notify_all();
 }
 
 fn fail(status: &mut JobStatus, message: String) {
@@ -368,7 +446,6 @@ struct Control {
     job: Arc<Job>,
     base: RefCell<Option<ItemSnapshot>>,
     checkpoints: Cell<u32>,
-    snapshot_interval: u32,
 }
 
 impl Control {
@@ -404,7 +481,7 @@ impl Control {
         let previous = self.base.replace(Some(snapshot.clone()));
 
         match previous {
-            Some(base) if !requested && !count.is_multiple_of(self.snapshot_interval) => {
+            Some(base) if !requested && !count.is_multiple_of(self.job.snapshot_interval) => {
                 let diff = BoardDiff::between(&base, &snapshot);
 
                 (!diff.is_empty()).then(|| EventKind::Diff {

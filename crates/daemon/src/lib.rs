@@ -9,8 +9,9 @@ use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{
     GenericFilePath, GenericNamespaced, ListenerOptions, Name, NameType, Stream,
 };
+use oxitrace_analytics::{AnalyticsSink, NullSink};
 use oxitrace_protocol::{JobId, Request, Response, read_message, write_message};
-use oxitrace_scheduler::{Scheduler, SchedulerConfig};
+use oxitrace_scheduler::{Scheduler, SchedulerConfig, Sessions, session_request};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Endpoint {
@@ -88,22 +89,38 @@ impl Acceptor {
 }
 
 pub fn serve(endpoints: &[Endpoint], config: SchedulerConfig) -> io::Result<()> {
+    serve_with_analytics(endpoints, config, Arc::new(NullSink))
+}
+
+struct State {
+    scheduler: Scheduler,
+    sessions: Sessions,
+}
+
+pub fn serve_with_analytics(
+    endpoints: &[Endpoint],
+    config: SchedulerConfig,
+    analytics: Arc<dyn AnalyticsSink>,
+) -> io::Result<()> {
     let acceptors = endpoints
         .iter()
         .map(Acceptor::bind)
         .collect::<io::Result<Vec<_>>>()?;
-    let scheduler = Arc::new(Scheduler::new(config));
+    let state = Arc::new(State {
+        scheduler: Scheduler::with_analytics(config, analytics),
+        sessions: Sessions::default(),
+    });
     let stopping = Arc::new(AtomicBool::new(false));
     let endpoints = Arc::new(endpoints.to_vec());
 
     let threads: Vec<_> = acceptors
         .into_iter()
         .map(|acceptor| {
-            let scheduler = Arc::clone(&scheduler);
+            let state = Arc::clone(&state);
             let stopping = Arc::clone(&stopping);
             let endpoints = Arc::clone(&endpoints);
 
-            std::thread::spawn(move || accept_loop(&acceptor, &scheduler, &stopping, &endpoints))
+            std::thread::spawn(move || accept_loop(&acceptor, &state, &stopping, &endpoints))
         })
         .collect();
 
@@ -116,7 +133,7 @@ pub fn serve(endpoints: &[Endpoint], config: SchedulerConfig) -> io::Result<()> 
 
 fn accept_loop(
     acceptor: &Acceptor,
-    scheduler: &Arc<Scheduler>,
+    state: &Arc<State>,
     stopping: &Arc<AtomicBool>,
     endpoints: &Arc<Vec<Endpoint>>,
 ) {
@@ -129,11 +146,11 @@ fn accept_loop(
             break;
         }
 
-        let scheduler = Arc::clone(scheduler);
+        let state = Arc::clone(state);
         let stopping = Arc::clone(stopping);
         let endpoints = Arc::clone(endpoints);
         std::thread::spawn(move || {
-            if handle(connection, &scheduler) == Flow::Shutdown {
+            if handle(connection, &state) == Flow::Shutdown {
                 stopping.store(true, Ordering::SeqCst);
 
                 for endpoint in endpoints.iter() {
@@ -151,7 +168,8 @@ enum Flow {
     Shutdown,
 }
 
-fn handle(connection: Box<dyn Duplex>, scheduler: &Scheduler) -> Flow {
+fn handle(connection: Box<dyn Duplex>, state: &State) -> Flow {
+    let scheduler = &state.scheduler;
     let mut reader = BufReader::new(connection);
 
     while let Ok(Some(request)) = read_message::<_, Request>(&mut reader) {
@@ -165,6 +183,23 @@ fn handle(connection: Box<dyn Duplex>, scheduler: &Scheduler) -> Flow {
                 subscribe(reader.get_mut(), scheduler, job);
 
                 return Flow::Closed;
+            }
+            Request::SessionLoad {
+                file_name,
+                dsn,
+                options,
+            } => match state.sessions.load(file_name, dsn, options) {
+                Ok((session, summary)) => Response::Session {
+                    session: session.id,
+                    summary,
+                },
+                Err(message) => Response::Error { message },
+            },
+            Request::Sessions => Response::Sessions {
+                sessions: state.sessions.list(),
+            },
+            Request::Session { session, op } => {
+                session_request(scheduler, &state.sessions, session, op)
             }
             other => respond(scheduler, other),
         };
@@ -214,7 +249,11 @@ fn respond(scheduler: &Scheduler, request: Request) -> Response {
             },
             None => unknown(job),
         },
-        Request::Shutdown | Request::Subscribe { .. } => Response::Error {
+        Request::Shutdown
+        | Request::Subscribe { .. }
+        | Request::SessionLoad { .. }
+        | Request::Sessions
+        | Request::Session { .. } => Response::Error {
             message: "unexpected request".to_string(),
         },
     }

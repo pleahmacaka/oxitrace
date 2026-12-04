@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 pub type JobId = u64;
 
+pub type SessionId = u64;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RouteOptions {
     pub optimizer_enabled: Option<bool>,
@@ -43,20 +45,85 @@ pub enum Request {
     Subscribe {
         job: JobId,
     },
+    SessionLoad {
+        file_name: String,
+        dsn: Vec<u8>,
+        options: RouteOptions,
+    },
+    Sessions,
+    Session {
+        session: SessionId,
+        op: SessionOp,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
-    Pong { version: String },
+    Pong {
+        version: String,
+    },
     Ok,
-    Submitted { job: JobId },
-    Jobs { jobs: Vec<JobInfo> },
-    Job { job: JobInfo },
-    Result { job: JobInfo, ses: Vec<u8> },
-    Subscribed { job: JobInfo },
-    Event { event: Event },
-    Error { message: String },
+    Submitted {
+        job: JobId,
+    },
+    Jobs {
+        jobs: Vec<JobInfo>,
+    },
+    Job {
+        job: JobInfo,
+    },
+    Result {
+        job: JobInfo,
+        ses: Vec<u8>,
+    },
+    Subscribed {
+        job: JobInfo,
+    },
+    Event {
+        event: Event,
+    },
+    Error {
+        message: String,
+    },
+    Session {
+        session: SessionId,
+        summary: BoardSummary,
+    },
+    Sessions {
+        sessions: Vec<SessionInfo>,
+    },
+    Summary {
+        summary: BoardSummary,
+    },
+    Items {
+        total: usize,
+        items: Vec<ItemSummary>,
+    },
+    Components {
+        total: usize,
+        components: Vec<ComponentSummary>,
+    },
+    Edited {
+        diff: DiffCounts,
+        unrouted: i32,
+    },
+    Routed {
+        attempts: Vec<AttemptSummary>,
+        diff: DiffCounts,
+        unrouted: i32,
+    },
+    Drc {
+        total: usize,
+        violations: Vec<ViolationSummary>,
+    },
+    Metrics {
+        metrics: BoardMetrics,
+    },
+    File {
+        name: String,
+        bytes: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +241,142 @@ pub enum Geometry {
         pin: usize,
     },
     Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum SessionOp {
+    Summary,
+    Query {
+        net: Option<String>,
+        area: Option<[i32; 4]>,
+        limit: Option<usize>,
+    },
+    Components {
+        limit: Option<usize>,
+    },
+    Edit {
+        command: EditCommand,
+    },
+    RouteConnection {
+        item: i32,
+        net: Option<String>,
+    },
+    RouteNet {
+        net: String,
+    },
+    Autoroute {
+        options: RouteOptions,
+    },
+    Drc {
+        limit: Option<usize>,
+    },
+    Metrics,
+    Export {
+        format: ExportFormat,
+    },
+    Render {
+        width: u32,
+        height: u32,
+    },
+    Close,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "command", rename_all = "snake_case")]
+pub enum EditCommand {
+    AddTrace {
+        net: String,
+        points: Vec<[i32; 2]>,
+        layer: i32,
+        width: Option<i32>,
+    },
+    DeleteItems {
+        ids: Vec<i32>,
+    },
+    MoveComponent {
+        component: String,
+        to: [i32; 2],
+    },
+    Undo,
+    Redo,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFormat {
+    Ses,
+    Kicad,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub id: SessionId,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BoardSummary {
+    pub name: String,
+    pub layers: Vec<String>,
+    pub nets: usize,
+    pub components: usize,
+    pub items: usize,
+    pub bounds: [i32; 4],
+    pub um_per_unit: f64,
+    pub metrics: BoardMetrics,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BoardMetrics {
+    pub connections: i32,
+    pub unrouted: i32,
+    pub completion: f64,
+    pub vias: usize,
+    pub traces: usize,
+    pub trace_length_mm: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ItemSummary {
+    pub id: i32,
+    pub kind: String,
+    pub nets: Vec<String>,
+    pub layers: [i32; 2],
+    pub bounds: [i32; 4],
+    pub fixed: bool,
+    pub component: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ComponentSummary {
+    pub name: String,
+    pub location: Option<[i32; 2]>,
+    pub rotation: f64,
+    pub front: bool,
+    pub fixed: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffCounts {
+    pub added: usize,
+    pub removed: usize,
+    pub changed: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AttemptSummary {
+    pub item: i32,
+    pub net: String,
+    pub state: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ViolationSummary {
+    pub items: [i32; 2],
+    pub layer: i32,
+    pub expected_clearance: f64,
+    pub actual_clearance: f64,
 }
 
 pub fn write_message<W: Write + ?Sized, T: Serialize>(

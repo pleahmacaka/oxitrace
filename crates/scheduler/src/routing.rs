@@ -55,6 +55,10 @@ impl LoadedBoard {
         route_board_with(&mut self.board, &self.settings, control)
     }
 
+    pub fn design_name(&self) -> &str {
+        &self.design_name
+    }
+
     pub fn ses(&self) -> Result<Vec<u8>, String> {
         write_ses(&self.board, &self.parser, &self.design_name).map_err(|e| e.to_string())
     }
@@ -67,11 +71,25 @@ fn router_settings(
 ) -> RouterSettings {
     let mut settings = RouterSettings::default();
     settings.set_layer_count(board.layer_count().max(0) as usize);
-    settings.optimizer_enabled = options.optimizer_enabled.unwrap_or(true);
-    settings.fanout_enabled = options.fanout_enabled.unwrap_or(true);
+    settings.optimizer_enabled = true;
+    settings.fanout_enabled = true;
 
     if let Some(dsn) = dsn {
         apply_dsn_settings(&mut settings, dsn);
+    }
+
+    apply_route_options(&mut settings, options);
+
+    settings
+}
+
+pub fn apply_route_options(settings: &mut RouterSettings, options: &RouteOptions) {
+    if let Some(enabled) = options.optimizer_enabled {
+        settings.optimizer_enabled = enabled;
+    }
+
+    if let Some(enabled) = options.fanout_enabled {
+        settings.fanout_enabled = enabled;
     }
 
     if let Some(max_passes) = options.max_passes {
@@ -82,9 +100,9 @@ fn router_settings(
         settings.job_timeout_seconds = seconds;
     }
 
-    settings.deterministic = options.deterministic;
-
-    settings
+    if options.deterministic {
+        settings.deterministic = true;
+    }
 }
 
 fn apply_dsn_settings(settings: &mut RouterSettings, dsn: &AutorouteSettings) {
