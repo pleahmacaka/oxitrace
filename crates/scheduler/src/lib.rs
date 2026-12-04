@@ -485,7 +485,7 @@ impl Control {
                 let diff = BoardDiff::between(&base, &snapshot);
 
                 (!diff.is_empty()).then(|| EventKind::Diff {
-                    diff: diff_view(&diff),
+                    diff: diff_view(board, &diff),
                 })
             }
             _ => Some(EventKind::Snapshot {

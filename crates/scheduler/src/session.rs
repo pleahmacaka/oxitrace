@@ -19,6 +19,7 @@ use oxitrace_router::pipeline::{ConnectionAttempt, ConnectionRouter, route_board
 
 use crate::render::render_png;
 use crate::routing::{LoadedBoard, apply_route_options};
+use crate::views::board_view;
 use crate::{JobHandle, JobOutput, Scheduler};
 
 const UNDO_DEPTH: usize = 32;
@@ -195,6 +196,9 @@ impl Session {
             SessionOp::Render { width, height } => Response::File {
                 name: "preview.png".to_string(),
                 bytes: render_png(self.board(), width, height)?,
+            },
+            SessionOp::View => Response::Board {
+                board: board_view(self.board(), &ItemSnapshot::of(self.board())),
             },
             SessionOp::Autoroute { .. } | SessionOp::Close => {
                 return Err("unexpected session operation".to_string());

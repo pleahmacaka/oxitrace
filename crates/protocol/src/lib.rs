@@ -3,6 +3,8 @@ use std::io::{self, BufRead, Write};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+pub mod transport;
+
 pub type JobId = u64;
 
 pub type SessionId = u64;
@@ -124,6 +126,9 @@ pub enum Response {
         name: String,
         bytes: Vec<u8>,
     },
+    Board {
+        board: BoardView,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,7 +215,9 @@ pub struct DiffView {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BoardView {
-    pub layer_count: i32,
+    pub layers: Vec<String>,
+    pub bounds: [i32; 4],
+    pub outline: Vec<Vec<[i32; 2]>>,
     pub items: Vec<ItemView>,
 }
 
@@ -230,17 +237,18 @@ pub enum Geometry {
     Trace {
         layer: i32,
         width: i32,
-        corners: Vec<[f64; 2]>,
+        corners: Vec<[i32; 2]>,
     },
-    Via {
-        center: [i32; 2],
-        padstack: i32,
+    Shapes {
+        shapes: Vec<LayerShape>,
     },
-    Pin {
-        component: i32,
-        pin: usize,
-    },
-    Other,
+    None,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LayerShape {
+    pub layer: i32,
+    pub points: Vec<[i32; 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -279,6 +287,7 @@ pub enum SessionOp {
         width: u32,
         height: u32,
     },
+    View,
     Close,
 }
 

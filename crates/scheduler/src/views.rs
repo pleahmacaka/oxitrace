@@ -2,30 +2,37 @@ use oxitrace_board::command::{BoardDiff, ItemSnapshot};
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind};
 use oxitrace_board::structure::FixedState;
-use oxitrace_protocol::{BoardView, DiffView, EventKind, Geometry, ItemView};
+use oxitrace_geometry::{FloatPoint, PolylineShapeOps, Shape};
+use oxitrace_protocol::{BoardView, DiffView, EventKind, Geometry, ItemView, LayerShape};
 use oxitrace_router::net_incompletes::incomplete_count;
 
-pub fn item_view(item: &Item) -> ItemView {
+fn round(points: &[FloatPoint]) -> Vec<[i32; 2]> {
+    points
+        .iter()
+        .map(|p| [p.x.round() as i32, p.y.round() as i32])
+        .collect()
+}
+
+pub fn item_view(board: &BasicBoard, item: &Item) -> ItemView {
     let geometry = match &item.kind {
         ItemKind::PolylineTrace(trace) => Geometry::Trace {
             layer: trace.layer,
             width: trace.half_width * 2,
-            corners: trace
-                .polyline
-                .corner_approx_arr()
-                .iter()
-                .map(|p| [p.x, p.y])
+            corners: round(&trace.polyline.corner_approx_arr()),
+        },
+        ItemKind::BoardOutline(_) | ItemKind::ComponentOutline(_) => Geometry::None,
+        _ => Geometry::Shapes {
+            shapes: (0..item.tile_shape_count(board))
+                .filter_map(|index| {
+                    let tile = item.tile_shape(board, index)?;
+
+                    Some(LayerShape {
+                        layer: item.shape_layer(board, index),
+                        points: round(&Shape::Tile(tile).corner_approx_arr()),
+                    })
+                })
                 .collect(),
         },
-        ItemKind::Via(via) => Geometry::Via {
-            center: [via.center.x, via.center.y],
-            padstack: via.padstack_id,
-        },
-        ItemKind::Pin(pin) => Geometry::Pin {
-            component: item.component_id,
-            pin: pin.pin_index,
-        },
-        _ => Geometry::Other,
     };
 
     ItemView {
@@ -38,17 +45,37 @@ pub fn item_view(item: &Item) -> ItemView {
 }
 
 pub fn board_view(board: &BasicBoard, snapshot: &ItemSnapshot) -> BoardView {
+    let outline = board.outline();
+    let bounds = outline
+        .map(|o| o.bounding_box(board))
+        .map_or([0; 4], |b| [b.ll.x, b.ll.y, b.ur.x, b.ur.y]);
+
     BoardView {
-        layer_count: board.layer_count(),
-        items: snapshot.items().map(|i| item_view(i)).collect(),
+        layers: board
+            .layer_structure
+            .layers
+            .iter()
+            .map(|l| l.name.clone())
+            .collect(),
+        bounds,
+        outline: outline
+            .and_then(|o| o.board_outline())
+            .map(|o| {
+                o.shapes
+                    .iter()
+                    .map(|s| round(&s.corner_approx_arr()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        items: snapshot.items().map(|i| item_view(board, i)).collect(),
     }
 }
 
-pub fn diff_view(diff: &BoardDiff) -> DiffView {
+pub fn diff_view(board: &BasicBoard, diff: &BoardDiff) -> DiffView {
     DiffView {
-        added: diff.added.iter().map(|i| item_view(i)).collect(),
+        added: diff.added.iter().map(|i| item_view(board, i)).collect(),
         removed: diff.removed.clone(),
-        changed: diff.changed.iter().map(|i| item_view(i)).collect(),
+        changed: diff.changed.iter().map(|i| item_view(board, i)).collect(),
     }
 }
 
