@@ -150,10 +150,7 @@ fn boards_match_java_oracle() {
 
     assert!(
         root.is_dir(),
-        "board oracle missing at {}; generate it from vendor/freerouting with: \
-         java -Xmx4g -Dfreerouting.logging.console.level=ERROR -cp \
-         build/libs/freerouting-current-executable.jar ../../xtask/java/BoardOracle.java \
-         ../../target/board-oracle fixtures examples (JDK 25)",
+        "board oracle missing at {}; generate it with `cargo xtask board-oracle` (JAVA_HOME = JDK 25)",
         root.display()
     );
 
