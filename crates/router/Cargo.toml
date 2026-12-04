@@ -12,3 +12,4 @@ slotmap = "1.1.1"
 
 [dev-dependencies]
 oxitrace-io = { path = "../io" }
+serde_json = "1.0.154"

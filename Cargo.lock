@@ -198,6 +198,8 @@ dependencies = [
  "clap",
  "oxitrace-board",
  "oxitrace-io",
+ "oxitrace-router",
+ "serde_json",
 ]
 
 [[package]]
@@ -230,6 +232,7 @@ dependencies = [
  "oxitrace-board",
  "oxitrace-geometry",
  "oxitrace-io",
+ "serde_json",
  "slotmap",
 ]
 
