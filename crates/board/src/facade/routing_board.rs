@@ -10,7 +10,7 @@ use oxitrace_geometry::{
 };
 
 use crate::actions::{drill_item_mover, forced_via_inserter};
-use crate::datastructures::{NodeId, Stoppable, TimeBudget};
+use crate::datastructures::{NodeId, Stoppable, TimeBudget, WorkLimit};
 use crate::facade::BasicBoard;
 use crate::items::{Item, ItemKind, ItemSet, StopConnectionOption, insert_into};
 use crate::optimize::trace_shover::{self, ShoveDepths, ShoveTarget, SpringOver};
@@ -1130,7 +1130,10 @@ impl BasicBoard {
             return Some(ForcedTraceEnd::Start);
         }
 
-        let start_shape_no = combined_polyline.lines.len() - new_polyline.lines.len();
+        let start_shape_no = combined_polyline
+            .lines
+            .len()
+            .saturating_sub(new_polyline.lines.len());
         let trace_shapes = combined_polyline.offset_shapes_between(
             compensated_half_width,
             start_shape_no,
@@ -1338,6 +1341,13 @@ impl BasicBoard {
                     keep_point_layer: request.keep_point_layer,
                 },
             );
+
+            if self.deterministic_limits && request.time_limit > 0 {
+                pull_tight_algo = pull_tight_algo.with_budget(Box::new(WorkLimit::new(
+                    request.time_limit.saturating_mul(10),
+                )));
+            }
+
             pull_tight_algo.opt_changed_area(self, request.trace_costs);
         }
 

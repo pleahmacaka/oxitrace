@@ -2,6 +2,7 @@
 
 use oxitrace_board::facade::BasicBoard;
 
+use crate::autoroute_settings::AutorouteSettings;
 use crate::dsn_file::{
     adjust_plane_autoroute_settings, convert_plated_slot_keepouts, remove_pin_enclosing_keepouts,
 };
@@ -18,6 +19,7 @@ pub enum BoardReadResult {
         parser: ParserInfo,
         design_name: String,
         warnings: Vec<String>,
+        autoroute_settings: Option<AutorouteSettings>,
     },
     OutlineMissing {
         board: Option<Box<BasicBoard>>,
@@ -87,6 +89,7 @@ pub fn read_board(bytes: &[u8], design_name: Option<&str>) -> BoardReadResult {
         return BoardReadResult::Success {
             board: Box::new(p.board.take().expect("board")),
             parser: p.board_parser.take().unwrap_or_default(),
+            autoroute_settings: p.autoroute_settings.take(),
             design_name,
             warnings: p.warnings,
         };

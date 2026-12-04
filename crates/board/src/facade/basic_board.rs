@@ -41,6 +41,7 @@ pub struct BasicBoard {
     pub shove_failing_layer: i32,
     pub autoroute_hook: Option<Rc<RefCell<dyn AutorouteHook>>>,
     pub normalize_suppressed_net_nos: HashSet<i32>,
+    pub deterministic_limits: bool,
     max_trace_half_width: i32,
     min_trace_half_width: i32,
 }
@@ -77,6 +78,7 @@ impl BasicBoard {
             shove_failing_layer: -1,
             autoroute_hook: None,
             normalize_suppressed_net_nos: HashSet::new(),
+            deterministic_limits: false,
             max_trace_half_width: 1000,
             min_trace_half_width: 10000,
         };

@@ -33,6 +33,7 @@ mod shape;
 mod structure;
 mod wiring;
 
+pub use autoroute_settings::{AutorouteSettings, LayerSettings as AutorouteLayerSettings};
 pub use dsn_reader::{BoardReadResult, read_board};
 
 pub use coordinate_transform::CoordinateTransform;
