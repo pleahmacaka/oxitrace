@@ -1,0 +1,10 @@
+[package]
+name = "oxitrace-io"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+indexmap = "2.14.2"
+oxitrace-geometry = { version = "0.1.0", path = "../geometry" }
