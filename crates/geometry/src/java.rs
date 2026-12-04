@@ -58,6 +58,13 @@ impl JavaRandom {
         (self.seed >> (48 - bits)) as i32
     }
 
+    pub fn next_double(&mut self) -> f64 {
+        let high = i64::from(self.next(26)) << 27;
+        let low = i64::from(self.next(27));
+
+        (high + low) as f64 * (1.0 / (1u64 << 53) as f64)
+    }
+
     pub fn next_int(&mut self, bound: i32) -> i32 {
         assert!(bound > 0, "bound must be positive");
 

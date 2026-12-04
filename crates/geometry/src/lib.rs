@@ -30,7 +30,7 @@ pub use int_box::IntBox;
 pub use int_octagon::IntOctagon;
 pub use line::Line;
 pub use line_segment::LineSegment;
-pub use placement::PlacementTransform;
+pub use placement::{PlacementTransform, rotate};
 pub use point::{IntPoint, Point, RationalPoint};
 pub use polygon::Polygon;
 pub use polygon_shape::PolygonShape;
