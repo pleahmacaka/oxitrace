@@ -1,0 +1,15 @@
+[package]
+name = "oxitrace-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "oxt"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+oxitrace-board = { version = "0.1.0", path = "../board" }
+oxitrace-io = { version = "0.1.0", path = "../io" }
