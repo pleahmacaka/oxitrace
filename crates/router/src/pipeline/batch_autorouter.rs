@@ -55,6 +55,7 @@ pub trait JobControl {
 
 pub struct JobBudget {
     budget: Box<dyn TimeBudget>,
+    deterministic: bool,
     timed_out: Cell<bool>,
     cancelled: Cell<bool>,
     control: Option<Rc<dyn JobControl>>,
@@ -71,6 +72,7 @@ impl JobBudget {
 
         JobBudget {
             budget,
+            deterministic: settings.deterministic,
             timed_out: Cell::new(false),
             cancelled: Cell::new(false),
             control,
@@ -97,6 +99,14 @@ impl JobBudget {
         }
 
         self.timed_out.get()
+    }
+
+    pub fn interrupts_search(&self) -> bool {
+        if self.deterministic {
+            self.is_cancelled()
+        } else {
+            self.is_timed_out()
+        }
     }
 }
 
@@ -330,6 +340,7 @@ impl BatchAutorouter {
     ) -> BatchAutorouter {
         let mut connection_router = ConnectionRouter::new(board, settings.clone());
         connection_router.remove_unconnected_vias = remove_unconnected_vias;
+        connection_router.job = Some(Rc::clone(&job));
 
         BatchAutorouter {
             settings,

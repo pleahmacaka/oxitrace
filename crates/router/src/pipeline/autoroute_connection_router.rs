@@ -9,6 +9,7 @@ use oxitrace_board::items::{Item, ItemKind, ItemSet};
 use oxitrace_geometry::FloatLine;
 
 use super::autoroute_airline_calculator::calculate_airline;
+use super::batch_autorouter::JobBudget;
 use crate::autoroute_attempt_result::{AutorouteAttemptResult, AutorouteAttemptState};
 use crate::maze::{
     AutorouteControl, AutorouteDatabase, AutorouteEngine, ConnectionRequest, ExpansionCostFactor,
@@ -36,6 +37,7 @@ pub struct ConnectionRouter {
     pub necked_route_nets: BTreeSet<i32>,
     pub air_line: Option<FloatLine>,
     pub database: AutorouteDatabase,
+    pub job: Option<Rc<JobBudget>>,
     aimed_at_plane_only: bool,
 }
 
@@ -113,6 +115,21 @@ struct Endpoints<'a> {
     time_limit: &'a dyn TimeBudget,
 }
 
+struct JobBoundBudget<'a> {
+    connection: &'a dyn TimeBudget,
+    job: Option<&'a JobBudget>,
+}
+
+impl TimeBudget for JobBoundBudget<'_> {
+    fn limit_exceeded(&self) -> bool {
+        self.connection.limit_exceeded() || self.job.is_some_and(JobBudget::interrupts_search)
+    }
+
+    fn multiply(&self, factor: f64) {
+        self.connection.multiply(factor);
+    }
+}
+
 fn connection_time_limit(pass_no: i32, deterministic: bool) -> Box<dyn TimeBudget> {
     time_budget(
         (100_000.0 * 2f64.powi(pass_no - 1)).min(f64::from(i32::MAX)) as i32,
@@ -158,6 +175,7 @@ impl ConnectionRouter {
             necked_route_nets,
             air_line: None,
             database: AutorouteDatabase::default(),
+            job: None,
             aimed_at_plane_only: false,
             settings,
         }
@@ -318,10 +336,15 @@ impl ConnectionRouter {
 
         self.air_line = calculate_airline(board, &start_set, &dest_set);
         let time_limit = connection_time_limit(attempt.pass_no, self.settings.deterministic);
+        let job = self.job.clone();
+        let time_limit = JobBoundBudget {
+            connection: time_limit.as_ref(),
+            job: job.as_deref(),
+        };
         let endpoints = Endpoints {
             start: &start_set,
             dest: &dest_set,
-            time_limit: time_limit.as_ref(),
+            time_limit: &time_limit,
         };
         let neck_width_um = self.settings.neck_width_um();
 

@@ -108,9 +108,17 @@ pub fn apply_router_settings_for_loaded_board(
 }
 
 pub fn apply_immediate_post_load_processing(board: &mut BasicBoard) {
+    post_load_connectivity(board, false);
+}
+
+fn post_load_connectivity(board: &mut BasicBoard, kicad_board: bool) {
     board.expand_bounding_box_to_include_all_items();
     board.reduce_nets_of_route_items();
-    board.connect_netless_pads_to_their_footprints_net();
+
+    if !kicad_board {
+        board.connect_netless_pads_to_their_footprints_net();
+    }
+
     board.cluster_net_ties();
     differential_pair_detector::detect_and_register(&mut board.rules);
 }
@@ -118,4 +126,9 @@ pub fn apply_immediate_post_load_processing(board: &mut BasicBoard) {
 pub fn prepare_loaded_board(board: &mut BasicBoard, settings: &mut RouterSettings) {
     apply_router_settings_for_loaded_board(board, settings);
     apply_immediate_post_load_processing(board);
+}
+
+pub fn prepare_loaded_kicad_board(board: &mut BasicBoard, settings: &mut RouterSettings) {
+    apply_router_settings_for_loaded_board(board, settings);
+    post_load_connectivity(board, true);
 }
