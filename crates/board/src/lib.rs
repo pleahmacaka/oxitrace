@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod command;
 pub mod datastructures;
 pub mod drc;
 pub mod facade;
