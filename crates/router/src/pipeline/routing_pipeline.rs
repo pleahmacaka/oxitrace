@@ -7,6 +7,8 @@ use oxitrace_board::drc::{ClearanceBaseline, ClearanceViolation, all_clearance_v
 use oxitrace_board::facade::BasicBoard;
 
 use super::batch_autorouter::{BatchAutorouter, JobBudget, StopReason, scored_board};
+use super::batch_optimizer::{BatchOptimizer, OptimizerSummary};
+use super::dangling_copper::remove_dangling_copper;
 use super::design_blocks::blocked_airline_count;
 use crate::net_incompletes::all_airlines;
 use crate::settings::RouterSettings;
@@ -359,6 +361,7 @@ pub struct RoutingSummary {
     pub stop_reason: Option<StopReason>,
     pub strategy: Option<String>,
     pub passes: i32,
+    pub optimizer: Option<OptimizerSummary>,
 }
 
 pub fn route_board(board: &mut BasicBoard, settings: &RouterSettings) -> RoutingSummary {
@@ -386,7 +389,7 @@ pub fn route_board(board: &mut BasicBoard, settings: &RouterSettings) -> Routing
         if let Some(input) = input {
             let mut runner = FallbackRunner {
                 settings,
-                job,
+                job: Rc::clone(&job),
                 next_id: 0,
             };
             router = runner.run(board, router, &strategies, &input);
@@ -395,9 +398,17 @@ pub fn route_board(board: &mut BasicBoard, settings: &RouterSettings) -> Routing
 
     router.connection_router.database.finish_autoroute(board);
 
+    let optimizer = (settings.optimizer_enabled && !job.is_timed_out())
+        .then(|| BatchOptimizer::new(board, settings, Rc::clone(&job)).run_batch_loop(board));
+
+    if router_enabled {
+        remove_dangling_copper(board);
+    }
+
     RoutingSummary {
         stop_reason: router.last_stop_reason,
         strategy: router.strategy_name,
         passes: router.passes,
+        optimizer,
     }
 }

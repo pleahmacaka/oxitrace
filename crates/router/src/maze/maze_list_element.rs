@@ -10,7 +10,6 @@ use crate::expansion::{ExpandableObject, RoomId};
 #[derive(Clone, Debug)]
 pub struct MazeListElement {
     pub door: ExpandableObject,
-    pub door_id: i32,
     pub section_no_of_door: usize,
     pub backtrack_door: Option<ExpandableObject>,
     pub section_no_of_backtrack_door: usize,
@@ -25,7 +24,12 @@ pub struct MazeListElement {
 }
 
 impl MazeListElement {
-    pub fn compare_to(&self, other: &MazeListElement) -> Ordering {
+    pub fn compare_to(
+        &self,
+        other: &MazeListElement,
+        door_id: i32,
+        other_door_id: i32,
+    ) -> Ordering {
         if self.sorting_value < other.sorting_value {
             return Ordering::Less;
         }
@@ -42,28 +46,8 @@ impl MazeListElement {
             return Ordering::Greater;
         }
 
-        self.door_id
-            .cmp(&other.door_id)
+        door_id
+            .cmp(&other_door_id)
             .then(self.section_no_of_door.cmp(&other.section_no_of_door))
-    }
-}
-
-impl PartialEq for MazeListElement {
-    fn eq(&self, other: &Self) -> bool {
-        self.compare_to(other) == Ordering::Equal
-    }
-}
-
-impl Eq for MazeListElement {}
-
-impl PartialOrd for MazeListElement {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for MazeListElement {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.compare_to(other)
     }
 }

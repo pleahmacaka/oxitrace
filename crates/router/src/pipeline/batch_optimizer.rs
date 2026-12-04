@@ -1,0 +1,593 @@
+// ported from: autoroute/pipeline/BatchOptimizer.java, autoroute/pipeline/BatchAutorouter.java
+
+use std::rc::Rc;
+
+use oxitrace_board::facade::BasicBoard;
+use oxitrace_board::items::{Item, ItemKind, ItemSet, StopConnectionOption, insert_into};
+use oxitrace_geometry::FloatPoint;
+use oxitrace_geometry::java;
+
+use super::batch_autorouter::{BatchAutorouter, JobBudget, has_ignored_nets};
+use crate::board_statistics::{BoardStatistics, Bounds, OptimizerMetrics, bounds};
+use crate::item_route_result::ItemRouteResult;
+use crate::net_incompletes::{incomplete_count, incomplete_nets};
+use crate::settings::RouterSettings;
+use crate::step_slider::{clear_transient_autoroute_state, slide_steps};
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OptimizerSummary {
+    pub passes: i32,
+    pub items_optimized: i32,
+    pub skipped_by_preflight: bool,
+}
+
+pub struct BatchOptimizer<'a> {
+    settings: &'a RouterSettings,
+    job: Rc<JobBudget>,
+    bounds: Bounds,
+    use_increased_ripup_costs: bool,
+    min_cumulative_trace_length: f64,
+    total_items_optimized: i32,
+}
+
+impl<'a> BatchOptimizer<'a> {
+    pub fn new(board: &BasicBoard, settings: &'a RouterSettings, job: Rc<JobBudget>) -> Self {
+        BatchOptimizer {
+            settings,
+            job,
+            bounds: bounds(board),
+            use_increased_ripup_costs: false,
+            min_cumulative_trace_length: 0.0,
+            total_items_optimized: 0,
+        }
+    }
+
+    fn statistics(&self, board: &BasicBoard) -> BoardStatistics {
+        BoardStatistics::new(board, self.bounds)
+    }
+
+    fn is_stop_requested(&self) -> bool {
+        self.job.is_timed_out()
+    }
+
+    pub fn run_batch_loop(&mut self, board: &mut BasicBoard) -> OptimizerSummary {
+        let optimizer = &self.settings.optimizer;
+        self.use_increased_ripup_costs = true;
+        let initial = self.statistics(board);
+
+        if self.preflight_guard_trips(board, &initial) {
+            self.slide_steps(board);
+
+            return OptimizerSummary {
+                skipped_by_preflight: true,
+                ..OptimizerSummary::default()
+            };
+        }
+
+        let mut best_board = board.deep_copy();
+        let mut best_score = initial.optimizer_rank();
+        let mut best_incomplete = initial.incomplete_count;
+        let mut best_violations = initial.violation_count;
+        let threshold = effective_improvement_threshold(self.settings);
+        let mut current_pass = 0;
+        let mut passes_without_gain = 0;
+
+        while (optimizer.max_passes <= 0 || current_pass < optimizer.max_passes)
+            && self.total_items_optimized < optimizer.max_items
+            && !self.is_stop_requested()
+        {
+            current_pass += 1;
+            let score_before = self.statistics(board).optimizer_rank();
+            self.opt_route_pass(board, current_pass, current_pass % 2 != 0);
+
+            if self.is_stop_requested() {
+                break;
+            }
+
+            let pass_stats = self.statistics(board);
+            let score_after = pass_stats.optimizer_rank();
+            let rejected = pass_stats.incomplete_count > best_incomplete
+                || pass_stats.violation_count > best_violations
+                || score_after.partial_cmp(&best_score) != Some(std::cmp::Ordering::Greater);
+
+            if rejected {
+                *board = best_board.deep_copy();
+            } else {
+                best_score = score_after;
+                best_incomplete = pass_stats.incomplete_count;
+                best_violations = pass_stats.violation_count;
+                best_board = board.deep_copy();
+            }
+
+            let (effective_after, connections_open) = if rejected {
+                (best_score, best_incomplete > 0)
+            } else {
+                (score_after, pass_stats.incomplete_count > 0)
+            };
+            let pass_had_gain = !rejected && score_after > score_before;
+            let score_improvement = if self.use_increased_ripup_costs && !pass_had_gain {
+                passes_without_gain += 1;
+                self.use_increased_ripup_costs = optimizer.keep_increased_ripup_costs;
+
+                if optimizer.keep_increased_ripup_costs && passes_without_gain >= 2 {
+                    break;
+                }
+
+                None
+            } else {
+                passes_without_gain = 0;
+
+                Some(stop_rule_percent(
+                    score_before,
+                    effective_after,
+                    connections_open,
+                ))
+            };
+
+            if let Some(improvement) = score_improvement
+                && threshold > 0.0
+                && improvement < f64::from(threshold)
+            {
+                break;
+            }
+        }
+
+        let end = self.statistics(board);
+
+        if end.optimizer_rank() < best_score
+            || end.incomplete_count > best_incomplete
+            || end.violation_count > best_violations
+        {
+            *board = best_board.deep_copy();
+        }
+
+        self.slide_steps(board);
+
+        OptimizerSummary {
+            passes: current_pass,
+            items_optimized: self.total_items_optimized,
+            skipped_by_preflight: false,
+        }
+    }
+
+    fn slide_steps(&self, board: &mut BasicBoard) {
+        if self.settings.optimizer.step_slide_enabled && !self.is_stop_requested() {
+            slide_steps(board, self.settings.trace_pull_tight_accuracy);
+        }
+    }
+
+    fn preflight_guard_trips(&self, board: &BasicBoard, stats: &BoardStatistics) -> bool {
+        if !self.settings.optimizer.enable_preflight_guards {
+            return false;
+        }
+
+        let initial_score = stats.optimizer_score();
+        let min_length = stats.bounds.min_trace_length_mm;
+        let length = stats.trace_length_mm;
+        let within = |factor: f32| min_length > 0.0 && length <= min_length * factor;
+
+        if stats.via_count == 0 && (initial_score >= 950.0 || within(1.05)) {
+            return true;
+        }
+
+        initial_score >= 995.0
+            || (within(1.02) && stats.via_count <= stats.bounds.min_via_count)
+            || (within(1.05) && all_vias_are_mandatory_layer_transitions(board))
+    }
+
+    fn opt_route_pass(
+        &mut self,
+        board: &mut BasicBoard,
+        pass_no: i32,
+        with_preferred_directions: bool,
+    ) {
+        let optimizer = &self.settings.optimizer;
+        self.min_cumulative_trace_length = f64::from(self.statistics(board).total_weighted_length);
+        let mut candidates = sorted_route_items(board);
+
+        if optimizer.max_items > 0 {
+            let remaining = optimizer.max_items - self.total_items_optimized;
+
+            if remaining <= 0 {
+                return;
+            }
+
+            candidates.truncate(remaining as usize);
+        }
+
+        if candidates.is_empty() {
+            return;
+        }
+
+        let patience = optimizer.patience;
+        let max_consecutive_failures = if pass_no == 1 {
+            optimizer
+                .max_consecutive_failures_pass1
+                .unwrap_or_else(|| patience.default_max_consecutive_failures_pass1())
+        } else {
+            optimizer
+                .max_consecutive_failures
+                .unwrap_or_else(|| patience.default_max_consecutive_failures())
+        };
+        let baseline_metrics = OptimizerMetrics::of(board);
+        let mut winner: Option<ItemRouteResult> = None;
+        let mut consecutive_failures = 0;
+        let mut stopped = false;
+
+        for item_id in candidates {
+            if self.is_stop_requested() {
+                stopped = true;
+                break;
+            }
+
+            let (result, _) = self.candidate(
+                board,
+                item_id,
+                with_preferred_directions,
+                &baseline_metrics,
+                false,
+            );
+            self.total_items_optimized += 1;
+
+            if result.improved() {
+                consecutive_failures = 0;
+
+                if winner.as_ref().is_none_or(|w| result.improved_over(w)) {
+                    winner = Some(result);
+                }
+            } else {
+                consecutive_failures += 1;
+
+                if max_consecutive_failures > 0 && consecutive_failures >= max_consecutive_failures
+                {
+                    break;
+                }
+            }
+        }
+
+        let Some(winner) = winner.filter(|w| !stopped && w.improved()) else {
+            return;
+        };
+        let (replay, replay_board) = self.candidate(
+            board,
+            winner.item_id(),
+            with_preferred_directions,
+            &baseline_metrics,
+            true,
+        );
+
+        if let Some(replay_board) = replay_board
+            && replay.compare_to(&winner) == 0
+            && replay.improvement_percentage() == winner.improvement_percentage()
+            && replay.improved()
+        {
+            *board = replay_board;
+        }
+    }
+
+    fn candidate(
+        &self,
+        baseline_board: &BasicBoard,
+        item_id: i32,
+        with_preferred_directions: bool,
+        baseline_metrics: &OptimizerMetrics,
+        keep_board: bool,
+    ) -> (ItemRouteResult, Option<BasicBoard>) {
+        if self.is_stop_requested() {
+            return (ItemRouteResult::unrouted(item_id), None);
+        }
+
+        let mut worker = baseline_board.deep_copy();
+        worker.generate_snapshot();
+        let Some(item) = worker.item(item_id).cloned() else {
+            return (ItemRouteResult::unrouted(item_id), None);
+        };
+        let result = self.opt_route_item_on_board(
+            &mut worker,
+            &item,
+            with_preferred_directions,
+            baseline_metrics,
+        );
+
+        if !(result.improved() && keep_board) {
+            return (result, None);
+        }
+
+        worker.pop_snapshot();
+        clear_transient_autoroute_state(&mut worker);
+
+        (result, Some(worker))
+    }
+
+    fn opt_route_item_on_board(
+        &self,
+        board: &mut BasicBoard,
+        item: &Rc<Item>,
+        with_preferred_directions: bool,
+        metrics_before: &OptimizerMetrics,
+    ) -> ItemRouteResult {
+        let optimizer = &self.settings.optimizer;
+        let baseline = if self.min_cumulative_trace_length > 0.0 {
+            self.min_cumulative_trace_length
+        } else {
+            f64::from(metrics_before.total_weighted_length)
+        };
+
+        if has_ignored_nets(board, item) {
+            return ItemRouteResult::unrouted(item.id);
+        }
+
+        let incomplete_before = incomplete_count(board);
+        let mut nets_left_unrouted = incomplete_nets(board);
+
+        for net in &item.net_numbers {
+            nets_left_unrouted.remove(net);
+        }
+
+        let mut ripped_items = ItemSet::new();
+        insert_into(&mut ripped_items, item);
+
+        if item.trace().is_some() {
+            for contacts in [
+                item.trace_start_contacts(board),
+                item.trace_end_contacts(board),
+            ] {
+                if contacts
+                    .values()
+                    .all(|c| !c.is_user_fixed() && c.trace().is_some())
+                {
+                    ripped_items.extend(contacts);
+                }
+            }
+        }
+
+        let mut ripped_connections = ItemSet::new();
+
+        for ripped in ripped_items.values() {
+            ripped_connections.extend(ripped.connection_items(board, StopConnectionOption::None));
+        }
+
+        if ripped_connections
+            .values()
+            .any(|i| i.is_user_fixed() || has_ignored_nets(board, i))
+        {
+            return ItemRouteResult::unrouted(item.id);
+        }
+
+        board.remove_items(&ripped_connections);
+
+        for &net in &item.net_numbers {
+            board.combine_traces(net);
+        }
+
+        let mut ripup_costs = self.settings.start_ripup_costs;
+
+        if self.use_increased_ripup_costs {
+            ripup_costs *= optimizer.additional_ripup_cost_factor_at_start;
+        }
+
+        if item.trace().is_some() {
+            ripup_costs =
+                java::round(f64::from(optimizer.trace_ripup_cost_factor) * f64::from(ripup_costs))
+                    as i32;
+        }
+
+        let mut router = BatchAutorouter::for_optimizing_item(
+            board,
+            self.settings.clone(),
+            with_preferred_directions,
+            ripup_costs,
+            Rc::clone(&self.job),
+        );
+        router.nets_left_unrouted = nets_left_unrouted;
+        let mut still_unrouted_items = true;
+        let mut pass_no = 1;
+
+        while still_unrouted_items
+            && !router.is_stop_requested()
+            && pass_no <= optimizer.max_autoroute_passes
+        {
+            still_unrouted_items = router.run_single_thread(board, pass_no);
+            pass_no += 1;
+        }
+
+        router.remove_tails(board, StopConnectionOption::None);
+        router.connection_router.database.finish_autoroute(board);
+
+        let metrics_after = OptimizerMetrics::of(board);
+        let mut result = ItemRouteResult::new(
+            item.id,
+            metrics_before.via_count,
+            metrics_after.via_count,
+            baseline,
+            f64::from(metrics_after.total_weighted_length),
+            incomplete_before,
+            incomplete_count(board),
+        );
+        let improved = !self.is_stop_requested() && result.improved();
+        result.update_improved(improved);
+
+        result
+    }
+}
+
+fn effective_improvement_threshold(settings: &RouterSettings) -> f32 {
+    let default = settings.optimizer.patience.default_improvement_threshold();
+
+    match settings.optimizer.improvement_threshold {
+        None => default,
+        Some(t) if t.is_nan() || t.is_infinite() || t < 0.0 => default,
+        Some(t) if t > 0.0 && t < 0.1 => t * 100.0,
+        Some(t) => t,
+    }
+}
+
+fn score_improvement_percent(before: f32, after: f32) -> f64 {
+    let difference = f64::from(after - before);
+    let fraction = if before > 0.0 {
+        difference / f64::from(before)
+    } else {
+        difference / (1000.0 - f64::from(before))
+    };
+
+    fraction * 100.0
+}
+
+fn stop_rule_percent(before: f32, after: f32, connections_open: bool) -> f64 {
+    if connections_open && before <= 0.0 {
+        0.0
+    } else {
+        score_improvement_percent(before, after)
+    }
+}
+
+fn all_vias_are_mandatory_layer_transitions(board: &BasicBoard) -> bool {
+    let vias: Vec<&Rc<Item>> = board.items().filter(|i| i.is_via()).collect();
+
+    if vias.is_empty() {
+        return false;
+    }
+
+    let mut examined = 0;
+
+    for via in vias {
+        if via.is_user_fixed() {
+            continue;
+        }
+
+        examined += 1;
+
+        let Some(&net) = via.net_numbers.first() else {
+            return false;
+        };
+        let mut smd_pin_layers = Vec::new();
+
+        for item in connected_set_stopping_at_planes(board, via, net).values() {
+            match &item.kind {
+                ItemKind::Pin(_) => {
+                    let first = item.first_layer(board);
+
+                    if first != item.last_layer(board) {
+                        return false;
+                    }
+
+                    smd_pin_layers.push(first);
+                }
+                ItemKind::Via(_) if item.id != via.id => return false,
+                ItemKind::Via(_) | ItemKind::PolylineTrace(_) => {}
+                _ => return false,
+            }
+        }
+
+        if smd_pin_layers.len() < 2 || smd_pin_layers.iter().all(|&l| l == smd_pin_layers[0]) {
+            return false;
+        }
+    }
+
+    examined > 0
+}
+
+fn connected_set_stopping_at_planes(board: &BasicBoard, start: &Rc<Item>, net: i32) -> ItemSet {
+    let mut result = ItemSet::new();
+    insert_into(&mut result, start);
+    let mut to_visit = vec![Rc::clone(start)];
+
+    while let Some(current) = to_visit.pop() {
+        for contact in current.normal_contacts(board).into_values() {
+            if contact.is_conduction_area() && contact.component_id <= 0 {
+                continue;
+            }
+
+            if net > 0 && !contact.contains_net(net) {
+                continue;
+            }
+
+            if !result.contains_key(&contact.key()) {
+                insert_into(&mut result, &contact);
+                to_visit.push(contact);
+            }
+        }
+    }
+
+    result
+}
+
+fn sorted_route_items(board: &BasicBoard) -> Vec<i32> {
+    let mut result = Vec::new();
+    let mut min_coor = FloatPoint::new(f64::from(i32::MIN), f64::from(i32::MIN));
+    let mut min_layer = -1;
+
+    loop {
+        let mut found = None;
+        let mut current_min_coor = FloatPoint::new(f64::from(i32::MAX), f64::from(i32::MAX));
+        let mut current_min_layer = i32::MAX;
+        let after_previous = |coor: FloatPoint, layer: i32| {
+            coor.x > min_coor.x
+                || coor.x == min_coor.x
+                    && (coor.y > min_coor.y || coor.y == min_coor.y && layer > min_layer)
+        };
+        let before_current = |coor: FloatPoint, layer: i32, min: FloatPoint, min_layer: i32| {
+            coor.x < min.x
+                || coor.x == min.x && (coor.y < min.y || coor.y == min.y && layer < min_layer)
+        };
+
+        for via in board.items().filter(|i| i.is_via()) {
+            if via.is_user_fixed() || has_ignored_nets(board, via) {
+                continue;
+            }
+
+            let Some(center) = via.drill_center(board) else {
+                continue;
+            };
+            let center = center.to_float();
+            let layer = via.first_layer(board);
+
+            if after_previous(center, layer)
+                && before_current(center, layer, current_min_coor, current_min_layer)
+            {
+                current_min_coor = center;
+                current_min_layer = layer;
+                found = Some(via.id);
+            }
+        }
+
+        for trace_item in board.items() {
+            let Some(trace) = trace_item.trace() else {
+                continue;
+            };
+
+            if trace_item.is_shove_fixed() || has_ignored_nets(board, trace_item) {
+                continue;
+            }
+
+            let first = trace.first_corner().to_float();
+            let last = trace.last_corner().to_float();
+            let compare = if first.x < last.x || first.x == last.x && first.y < last.y {
+                last
+            } else {
+                first
+            };
+            let layer = trace.layer;
+
+            if after_previous(compare, layer)
+                && before_current(compare, layer, current_min_coor, current_min_layer)
+                && !trace_item
+                    .normal_contacts(board)
+                    .values()
+                    .any(|c| c.is_via() && !c.is_user_fixed())
+            {
+                current_min_coor = compare;
+                current_min_layer = layer;
+                found = Some(trace_item.id);
+            }
+        }
+
+        min_coor = current_min_coor;
+        min_layer = current_min_layer;
+
+        match found {
+            Some(id) => result.push(id),
+            None => return result,
+        }
+    }
+}

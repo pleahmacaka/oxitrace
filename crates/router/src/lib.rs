@@ -1,4 +1,5 @@
 pub mod autoroute_attempt_result;
+pub mod board_statistics;
 pub mod connectable;
 pub mod drill;
 pub mod expansion;
@@ -13,3 +14,4 @@ pub mod pipeline;
 pub mod post_load;
 pub mod searchtree;
 pub mod settings;
+pub mod step_slider;

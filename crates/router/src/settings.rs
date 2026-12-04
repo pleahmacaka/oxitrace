@@ -1,4 +1,4 @@
-// ported from: settings/RouterSettings.java, settings/AutorouterSettings.java, settings/FanoutSettings.java, settings/RoutingCostSettings.java, settings/LayerSettings.java
+// ported from: settings/RouterSettings.java, settings/AutorouterSettings.java, settings/FanoutSettings.java, settings/RoutingCostSettings.java, settings/LayerSettings.java, settings/OptimizerSettings.java, settings/OptimizerPatience.java
 
 use oxitrace_board::facade::BasicBoard;
 
@@ -19,6 +19,74 @@ pub struct LayerSettings {
     pub undesired_direction_trace_cost: Option<f64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OptimizerPatience {
+    Balanced,
+    Patient,
+    Exhaustive,
+}
+
+impl OptimizerPatience {
+    pub fn default_improvement_threshold(self) -> f32 {
+        match self {
+            OptimizerPatience::Balanced => 2.5,
+            OptimizerPatience::Patient => 0.5,
+            OptimizerPatience::Exhaustive => 0.0,
+        }
+    }
+
+    pub fn default_max_consecutive_failures_pass1(self) -> i32 {
+        match self {
+            OptimizerPatience::Balanced => 12,
+            OptimizerPatience::Patient => 100,
+            OptimizerPatience::Exhaustive => 0,
+        }
+    }
+
+    pub fn default_max_consecutive_failures(self) -> i32 {
+        match self {
+            OptimizerPatience::Balanced => 50,
+            OptimizerPatience::Patient => 250,
+            OptimizerPatience::Exhaustive => 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OptimizerSettings {
+    pub max_passes: i32,
+    pub max_items: i32,
+    pub patience: OptimizerPatience,
+    pub improvement_threshold: Option<f32>,
+    pub enable_preflight_guards: bool,
+    pub max_consecutive_failures: Option<i32>,
+    pub max_consecutive_failures_pass1: Option<i32>,
+    pub additional_ripup_cost_factor_at_start: i32,
+    pub keep_increased_ripup_costs: bool,
+    pub step_slide_enabled: bool,
+    pub trace_ripup_cost_factor: f32,
+    pub max_autoroute_passes: i32,
+}
+
+impl Default for OptimizerSettings {
+    fn default() -> OptimizerSettings {
+        OptimizerSettings {
+            max_passes: 100,
+            max_items: i32::MAX,
+            patience: OptimizerPatience::Balanced,
+            improvement_threshold: None,
+            enable_preflight_guards: true,
+            max_consecutive_failures: None,
+            max_consecutive_failures_pass1: None,
+            additional_ripup_cost_factor_at_start: 10,
+            keep_increased_ripup_costs: false,
+            step_slide_enabled: true,
+            trace_ripup_cost_factor: 0.6,
+            max_autoroute_passes: 6,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RouterSettings {
     pub enabled: bool,
@@ -36,7 +104,7 @@ pub struct RouterSettings {
     pub fanout_min_escape_length_mm: Option<f64>,
     pub fanout_max_escape_length_mm: Option<f64>,
     pub optimizer_enabled: bool,
-    pub optimizer_max_passes: i32,
+    pub optimizer: OptimizerSettings,
     pub via_costs: i32,
     pub plane_via_costs: i32,
     pub start_ripup_costs: i32,
@@ -83,7 +151,7 @@ impl Default for RouterSettings {
             fanout_min_escape_length_mm: Some(2.5),
             fanout_max_escape_length_mm: Some(4.5),
             optimizer_enabled: false,
-            optimizer_max_passes: 100,
+            optimizer: OptimizerSettings::default(),
             via_costs: 50,
             plane_via_costs: 5,
             start_ripup_costs: 100,

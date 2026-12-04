@@ -81,6 +81,146 @@ impl<T> JavaTreeSet<T> {
         true
     }
 
+    pub fn pop_first(&mut self) -> Option<T> {
+        let mut first = self.root?;
+
+        while let Some(left) = self.nodes[first].left {
+            first = left;
+        }
+
+        self.delete_entry(first);
+
+        Some(self.detach(first))
+    }
+
+    fn delete_entry(&mut self, p: usize) {
+        let replacement = self.nodes[p].left.or(self.nodes[p].right);
+        let parent = self.nodes[p].parent;
+
+        if let Some(r) = replacement {
+            self.nodes[r].parent = parent;
+            self.replace_child(parent, p, Some(r));
+            self.nodes[p].left = None;
+            self.nodes[p].right = None;
+            self.nodes[p].parent = None;
+
+            if !self.nodes[p].red {
+                self.fix_after_deletion(Some(r));
+            }
+        } else if parent.is_none() {
+            self.root = None;
+        } else {
+            if !self.nodes[p].red {
+                self.fix_after_deletion(Some(p));
+            }
+
+            if let Some(pp) = self.nodes[p].parent {
+                if self.nodes[pp].left == Some(p) {
+                    self.nodes[pp].left = None;
+                } else if self.nodes[pp].right == Some(p) {
+                    self.nodes[pp].right = None;
+                }
+
+                self.nodes[p].parent = None;
+            }
+        }
+    }
+
+    fn replace_child(&mut self, parent: Option<usize>, old: usize, new: Option<usize>) {
+        match parent {
+            None => self.root = new,
+            Some(pp) if self.nodes[pp].left == Some(old) => self.nodes[pp].left = new,
+            Some(pp) => self.nodes[pp].right = new,
+        }
+    }
+
+    fn detach(&mut self, p: usize) -> T {
+        let last = self.nodes.len() - 1;
+
+        if p != last {
+            let parent = self.nodes[last].parent;
+
+            if parent.is_some() || self.root == Some(last) {
+                self.replace_child(parent, last, Some(p));
+            }
+
+            for child in [self.nodes[last].left, self.nodes[last].right]
+                .into_iter()
+                .flatten()
+            {
+                self.nodes[child].parent = Some(p);
+            }
+        }
+
+        self.nodes.swap_remove(p).value
+    }
+
+    fn fix_after_deletion(&mut self, start: Option<usize>) {
+        let mut x = start;
+
+        while x != self.root && !self.is_red(x) {
+            if x == self.left_of(self.parent_of(x)) {
+                let mut sib = self.right_of(self.parent_of(x));
+
+                if self.is_red(sib) {
+                    self.set_red(sib, false);
+                    self.set_red(self.parent_of(x), true);
+                    self.rotate_left(self.parent_of(x));
+                    sib = self.right_of(self.parent_of(x));
+                }
+
+                if !self.is_red(self.left_of(sib)) && !self.is_red(self.right_of(sib)) {
+                    self.set_red(sib, true);
+                    x = self.parent_of(x);
+                } else {
+                    if !self.is_red(self.right_of(sib)) {
+                        self.set_red(self.left_of(sib), false);
+                        self.set_red(sib, true);
+                        self.rotate_right(sib);
+                        sib = self.right_of(self.parent_of(x));
+                    }
+
+                    let parent_red = self.is_red(self.parent_of(x));
+                    self.set_red(sib, parent_red);
+                    self.set_red(self.parent_of(x), false);
+                    self.set_red(self.right_of(sib), false);
+                    self.rotate_left(self.parent_of(x));
+                    x = self.root;
+                }
+            } else {
+                let mut sib = self.left_of(self.parent_of(x));
+
+                if self.is_red(sib) {
+                    self.set_red(sib, false);
+                    self.set_red(self.parent_of(x), true);
+                    self.rotate_right(self.parent_of(x));
+                    sib = self.left_of(self.parent_of(x));
+                }
+
+                if !self.is_red(self.right_of(sib)) && !self.is_red(self.left_of(sib)) {
+                    self.set_red(sib, true);
+                    x = self.parent_of(x);
+                } else {
+                    if !self.is_red(self.left_of(sib)) {
+                        self.set_red(self.right_of(sib), false);
+                        self.set_red(sib, true);
+                        self.rotate_left(sib);
+                        sib = self.left_of(self.parent_of(x));
+                    }
+
+                    let parent_red = self.is_red(self.parent_of(x));
+                    self.set_red(sib, parent_red);
+                    self.set_red(self.parent_of(x), false);
+                    self.set_red(self.left_of(sib), false);
+                    self.rotate_right(self.parent_of(x));
+                    x = self.root;
+                }
+            }
+        }
+
+        self.set_red(x, false);
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

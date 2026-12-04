@@ -106,17 +106,13 @@ fn router_settings(
     board: &BasicBoard,
     dsn: Option<&AutorouteSettings>,
 ) -> Result<RouterSettings, String> {
-    for (flag, value) in [
-        ("router.optimizer.enabled", cli.optimizer_enabled),
-        ("router.fanout.enabled", cli.fanout_enabled),
-    ] {
-        if value == Some(true) {
-            return Err(format!("--{flag}=true is not supported yet"));
-        }
+    if cli.fanout_enabled == Some(true) {
+        return Err("--router.fanout.enabled=true is not supported yet".to_string());
     }
 
     let mut settings = RouterSettings::default();
     settings.set_layer_count(board.layer_count().max(0) as usize);
+    settings.optimizer_enabled = cli.optimizer_enabled.unwrap_or(true);
 
     if let Some(dsn) = dsn {
         apply_dsn_settings(&mut settings, dsn);
@@ -200,7 +196,7 @@ fn write_result(
         Some(StopReason::Cancelled) => "CANCELLED",
         _ => "COMPLETED",
     };
-    let result = serde_json::json!({
+    let mut result = serde_json::json!({
         "final_state": final_state,
         "board_statistics": {
             "connections": {
@@ -216,6 +212,13 @@ fn write_result(
             },
         },
     });
+
+    if let Some(optimizer) = &summary.optimizer {
+        result["phases"]["optimizer"] = serde_json::json!({
+            "passes_completed": optimizer.passes,
+            "items_optimized": optimizer.items_optimized,
+        });
+    }
     let text = serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?;
 
     std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))

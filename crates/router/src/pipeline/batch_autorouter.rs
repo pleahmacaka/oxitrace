@@ -14,6 +14,7 @@ use oxitrace_board::items::{Item, ItemKind, ItemSet, StopConnectionOption};
 use super::autoroute_connection_router::ConnectionRouter;
 use super::ripup_memory::RipupMemory;
 use crate::connectable::is_connectable;
+use crate::maze::ExpansionCostFactor;
 use crate::net_incompletes::{incomplete_count, items_by_net, maximum_connections};
 use crate::settings::RouterSettings;
 
@@ -279,6 +280,7 @@ pub struct BatchAutorouter {
     pub(crate) failure_counts: HashMap<i32, i32>,
     pub(crate) pass_state: PassState,
     pub(crate) job: Rc<JobBudget>,
+    pub nets_left_unrouted: BTreeSet<i32>,
     stop_autorouter: bool,
 }
 
@@ -302,8 +304,34 @@ impl BatchAutorouter {
             failure_counts: HashMap::new(),
             pass_state: PassState::default(),
             job,
+            nets_left_unrouted: BTreeSet::new(),
             stop_autorouter: false,
         }
+    }
+
+    pub fn for_optimizing_item(
+        board: &BasicBoard,
+        settings: RouterSettings,
+        with_preferred_directions: bool,
+        start_ripup_costs: i32,
+        job: Rc<JobBudget>,
+    ) -> BatchAutorouter {
+        let mut router = BatchAutorouter::new(board, settings, true, job);
+        let connection_router = &mut router.connection_router;
+        connection_router.start_ripup_costs = start_ripup_costs;
+        connection_router.start_necked = false;
+
+        if !with_preferred_directions {
+            connection_router.trace_costs = (0..board.layer_count().max(0) as usize)
+                .map(|i| {
+                    let cost = router.settings.preferred_direction_trace_costs(i);
+
+                    ExpansionCostFactor::new(cost, cost)
+                })
+                .collect();
+        }
+
+        router
     }
 
     pub fn is_stop_requested(&mut self) -> bool {
@@ -361,6 +389,10 @@ impl BatchAutorouter {
             let mut has_plane_net = false;
 
             for &net in &item.net_numbers {
+                if self.nets_left_unrouted.contains(&net) {
+                    continue;
+                }
+
                 let connected = item.connected_set(board, net);
 
                 for connected_item in connected.values() {

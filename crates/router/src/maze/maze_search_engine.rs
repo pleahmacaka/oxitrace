@@ -1,6 +1,6 @@
 // ported from: autoroute/maze/MazeSearchEngine.java
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 
 use oxitrace_board::datastructures::TimeBudget;
 use oxitrace_board::facade::BasicBoard;
@@ -20,6 +20,7 @@ use super::maze_trace_shover::check_shove_trace_line;
 use crate::connectable::{is_connectable, trace_connection_shape};
 use crate::expansion::{DoorId, ExpandableObject, RoomId, TargetDoorId};
 use crate::failure_reason::{FailureContext, FailureReason, FailureType};
+use crate::java_tree_set::JavaTreeSet;
 use oxitrace_geometry::java::JavaRandom;
 
 pub const ALREADY_RIPPED_COSTS: i32 = 1;
@@ -35,7 +36,7 @@ pub struct MazeSearchEngine<'a> {
     pub board: &'a mut BasicBoard,
     pub ctrl: &'a AutorouteControl,
     budget: &'a dyn TimeBudget,
-    pub(super) expansion_list: BTreeSet<MazeListElement>,
+    pub(super) expansion_list: JavaTreeSet<MazeListElement>,
     pub(super) destination_distance: DestinationDistance,
     pub(super) random_generator: JavaRandom,
     first_plane_drill: Option<MazeListElement>,
@@ -99,7 +100,7 @@ impl<'a> MazeSearchEngine<'a> {
             board,
             ctrl,
             budget,
-            expansion_list: BTreeSet::new(),
+            expansion_list: JavaTreeSet::new(),
             destination_distance: DestinationDistance::new(
                 &ctrl.trace_costs,
                 &ctrl.layer_active,
@@ -172,7 +173,16 @@ impl<'a> MazeSearchEngine<'a> {
             }
         }
 
-        self.expansion_list.insert(element)
+        let engine = &self.engine;
+
+        // the original compares live door ids: a drill page changes its id when it is recalculated for the net
+        self.expansion_list.insert(element, |a, b| {
+            a.compare_to(
+                b,
+                engine.expandable_id(a.door),
+                engine.expandable_id(b.door),
+            ) as i32
+        })
     }
 
     pub(super) fn new_element(
@@ -184,7 +194,6 @@ impl<'a> MazeSearchEngine<'a> {
     ) -> MazeListElement {
         MazeListElement {
             door,
-            door_id: self.engine.expandable_id(door),
             section_no_of_door,
             backtrack_door: None,
             section_no_of_backtrack_door: 0,
