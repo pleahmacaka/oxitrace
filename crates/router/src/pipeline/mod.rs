@@ -2,10 +2,14 @@ pub mod autoroute_airline_calculator;
 pub mod autoroute_batch_loop;
 pub mod autoroute_connection_router;
 pub mod autoroute_pass_runner;
+pub mod ball_grid;
 pub mod batch_autorouter;
+pub mod batch_fanout;
 pub mod batch_optimizer;
 pub mod dangling_copper;
 pub mod design_blocks;
+pub mod direct_pin_routing;
+pub mod exit_stubs;
 pub mod ripup_memory;
 pub mod routing_pipeline;
 

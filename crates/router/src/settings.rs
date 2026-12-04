@@ -103,6 +103,18 @@ pub struct RouterSettings {
     pub fanout_max_passes: i32,
     pub fanout_min_escape_length_mm: Option<f64>,
     pub fanout_max_escape_length_mm: Option<f64>,
+    pub fanout_max_milliseconds_per_pin: i64,
+    pub fanout_ripup_allowed: bool,
+    pub fanout_pin_sorting_order: String,
+    pub fanout_max_items: i32,
+    pub fanout_fallback_to_board_vias: bool,
+    pub fanout_retry_without_escape_window: bool,
+    pub fanout_strategy: String,
+    pub fanout_two_layer_bga: String,
+    pub fanout_bga_escape_enabled: bool,
+    pub fanout_timeout_seconds: Option<u64>,
+    pub exit_stubs: bool,
+    pub ball_escape_order: String,
     pub optimizer_enabled: bool,
     pub optimizer: OptimizerSettings,
     pub via_costs: i32,
@@ -146,11 +158,23 @@ impl Default for RouterSettings {
             via_touching_pad: None,
             via_centre_of_gravity: None,
             fanout_via_pad_gap: Some(0.0),
-            fanout_enabled: false,
+            fanout_enabled: true,
             fanout_max_passes: 20,
             fanout_min_escape_length_mm: Some(2.5),
             fanout_max_escape_length_mm: Some(4.5),
-            optimizer_enabled: false,
+            fanout_max_milliseconds_per_pin: 10_000,
+            fanout_ripup_allowed: true,
+            fanout_pin_sorting_order: "outer_first".to_string(),
+            fanout_max_items: i32::MAX,
+            fanout_fallback_to_board_vias: true,
+            fanout_retry_without_escape_window: false,
+            fanout_strategy: "eager".to_string(),
+            fanout_two_layer_bga: "no_fanout".to_string(),
+            fanout_bga_escape_enabled: true,
+            fanout_timeout_seconds: None,
+            exit_stubs: true,
+            ball_escape_order: "auto".to_string(),
+            optimizer_enabled: true,
             optimizer: OptimizerSettings::default(),
             via_costs: 50,
             plane_via_costs: 5,
@@ -444,6 +468,10 @@ impl RouterSettings {
     pub fn fanout_max_escape_length_um(&self) -> f64 {
         self.fanout_max_escape_length_mm
             .map_or(3000.0, |mm| mm * 1000.0)
+    }
+
+    pub fn uses_direct_pin_routing(&self) -> bool {
+        self.fanout_strategy.eq_ignore_ascii_case("direct_first")
     }
 
     pub fn neck_width_um(&self) -> f64 {

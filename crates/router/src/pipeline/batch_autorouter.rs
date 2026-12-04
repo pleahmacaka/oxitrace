@@ -12,6 +12,7 @@ use oxitrace_board::facade::{BasicBoard, OptChangedAreaRequest};
 use oxitrace_board::items::{Item, ItemKind, ItemSet, StopConnectionOption};
 
 use super::autoroute_connection_router::ConnectionRouter;
+use super::ball_grid::BallEscapeOrder;
 use super::ripup_memory::RipupMemory;
 use crate::connectable::is_connectable;
 use crate::maze::ExpansionCostFactor;
@@ -26,6 +27,7 @@ pub const LAST_MILE_INCOMPLETE_LIMIT: i32 = 8;
 pub const LAST_MILE_STAGNATION_PASSES: i32 = 3;
 pub const LAST_MILE_MAX_ATTEMPTS: i32 = 2;
 pub const MAX_HISTORY_SIZE: usize = 30;
+pub const FANOUT_RECOVERY_STAGNATION_PASSES: i32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StopReason {
@@ -249,7 +251,7 @@ impl BoardHistory {
             .unwrap_or(index)
             + 1;
 
-        Some((self.boards[index].board.clone(), rank))
+        Some((self.boards[index].board.deep_copy(), rank))
     }
 }
 
@@ -281,6 +283,10 @@ pub struct BatchAutorouter {
     pub(crate) pass_state: PassState,
     pub(crate) job: Rc<JobBudget>,
     pub nets_left_unrouted: BTreeSet<i32>,
+    pub pass_loop_start_hash: Option<u64>,
+    pub repeated_pass_loop_starts: Option<HashSet<u64>>,
+    pub fanout_timed_out: bool,
+    ball_escape_order: Option<Option<Rc<BallEscapeOrder>>>,
     stop_autorouter: bool,
 }
 
@@ -305,6 +311,10 @@ impl BatchAutorouter {
             pass_state: PassState::default(),
             job,
             nets_left_unrouted: BTreeSet::new(),
+            pass_loop_start_hash: None,
+            repeated_pass_loop_starts: None,
+            fanout_timed_out: false,
+            ball_escape_order: None,
             stop_autorouter: false,
         }
     }
@@ -332,6 +342,14 @@ impl BatchAutorouter {
         }
 
         router
+    }
+
+    pub(crate) fn ball_escape_order(&mut self, board: &BasicBoard) -> Option<Rc<BallEscapeOrder>> {
+        self.ball_escape_order
+            .get_or_insert_with(|| {
+                BallEscapeOrder::of(board, &self.settings.ball_escape_order).map(Rc::new)
+            })
+            .clone()
     }
 
     pub fn is_stop_requested(&mut self) -> bool {

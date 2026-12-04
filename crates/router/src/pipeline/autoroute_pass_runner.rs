@@ -259,6 +259,12 @@ impl BatchAutorouter {
 
         priority_items_first(board, &mut items);
 
+        if pass_no == 1
+            && let Some(order) = self.ball_escape_order(board)
+        {
+            order.move_to_front(&mut items);
+        }
+
         let net_candidate_bounds = padded_net_bounds(board, &items);
         let mut zero_ripup_failed_pairs: HashMap<FailedConnectionPair, Option<IntBox>> =
             HashMap::new();

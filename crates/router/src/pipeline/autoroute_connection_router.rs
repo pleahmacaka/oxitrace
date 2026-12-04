@@ -39,7 +39,7 @@ pub struct ConnectionRouter {
     aimed_at_plane_only: bool,
 }
 
-fn unconnected_set(board: &BasicBoard, item: &Rc<Item>, net_number: i32) -> ItemSet {
+pub(crate) fn unconnected_set(board: &BasicBoard, item: &Rc<Item>, net_number: i32) -> ItemSet {
     if !item.contains_net(net_number) {
         return ItemSet::new();
     }
@@ -114,8 +114,13 @@ struct Endpoints<'a> {
 }
 
 fn connection_time_limit(pass_no: i32, deterministic: bool) -> Box<dyn TimeBudget> {
-    let max_milliseconds = (100_000.0 * 2f64.powi(pass_no - 1)).min(f64::from(i32::MAX)) as i32;
+    time_budget(
+        (100_000.0 * 2f64.powi(pass_no - 1)).min(f64::from(i32::MAX)) as i32,
+        deterministic,
+    )
+}
 
+pub(crate) fn time_budget(max_milliseconds: i32, deterministic: bool) -> Box<dyn TimeBudget> {
     if deterministic {
         Box::new(WorkLimit::new(max_milliseconds.saturating_mul(10)))
     } else {

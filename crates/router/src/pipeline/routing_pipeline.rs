@@ -1,15 +1,19 @@
 // ported from: autoroute/pipeline/RoutingPipeline.java, autoroute/pipeline/RoutingFallback.java, autoroute/pipeline/RoutingFallbackRunner.java, autoroute/pipeline/RoutingSupervisor.java
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use oxitrace_board::drc::{ClearanceBaseline, ClearanceViolation, all_clearance_violations};
 use oxitrace_board::facade::BasicBoard;
 
+use super::ball_grid::apply_two_layer_bga;
 use super::batch_autorouter::{BatchAutorouter, JobBudget, StopReason, scored_board};
+use super::batch_fanout::smd_pins;
 use super::batch_optimizer::{BatchOptimizer, OptimizerSummary};
 use super::dangling_copper::remove_dangling_copper;
 use super::design_blocks::blocked_airline_count;
+use super::exit_stubs;
 use crate::net_incompletes::all_airlines;
 use crate::settings::RouterSettings;
 
@@ -20,26 +24,33 @@ pub struct Strategy {
     pub name: &'static str,
     pub needs_fanout: bool,
     pub continue_best: bool,
+    pub fanout_only: bool,
 }
 
 const KNOWN: [Strategy; 10] = [
-    strategy("no-neck", false, false),
-    strategy("continue-auto-neck", false, false),
-    strategy("continue-fine-neck", false, true),
-    strategy("fanout-retry", true, false),
-    strategy("short-escape", true, false),
-    strategy("open-escape", true, false),
-    strategy("direct-first", true, false),
-    strategy("no-fanout", true, false),
-    strategy("continue", false, false),
-    strategy("continue-no-neck", false, false),
+    strategy("no-neck", false, false, false),
+    strategy("continue-auto-neck", false, false, false),
+    strategy("continue-fine-neck", false, true, false),
+    strategy("fanout-retry", true, false, true),
+    strategy("short-escape", true, false, true),
+    strategy("open-escape", true, false, false),
+    strategy("direct-first", true, false, false),
+    strategy("no-fanout", true, false, false),
+    strategy("continue", false, false, false),
+    strategy("continue-no-neck", false, false, false),
 ];
 
-const fn strategy(name: &'static str, needs_fanout: bool, continue_best: bool) -> Strategy {
+const fn strategy(
+    name: &'static str,
+    needs_fanout: bool,
+    continue_best: bool,
+    fanout_only: bool,
+) -> Strategy {
     Strategy {
         name,
         needs_fanout,
         continue_best,
+        fanout_only,
     }
 }
 
@@ -55,6 +66,14 @@ impl Strategy {
             "no-neck" | "continue-no-neck" => settings.neck_width_um = 0.0,
             "continue-auto-neck" => settings.neck_width_um = AUTO_NECK_WIDTH_UM,
             "continue-fine-neck" => settings.neck_width_um = settings.neck_width_um.min(100.0),
+            "fanout-retry" => settings.fanout_retry_without_escape_window = true,
+            "short-escape" => settings.fanout_min_escape_length_mm = Some(0.0),
+            "open-escape" => {
+                settings.fanout_min_escape_length_mm = Some(0.0);
+                settings.fanout_max_escape_length_mm = Some(1000.0);
+                settings.smd_net_via_cost_factor = Some(1.0);
+            }
+            "direct-first" => settings.fanout_strategy = "direct_first".to_string(),
             "no-fanout" => settings.fanout_enabled = false,
             _ => {}
         }
@@ -216,6 +235,7 @@ struct FallbackRunner<'a> {
     settings: &'a RouterSettings,
     job: Rc<JobBudget>,
     next_id: usize,
+    pass_loop_starts: HashSet<u64>,
 }
 
 impl FallbackRunner<'_> {
@@ -234,6 +254,11 @@ impl FallbackRunner<'_> {
             Rc::clone(&self.job),
         );
         router.strategy_name = Some(name.to_string());
+
+        if Strategy::find(name).is_some_and(|s| s.fanout_only) {
+            router.repeated_pass_loop_starts = Some(self.pass_loop_starts.clone());
+        }
+
         router.run_batch_loop(&mut board);
         self.next_id += 1;
 
@@ -261,7 +286,7 @@ impl FallbackRunner<'_> {
             let mut settings = self.settings.clone();
             strategy.apply(&mut settings);
             settings.fanout_enabled = false;
-            let attempt = self.run_prepared(best.board.clone(), settings, true, strategy.name);
+            let attempt = self.run_prepared(best.board.deep_copy(), settings, true, strategy.name);
 
             if replaces(&attempt, &best) {
                 best = attempt;
@@ -286,7 +311,7 @@ impl FallbackRunner<'_> {
             return default;
         }
 
-        let fanout_runs = self.settings.fanout_enabled;
+        let fanout_runs = self.settings.fanout_enabled && !smd_pins(board).is_empty();
         let (continuations, alternatives): (Vec<Strategy>, Vec<Strategy>) =
             applicable(strategies, self.settings, fanout_runs)
                 .into_iter()
@@ -295,6 +320,10 @@ impl FallbackRunner<'_> {
 
         if alternatives.is_empty() && continuations.is_empty() && !residual_repair {
             return default;
+        }
+
+        if let Some(hash) = default.pass_loop_start_hash {
+            self.pass_loop_starts.insert(hash);
         }
 
         let mut best_attempt = Attempt {
@@ -318,8 +347,23 @@ impl FallbackRunner<'_> {
 
             let mut settings = self.settings.clone();
             strategy.apply(&mut settings);
-            let attempt = self.run_prepared(input.clone(), settings, false, strategy.name);
+            let attempt = self.run_prepared(input.deep_copy(), settings, false, strategy.name);
             let reason = attempt.router.last_stop_reason;
+
+            if reason == Some(StopReason::Repeated) {
+                if stop_alternatives(&best_attempt.outcome, reason) {
+                    break;
+                }
+
+                continue;
+            }
+
+            if strategy.fanout_only
+                && reason != Some(StopReason::TimedOut)
+                && let Some(hash) = attempt.router.pass_loop_start_hash
+            {
+                self.pass_loop_starts.insert(hash);
+            }
 
             if replaces(&attempt, &best_attempt) {
                 best_attempt = attempt;
@@ -373,13 +417,18 @@ pub fn route_board(board: &mut BasicBoard, settings: &RouterSettings) -> Routing
     }
 
     let job = Rc::new(JobBudget::new(settings));
+    let remove_unconnected_vias = !settings.fanout_enabled;
+    let mut settings = settings.clone();
+    apply_two_layer_bga(&mut settings, board);
+    let settings = &settings;
     let router_enabled = settings.enabled && settings.max_passes >= 0;
     let mut router = BatchAutorouter::new(
         board,
         settings.clone(),
-        !settings.fanout_enabled,
+        remove_unconnected_vias,
         Rc::clone(&job),
     );
+    let exit_stub_items = exit_stubs::apply(settings, board);
 
     if router_enabled && !job.is_timed_out() {
         let strategies = parse_strategies(&settings.fallback_strategies);
@@ -391,9 +440,14 @@ pub fn route_board(board: &mut BasicBoard, settings: &RouterSettings) -> Routing
                 settings,
                 job: Rc::clone(&job),
                 next_id: 0,
+                pass_loop_starts: HashSet::new(),
             };
             router = runner.run(board, router, &strategies, &input);
         }
+    } else if settings.fanout_enabled && !job.is_timed_out() {
+        router.settings.max_passes = 0;
+        router.run_batch_loop(board);
+        router.settings.max_passes = settings.max_passes;
     }
 
     router.connection_router.database.finish_autoroute(board);
@@ -401,7 +455,11 @@ pub fn route_board(board: &mut BasicBoard, settings: &RouterSettings) -> Routing
     let optimizer = (settings.optimizer_enabled && !job.is_timed_out())
         .then(|| BatchOptimizer::new(board, settings, Rc::clone(&job)).run_batch_loop(board));
 
-    if router_enabled {
+    if !exit_stub_items.is_empty() {
+        exit_stubs::release(board, &exit_stub_items);
+    }
+
+    if settings.enabled && settings.max_passes > 0 {
         remove_dangling_copper(board);
     }
 

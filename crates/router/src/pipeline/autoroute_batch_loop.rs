@@ -5,10 +5,12 @@ use oxitrace_board::items::StopConnectionOption;
 
 use super::autoroute_pass_runner::rip_last_mile_blockers;
 use super::batch_autorouter::{
-    BatchAutorouter, BoardHistory, LAST_MILE_INCOMPLETE_LIMIT, LAST_MILE_MAX_ATTEMPTS,
-    LAST_MILE_STAGNATION_PASSES, MAX_HISTORY_SIZE, MAXIMUM_TRIES_ON_THE_SAME_BOARD,
-    STAGNATION_SCORE_THRESHOLD, STOP_AT_PASS_MINIMUM, STOP_AT_PASS_MODULO, StopReason, board_score,
+    BatchAutorouter, BoardHistory, FANOUT_RECOVERY_STAGNATION_PASSES, LAST_MILE_INCOMPLETE_LIMIT,
+    LAST_MILE_MAX_ATTEMPTS, LAST_MILE_STAGNATION_PASSES, MAX_HISTORY_SIZE,
+    MAXIMUM_TRIES_ON_THE_SAME_BOARD, STAGNATION_SCORE_THRESHOLD, STOP_AT_PASS_MINIMUM,
+    STOP_AT_PASS_MODULO, StopReason, board_hash, board_score,
 };
+use super::batch_fanout::{fanout_board, smd_pins};
 
 impl BatchAutorouter {
     pub fn run_batch_loop(&mut self, board: &mut BasicBoard) -> bool {
@@ -25,10 +27,31 @@ impl BatchAutorouter {
         self.last_stop_reason = None;
         self.failure_counts.clear();
         let mut history = BoardHistory::default();
+
+        if self.settings.fanout_enabled && !smd_pins(board).is_empty() {
+            self.fanout_timed_out = fanout_board(self, board).timed_out;
+        }
+
         let router_enabled = self.is_router_enabled();
         let mut continue_autorouting = router_enabled;
+
+        if router_enabled {
+            let hash = board_hash(board);
+            self.pass_loop_start_hash = Some(hash);
+
+            if self
+                .repeated_pass_loop_starts
+                .as_ref()
+                .is_some_and(|starts| starts.contains(&hash))
+            {
+                self.last_stop_reason = Some(StopReason::Repeated);
+                continue_autorouting = false;
+            }
+        }
+
         let mut current_pass = 1;
         let mut consecutive_no_improvement_passes = 0;
+        let mut fanout_recovery_applied = false;
         let mut last_mile_attempts = 0;
         let mut last_best_score = f32::NEG_INFINITY;
         let mut global_best_score = f32::NEG_INFINITY;
@@ -78,6 +101,19 @@ impl BatchAutorouter {
                     last_best_score = score_after;
                 } else {
                     consecutive_no_improvement_passes += 1;
+
+                    if self.settings.fanout_enabled
+                        && !fanout_recovery_applied
+                        && incomplete_after > 0
+                        && consecutive_no_improvement_passes >= FANOUT_RECOVERY_STAGNATION_PASSES
+                    {
+                        self.remove_tails(board, StopConnectionOption::None);
+                        (score_after, incomplete_after) = board_score(board);
+                        last_best_score = score_after;
+                        consecutive_no_improvement_passes = 0;
+                        pass_of_best_score = current_pass;
+                        fanout_recovery_applied = true;
+                    }
 
                     if incomplete_after > 0
                         && incomplete_after <= LAST_MILE_INCOMPLETE_LIMIT

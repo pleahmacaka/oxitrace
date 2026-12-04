@@ -106,13 +106,10 @@ fn router_settings(
     board: &BasicBoard,
     dsn: Option<&AutorouteSettings>,
 ) -> Result<RouterSettings, String> {
-    if cli.fanout_enabled == Some(true) {
-        return Err("--router.fanout.enabled=true is not supported yet".to_string());
-    }
-
     let mut settings = RouterSettings::default();
     settings.set_layer_count(board.layer_count().max(0) as usize);
     settings.optimizer_enabled = cli.optimizer_enabled.unwrap_or(true);
+    settings.fanout_enabled = cli.fanout_enabled.unwrap_or(true);
 
     if let Some(dsn) = dsn {
         apply_dsn_settings(&mut settings, dsn);
