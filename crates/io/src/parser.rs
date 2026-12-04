@@ -2,6 +2,8 @@
 
 use crate::DsnError;
 use crate::dsn_file::read_string_scope;
+use crate::identifier_type::IdentifierType;
+use crate::indent_file_writer::IndentFileWriter;
 use crate::keyword::Keyword;
 use crate::lexer::{LexState, Lexer, Token};
 use crate::scope_keyword::skip_scope;
@@ -131,4 +133,70 @@ pub fn read_parser_scope(lexer: &mut Lexer, info: &mut ParserInfo) -> Result<boo
     }
 
     Ok(true)
+}
+
+pub fn write_scope(
+    file: &mut IndentFileWriter,
+    parser_info: &ParserInfo,
+    identifier: &IdentifierType,
+    reduced: bool,
+) {
+    file.start_scope();
+    file.write("parser");
+
+    if !reduced {
+        file.new_line();
+        file.write("(string_quote ");
+        file.write(&parser_info.string_quote);
+        file.write(")");
+        file.new_line();
+        file.write("(space_in_quoted_tokens on)");
+    }
+
+    if let Some(host_cad) = &parser_info.host_cad {
+        file.new_line();
+        file.write("(host_cad ");
+        identifier.write(host_cad, file);
+        file.write(")");
+    }
+
+    if let Some(host_version) = &parser_info.host_version {
+        file.new_line();
+        file.write("(host_version ");
+        identifier.write(host_version, file);
+        file.write(")");
+    }
+
+    for constant in &parser_info.constants {
+        file.new_line();
+        file.write("(constant ");
+
+        for part in constant {
+            identifier.write(part, file);
+            file.write(" ");
+        }
+
+        file.write(")");
+    }
+
+    if let Some(write_resolution) = &parser_info.write_resolution {
+        file.new_line();
+        file.write("(write_resolution ");
+        file.write(
+            &write_resolution
+                .char_name
+                .chars()
+                .next()
+                .map(String::from)
+                .unwrap_or_default(),
+        );
+        file.write(&format!(" {})", write_resolution.positive_int));
+    }
+
+    if !reduced {
+        file.new_line();
+        file.write("(generated_by_freerouting)");
+    }
+
+    file.end_scope();
 }

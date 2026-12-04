@@ -755,6 +755,7 @@ fn create_board(
     let hole_shapes = separate_holes(&mut board_outline_shapes);
     let clearance_matrix = ClearanceMatrix::default_instance(layer_count, 0);
     let mut board_rules = BoardRules::new(board_layer_structure.clone(), clearance_matrix);
+    p.board_parser = Some(p.parser.clone());
     let communication = Communication {
         unit: p.unit,
         resolution: p.resolution,

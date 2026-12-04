@@ -12,6 +12,9 @@ use oxitrace_geometry::{
 use crate::DsnError;
 use crate::coordinate_transform::CoordinateTransform;
 use crate::dsn_file::read_string_scope;
+use crate::identifier_type::IdentifierType;
+use crate::indent_file_writer::IndentFileWriter;
+use crate::java_double;
 use crate::keyword::Keyword;
 use crate::lexer::{Lexer, Token};
 use crate::scope_keyword::skip_scope;
@@ -785,5 +788,100 @@ impl PolygonPath {
         let end = transform.dsn_to_board_rel([c[2 * corner_count - 2], c[2 * corner_count - 1]]);
 
         Some(PadOval { start, end, radius })
+    }
+}
+
+fn write_coordinates(file: &mut IndentFileWriter, coor: &[f64], integer: bool) {
+    for value in coor {
+        file.write(" ");
+        write_number(file, *value, integer);
+    }
+}
+
+fn write_number(file: &mut IndentFileWriter, value: f64, integer: bool) {
+    if integer {
+        file.write(&round_i32(value).to_string());
+    } else {
+        file.write(&java_double::to_string(value));
+    }
+}
+
+fn write_corner_lines(file: &mut IndentFileWriter, coor: &[f64], integer: bool) {
+    for [x, y] in coor.as_chunks::<2>().0 {
+        file.new_line();
+        write_number(file, *x, integer);
+        file.write(" ");
+        write_number(file, *y, integer);
+    }
+}
+
+impl Shape {
+    pub fn write_scope(&self, file: &mut IndentFileWriter, identifier: &IdentifierType) {
+        self.write(file, identifier, false);
+    }
+
+    pub fn write_scope_int(&self, file: &mut IndentFileWriter, identifier: &IdentifierType) {
+        self.write(file, identifier, true);
+    }
+
+    pub fn write_hole_scope(&self, file: &mut IndentFileWriter, identifier: &IdentifierType) {
+        file.start_scope();
+        file.write("window");
+        self.write_scope(file, identifier);
+        file.end_scope();
+    }
+
+    fn write(&self, file: &mut IndentFileWriter, identifier: &IdentifierType, integer: bool) {
+        match self {
+            Shape::Rectangle(r) => {
+                file.new_line();
+                file.write("(rect ");
+                identifier.write(&r.layer.name, file);
+                write_coordinates(file, &r.coor, integer);
+                file.write(")");
+            }
+            Shape::Circle(c) => {
+                file.new_line();
+                file.write("(circle ");
+                identifier.write(&c.layer.name, file);
+                write_coordinates(file, &c.coor, integer);
+                file.write(")");
+            }
+            Shape::Polygon(p) => {
+                file.start_scope();
+                file.write("polygon ");
+                identifier.write(&p.layer.name, file);
+                file.write(" 0");
+                write_corner_lines(file, &p.coor, integer);
+                file.end_scope();
+            }
+            Shape::PolygonPath(p) => {
+                file.start_scope();
+                file.write("path ");
+                identifier.write(&p.layer.name, file);
+                file.write(" ");
+                file.write(&java_double::to_string(p.width));
+                write_corner_lines(file, &p.coordinate_arr, integer);
+                file.end_scope();
+            }
+            Shape::PolylinePath(p) => {
+                file.start_scope();
+                file.write("polyline_path ");
+                identifier.write(p.layer.as_ref().map_or("", |l| l.name.as_str()), file);
+                file.write(" ");
+                file.write(&java_double::to_string(p.width));
+
+                for line in p.coordinate_arr.as_chunks::<4>().0 {
+                    file.new_line();
+
+                    for value in line {
+                        write_number(file, *value, integer);
+                        file.write(" ");
+                    }
+                }
+
+                file.end_scope();
+            }
+        }
     }
 }

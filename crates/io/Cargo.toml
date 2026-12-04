@@ -7,6 +7,9 @@ publish.workspace = true
 
 [dependencies]
 indexmap = "2.14.2"
+num-bigint = "0.5.1"
+num-integer = "0.1.47"
+num-traits = "0.2.19"
 oxitrace-board = { version = "0.1.0", path = "../board" }
 oxitrace-geometry = { version = "0.1.0", path = "../geometry" }
 

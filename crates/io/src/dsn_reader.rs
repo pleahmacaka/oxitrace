@@ -7,6 +7,7 @@ use crate::dsn_file::{
 };
 use crate::keyword::Keyword;
 use crate::lexer::{LexState, Lexer, Token};
+use crate::parser::ParserInfo;
 use crate::polygon_wire_scan::nets_by_layer;
 use crate::read_scope_parameter::ReadScopeParameter;
 use crate::scope_keyword::read_keyword_scope;
@@ -14,6 +15,7 @@ use crate::scope_keyword::read_keyword_scope;
 pub enum BoardReadResult {
     Success {
         board: Box<BasicBoard>,
+        parser: ParserInfo,
         design_name: String,
         warnings: Vec<String>,
     },
@@ -84,6 +86,7 @@ pub fn read_board(bytes: &[u8], design_name: Option<&str>) -> BoardReadResult {
 
         return BoardReadResult::Success {
             board: Box::new(p.board.take().expect("board")),
+            parser: p.board_parser.take().unwrap_or_default(),
             design_name,
             warnings: p.warnings,
         };
