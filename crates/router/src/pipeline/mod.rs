@@ -15,6 +15,6 @@ pub mod routing_pipeline;
 
 pub use autoroute_airline_calculator::calculate_airline;
 pub use autoroute_connection_router::{ConnectionAttempt, ConnectionRouter};
-pub use batch_autorouter::{BatchAutorouter, JobBudget, StopReason};
+pub use batch_autorouter::{BatchAutorouter, JobBudget, JobControl, RoutePhase, StopReason};
 pub use batch_optimizer::{BatchOptimizer, OptimizerSummary};
-pub use routing_pipeline::{RoutingSummary, route_board};
+pub use routing_pipeline::{RoutingSummary, route_board, route_board_with};

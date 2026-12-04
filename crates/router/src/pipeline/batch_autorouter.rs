@@ -40,13 +40,28 @@ pub enum StopReason {
     Repeated,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoutePhase {
+    Autoroute,
+    Optimize,
+    Done,
+}
+
+pub trait JobControl {
+    fn cancel_requested(&self) -> bool;
+
+    fn checkpoint(&self, board: &BasicBoard, phase: RoutePhase, pass: i32);
+}
+
 pub struct JobBudget {
     budget: Box<dyn TimeBudget>,
     timed_out: Cell<bool>,
+    cancelled: Cell<bool>,
+    control: Option<Rc<dyn JobControl>>,
 }
 
 impl JobBudget {
-    pub fn new(settings: &RouterSettings) -> JobBudget {
+    pub fn new(settings: &RouterSettings, control: Option<Rc<dyn JobControl>>) -> JobBudget {
         let seconds = i32::try_from(settings.job_timeout_seconds).unwrap_or(i32::MAX);
         let budget: Box<dyn TimeBudget> = if settings.deterministic {
             Box::new(WorkLimit::new(seconds.saturating_mul(100)))
@@ -57,11 +72,27 @@ impl JobBudget {
         JobBudget {
             budget,
             timed_out: Cell::new(false),
+            cancelled: Cell::new(false),
+            control,
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        if !self.cancelled.get() && self.control.as_ref().is_some_and(|c| c.cancel_requested()) {
+            self.cancelled.set(true);
+        }
+
+        self.cancelled.get()
+    }
+
+    pub fn checkpoint(&self, board: &BasicBoard, phase: RoutePhase, pass: i32) {
+        if let Some(control) = &self.control {
+            control.checkpoint(board, phase, pass);
         }
     }
 
     pub fn is_timed_out(&self) -> bool {
-        if !self.timed_out.get() && self.budget.limit_exceeded() {
+        if !self.timed_out.get() && (self.is_cancelled() || self.budget.limit_exceeded()) {
             self.timed_out.set(true);
         }
 

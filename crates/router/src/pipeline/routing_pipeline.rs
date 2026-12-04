@@ -8,7 +8,9 @@ use oxitrace_board::drc::{ClearanceBaseline, ClearanceViolation, all_clearance_v
 use oxitrace_board::facade::BasicBoard;
 
 use super::ball_grid::apply_two_layer_bga;
-use super::batch_autorouter::{BatchAutorouter, JobBudget, StopReason, scored_board};
+use super::batch_autorouter::{
+    BatchAutorouter, JobBudget, JobControl, RoutePhase, StopReason, scored_board,
+};
 use super::batch_fanout::smd_pins;
 use super::batch_optimizer::{BatchOptimizer, OptimizerSummary};
 use super::dangling_copper::remove_dangling_copper;
@@ -409,6 +411,14 @@ pub struct RoutingSummary {
 }
 
 pub fn route_board(board: &mut BasicBoard, settings: &RouterSettings) -> RoutingSummary {
+    route_board_with(board, settings, None)
+}
+
+pub fn route_board_with(
+    board: &mut BasicBoard,
+    settings: &RouterSettings,
+    control: Option<Rc<dyn JobControl>>,
+) -> RoutingSummary {
     board.deterministic_limits = settings.deterministic;
 
     if board.clearance_baseline.is_none() {
@@ -416,7 +426,7 @@ pub fn route_board(board: &mut BasicBoard, settings: &RouterSettings) -> Routing
         board.clearance_baseline = Some(Rc::new(ClearanceBaseline::new(board, &violations)));
     }
 
-    let job = Rc::new(JobBudget::new(settings));
+    let job = Rc::new(JobBudget::new(settings, control));
     let remove_unconnected_vias = !settings.fanout_enabled;
     let mut settings = settings.clone();
     apply_two_layer_bga(&mut settings, board);
@@ -463,8 +473,14 @@ pub fn route_board(board: &mut BasicBoard, settings: &RouterSettings) -> Routing
         remove_dangling_copper(board);
     }
 
+    job.checkpoint(board, RoutePhase::Done, router.passes);
+
     RoutingSummary {
-        stop_reason: router.last_stop_reason,
+        stop_reason: if job.is_cancelled() {
+            Some(StopReason::Cancelled)
+        } else {
+            router.last_stop_reason
+        },
         strategy: router.strategy_name,
         passes: router.passes,
         optimizer,

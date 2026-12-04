@@ -7,7 +7,7 @@ use oxitrace_board::items::{Item, ItemKind, ItemSet, StopConnectionOption, inser
 use oxitrace_geometry::FloatPoint;
 use oxitrace_geometry::java;
 
-use super::batch_autorouter::{BatchAutorouter, JobBudget, has_ignored_nets};
+use super::batch_autorouter::{BatchAutorouter, JobBudget, RoutePhase, has_ignored_nets};
 use crate::board_statistics::{BoardStatistics, Bounds, OptimizerMetrics, bounds};
 use crate::item_route_result::ItemRouteResult;
 use crate::net_incompletes::{incomplete_count, incomplete_nets};
@@ -77,6 +77,13 @@ impl<'a> BatchOptimizer<'a> {
             && !self.is_stop_requested()
         {
             current_pass += 1;
+            self.job
+                .checkpoint(board, RoutePhase::Optimize, current_pass);
+
+            if self.job.is_cancelled() {
+                break;
+            }
+
             let score_before = self.statistics(board).optimizer_rank();
             self.opt_route_pass(board, current_pass, current_pass % 2 != 0);
 

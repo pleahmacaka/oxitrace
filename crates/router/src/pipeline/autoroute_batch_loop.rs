@@ -7,7 +7,7 @@ use super::autoroute_pass_runner::rip_last_mile_blockers;
 use super::batch_autorouter::{
     BatchAutorouter, BoardHistory, FANOUT_RECOVERY_STAGNATION_PASSES, LAST_MILE_INCOMPLETE_LIMIT,
     LAST_MILE_MAX_ATTEMPTS, LAST_MILE_STAGNATION_PASSES, MAX_HISTORY_SIZE,
-    MAXIMUM_TRIES_ON_THE_SAME_BOARD, STAGNATION_SCORE_THRESHOLD, STOP_AT_PASS_MINIMUM,
+    MAXIMUM_TRIES_ON_THE_SAME_BOARD, RoutePhase, STAGNATION_SCORE_THRESHOLD, STOP_AT_PASS_MINIMUM,
     STOP_AT_PASS_MODULO, StopReason, board_hash, board_score,
 };
 use super::batch_fanout::{fanout_board, smd_pins};
@@ -59,6 +59,14 @@ impl BatchAutorouter {
         let stagnation_pass_limit = self.settings.stagnation_pass_limit;
 
         while continue_autorouting && !self.is_stop_requested() {
+            self.job
+                .checkpoint(board, RoutePhase::Autoroute, current_pass);
+
+            if self.job.is_cancelled() {
+                self.stop_for(StopReason::Cancelled);
+                break;
+            }
+
             if self.settings.max_passes > 0 && current_pass > self.settings.max_passes {
                 self.stop_for(StopReason::MaxPasses);
                 break;
@@ -168,7 +176,9 @@ impl BatchAutorouter {
         let stop_requested = self.is_stop_requested();
 
         if self.last_stop_reason.is_none() {
-            self.last_stop_reason = Some(if self.job.is_timed_out() {
+            self.last_stop_reason = Some(if self.job.is_cancelled() {
+                StopReason::Cancelled
+            } else if self.job.is_timed_out() {
                 StopReason::TimedOut
             } else if stop_requested {
                 StopReason::Stagnation
