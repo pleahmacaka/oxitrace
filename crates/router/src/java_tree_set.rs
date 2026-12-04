@@ -1,0 +1,250 @@
+#[derive(Clone, Debug)]
+struct Node<T> {
+    value: T,
+    left: Option<usize>,
+    right: Option<usize>,
+    parent: Option<usize>,
+    red: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct JavaTreeSet<T> {
+    nodes: Vec<Node<T>>,
+    root: Option<usize>,
+}
+
+impl<T> Default for JavaTreeSet<T> {
+    fn default() -> Self {
+        JavaTreeSet {
+            nodes: Vec::new(),
+            root: None,
+        }
+    }
+}
+
+impl<T> JavaTreeSet<T> {
+    pub fn is_empty(&self) -> bool {
+        self.root.is_none()
+    }
+
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn insert(&mut self, value: T, compare: impl Fn(&T, &T) -> i32) -> bool {
+        let Some(mut current) = self.root else {
+            self.nodes.push(Node {
+                value,
+                left: None,
+                right: None,
+                parent: None,
+                red: false,
+            });
+            self.root = Some(0);
+
+            return true;
+        };
+
+        let (parent, goes_left) = loop {
+            let cmp = compare(&value, &self.nodes[current].value);
+            let next = if cmp < 0 {
+                self.nodes[current].left
+            } else if cmp > 0 {
+                self.nodes[current].right
+            } else {
+                return false;
+            };
+
+            match next {
+                Some(n) => current = n,
+                None => break (current, cmp < 0),
+            }
+        };
+
+        let id = self.nodes.len();
+        self.nodes.push(Node {
+            value,
+            left: None,
+            right: None,
+            parent: Some(parent),
+            red: true,
+        });
+
+        if goes_left {
+            self.nodes[parent].left = Some(id);
+        } else {
+            self.nodes[parent].right = Some(id);
+        }
+
+        self.fix_after_insertion(id);
+
+        true
+    }
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn to_vec(&self) -> Vec<&T> {
+        self.order()
+            .into_iter()
+            .map(|i| &self.nodes[i].value)
+            .collect()
+    }
+
+    pub fn into_vec(self) -> Vec<T> {
+        let order = self.order();
+        let mut values: Vec<Option<T>> = self.nodes.into_iter().map(|n| Some(n.value)).collect();
+
+        order.into_iter().filter_map(|i| values[i].take()).collect()
+    }
+
+    fn order(&self) -> Vec<usize> {
+        let mut result = Vec::with_capacity(self.nodes.len());
+        let mut stack = Vec::new();
+        let mut current = self.root;
+
+        while current.is_some() || !stack.is_empty() {
+            while let Some(c) = current {
+                stack.push(c);
+                current = self.nodes[c].left;
+            }
+
+            let Some(c) = stack.pop() else {
+                break;
+            };
+            result.push(c);
+            current = self.nodes[c].right;
+        }
+
+        result
+    }
+
+    fn parent_of(&self, n: Option<usize>) -> Option<usize> {
+        n.and_then(|n| self.nodes[n].parent)
+    }
+
+    fn left_of(&self, n: Option<usize>) -> Option<usize> {
+        n.and_then(|n| self.nodes[n].left)
+    }
+
+    fn right_of(&self, n: Option<usize>) -> Option<usize> {
+        n.and_then(|n| self.nodes[n].right)
+    }
+
+    fn is_red(&self, n: Option<usize>) -> bool {
+        n.is_some_and(|n| self.nodes[n].red)
+    }
+
+    fn set_red(&mut self, n: Option<usize>, red: bool) {
+        if let Some(n) = n {
+            self.nodes[n].red = red;
+        }
+    }
+
+    fn fix_after_insertion(&mut self, inserted: usize) {
+        let mut x = Some(inserted);
+
+        while x.is_some() && x != self.root && self.is_red(self.parent_of(x)) {
+            let parent = self.parent_of(x);
+            let grandparent = self.parent_of(parent);
+
+            if parent == self.left_of(grandparent) {
+                let uncle = self.right_of(grandparent);
+
+                if self.is_red(uncle) {
+                    self.set_red(parent, false);
+                    self.set_red(uncle, false);
+                    self.set_red(grandparent, true);
+                    x = grandparent;
+                } else {
+                    if x == self.right_of(parent) {
+                        x = parent;
+                        self.rotate_left(x);
+                    }
+
+                    let parent = self.parent_of(x);
+                    let grandparent = self.parent_of(parent);
+                    self.set_red(parent, false);
+                    self.set_red(grandparent, true);
+                    self.rotate_right(grandparent);
+                }
+            } else {
+                let uncle = self.left_of(grandparent);
+
+                if self.is_red(uncle) {
+                    self.set_red(parent, false);
+                    self.set_red(uncle, false);
+                    self.set_red(grandparent, true);
+                    x = grandparent;
+                } else {
+                    if x == self.left_of(parent) {
+                        x = parent;
+                        self.rotate_right(x);
+                    }
+
+                    let parent = self.parent_of(x);
+                    let grandparent = self.parent_of(parent);
+                    self.set_red(parent, false);
+                    self.set_red(grandparent, true);
+                    self.rotate_left(grandparent);
+                }
+            }
+        }
+
+        let root = self.root;
+        self.set_red(root, false);
+    }
+
+    fn rotate_left(&mut self, p: Option<usize>) {
+        let Some(p) = p else {
+            return;
+        };
+        let Some(r) = self.nodes[p].right else {
+            return;
+        };
+
+        self.nodes[p].right = self.nodes[r].left;
+
+        if let Some(rl) = self.nodes[r].left {
+            self.nodes[rl].parent = Some(p);
+        }
+
+        self.nodes[r].parent = self.nodes[p].parent;
+
+        match self.nodes[p].parent {
+            None => self.root = Some(r),
+            Some(pp) if self.nodes[pp].left == Some(p) => self.nodes[pp].left = Some(r),
+            Some(pp) => self.nodes[pp].right = Some(r),
+        }
+
+        self.nodes[r].left = Some(p);
+        self.nodes[p].parent = Some(r);
+    }
+
+    fn rotate_right(&mut self, p: Option<usize>) {
+        let Some(p) = p else {
+            return;
+        };
+        let Some(l) = self.nodes[p].left else {
+            return;
+        };
+
+        self.nodes[p].left = self.nodes[l].right;
+
+        if let Some(lr) = self.nodes[l].right {
+            self.nodes[lr].parent = Some(p);
+        }
+
+        self.nodes[l].parent = self.nodes[p].parent;
+
+        match self.nodes[p].parent {
+            None => self.root = Some(l),
+            Some(pp) if self.nodes[pp].right == Some(p) => self.nodes[pp].right = Some(l),
+            Some(pp) => self.nodes[pp].left = Some(l),
+        }
+
+        self.nodes[l].right = Some(p);
+        self.nodes[p].parent = Some(l);
+    }
+}
