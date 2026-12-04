@@ -179,6 +179,7 @@ fn oracle(options: &Options) -> Result<()> {
     route_all(&paths, &todo, options.jobs);
 
     let mut routed = 0;
+    let mut timed_out = 0;
     let mut missing = Vec::new();
 
     for board in &boards {
@@ -193,6 +194,11 @@ fn oracle(options: &Options) -> Result<()> {
             );
         } else if paths.has_outcome(board) {
             routed += 1;
+
+            if final_state(&paths.manifest(board)).as_deref() == Some("TIMED_OUT") {
+                println!("timed out, not deterministic: {}", slash_path(board));
+                timed_out += 1;
+            }
         } else {
             println!("missing: {}", slash_path(board));
             missing.push(board);
@@ -200,7 +206,7 @@ fn oracle(options: &Options) -> Result<()> {
     }
 
     println!(
-        "{} boards: {routed} routed, {} rejected by the original, {} missing",
+        "{} boards: {routed} routed ({timed_out} timed out), {} rejected by the original, {} missing",
         boards.len(),
         boards.len() - routed - missing.len(),
         missing.len()
@@ -297,6 +303,13 @@ fn route(paths: &Paths, board: &Path) -> Result<Option<ExitStatus>> {
     Ok(status)
 }
 
+fn final_state(manifest: &Path) -> Option<String> {
+    let text = fs::read_to_string(manifest).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+
+    json.get("final_state")?.as_str().map(str::to_string)
+}
+
 fn first_error(log: &Path) -> String {
     let text = String::from_utf8_lossy(&fs::read(log).unwrap_or_default()).into_owned();
 
@@ -325,6 +338,13 @@ fn wait_or_kill(mut child: Child) -> std::io::Result<Option<ExitStatus>> {
 }
 
 fn build_jar(vendor: &Path) -> Result<PathBuf> {
+    let jar = vendor.join("build/libs/freerouting-current-executable.jar");
+
+    // gradle rewrites the jar even when up to date, which breaks JVMs still running from it
+    if jar.exists() {
+        return Ok(jar);
+    }
+
     let gradlew = vendor.join(if cfg!(windows) {
         "gradlew.bat"
     } else {
@@ -340,7 +360,7 @@ fn build_jar(vendor: &Path) -> Result<PathBuf> {
         return Err(format!("gradlew executableJar failed: {status}").into());
     }
 
-    Ok(vendor.join("build/libs/freerouting-current-executable.jar"))
+    Ok(jar)
 }
 
 fn java() -> PathBuf {
