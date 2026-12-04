@@ -77,7 +77,7 @@ impl Item {
         };
 
         contacts.values().any(|c| match &c.kind {
-            ItemKind::ConductionArea(area) => area.touches_end_of(),
+            ItemKind::ConductionArea(_) => c.touches_end_of(board, self.id, first),
             _ => true,
         })
     }

@@ -180,7 +180,7 @@ impl Item {
 
         self.trace_end_contacts(board).values().any(|contact| {
             start_contacts.contains_key(&contact.key())
-                && !matches!(&contact.kind, ItemKind::ConductionArea(c) if !c.joins_ends_of())
+                && !(contact.is_conduction_area() && !contact.joins_ends_of(board, self.id))
         })
     }
 

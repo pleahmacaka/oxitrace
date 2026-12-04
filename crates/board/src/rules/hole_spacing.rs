@@ -26,29 +26,62 @@ pub fn clear(
         return true;
     }
 
-    first_too_close(
+    let mut found = false;
+    visit(
         board,
         location.to_float(),
         padstack.drill_radius(),
-        padstack.from_layer(),
-        padstack.to_layer(),
+        (padstack.from_layer(), padstack.to_layer()),
         f64::from(minimum),
         self_id,
         ignore,
-    )
-    .is_none()
+        |_, _| {
+            found = true;
+
+            false
+        },
+    );
+
+    !found
 }
 
-fn first_too_close(
+pub fn too_close(
     board: &crate::facade::BasicBoard,
     center: FloatPoint,
     radius: f64,
-    from_layer: i32,
-    to_layer: i32,
+    layers: (i32, i32),
+    minimum: f64,
+    self_id: i32,
+) -> Vec<(std::rc::Rc<crate::items::Item>, f64)> {
+    let mut result = Vec::new();
+    visit(
+        board,
+        center,
+        radius,
+        layers,
+        minimum,
+        Some(self_id),
+        None,
+        |item, gap| {
+            result.push((std::rc::Rc::clone(item), gap));
+
+            true
+        },
+    );
+
+    result
+}
+
+fn visit(
+    board: &crate::facade::BasicBoard,
+    center: FloatPoint,
+    radius: f64,
+    (from_layer, to_layer): (i32, i32),
     minimum: f64,
     self_id: Option<i32>,
     ignore: Option<&[i32]>,
-) -> Option<i32> {
+    mut found: impl FnMut(&std::rc::Rc<crate::items::Item>, f64) -> bool,
+) {
     let max_other_drill = board
         .library
         .padstacks
@@ -90,16 +123,15 @@ fn first_too_close(
             continue;
         };
 
-        if gap(
+        let gap = gap(
             center,
             radius,
             other_center.to_float(),
             other_padstack.drill_radius(),
-        ) < minimum
-        {
-            return Some(other.id);
+        );
+
+        if gap < minimum && !found(other, gap) {
+            return;
         }
     }
-
-    None
 }

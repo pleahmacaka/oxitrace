@@ -517,6 +517,18 @@ impl Item {
             return false;
         }
 
+        if self.is_conduction_area()
+            && let Some(cycle) = self.fractured_is_cycle_recu(
+                board,
+                visited_items,
+                search_item,
+                come_from_item,
+                ignore_areas,
+            )
+        {
+            return cycle;
+        }
+
         for current_contact in self.normal_contacts(board).values() {
             if current_contact.id == come_from_item {
                 continue;
@@ -553,11 +565,22 @@ impl Item {
 
         insert_into(&mut result, self);
         self.connected_set_recu(board, &mut result, net_number);
+        Item::add_later_reached_islands(board, &mut result, net_number);
 
         result
     }
 
-    fn connected_set_recu(&self, board: &BasicBoard, result: &mut ItemSet, net_number: i32) {
+    pub(crate) fn connected_set_recu(
+        &self,
+        board: &BasicBoard,
+        result: &mut ItemSet,
+        net_number: i32,
+    ) {
+        if self.is_conduction_area() && self.fractured_connected_set_recu(board, result, net_number)
+        {
+            return;
+        }
+
         for current_contact in self.normal_contacts(board).values() {
             if net_number > 0 && !current_contact.contains_net(net_number) {
                 continue;
@@ -566,6 +589,7 @@ impl Item {
             if result
                 .insert(current_contact.key(), Rc::clone(current_contact))
                 .is_none()
+                || current_contact.is_fractured(board)
             {
                 current_contact.connected_set_recu(board, result, net_number);
             }

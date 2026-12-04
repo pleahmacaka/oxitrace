@@ -1,10 +1,12 @@
 pub mod actions;
 pub mod datastructures;
+pub mod drc;
 pub mod facade;
 pub mod items;
 mod java_string;
 pub mod library;
 pub mod optimize;
+pub mod plane_connectivity;
 mod registry;
 pub mod rules;
 pub mod searchtree;

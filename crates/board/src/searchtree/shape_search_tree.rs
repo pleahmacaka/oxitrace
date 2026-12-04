@@ -991,7 +991,35 @@ impl ShapeSearchTree {
             layer,
             ignore_net_nos,
             clearance_class,
-            exact_shape,
+            exact_shape.and_then(|s| ExactCopper::of(s, 0.0)),
+            &mut result,
+        );
+
+        result
+    }
+
+    pub fn overlapping_tree_entries_with_clearance_copper(
+        &self,
+        board: &BasicBoard,
+        shape: &TileShape,
+        layer: i32,
+        clearance_class: i32,
+        exact_query: Option<ExactCopper>,
+    ) -> Vec<TreeEntry> {
+        if self.is_clearance_compensation_used()
+            && clearance_class == self.compensated_clearance_class
+        {
+            return self.overlapping_tree_entries(board, shape, layer, &[]);
+        }
+
+        let mut result = Vec::new();
+        self.overlapping_tree_entries_with_clearance_into(
+            board,
+            shape,
+            layer,
+            &[],
+            clearance_class,
+            exact_query,
             &mut result,
         );
 
@@ -1005,7 +1033,7 @@ impl ShapeSearchTree {
         layer: i32,
         ignore_net_nos: &[i32],
         clearance_class: i32,
-        exact_shape: Option<&Shape>,
+        exact_query: Option<ExactCopper>,
         result: &mut Vec<TreeEntry>,
     ) {
         if layer < 0 {
@@ -1016,7 +1044,7 @@ impl ShapeSearchTree {
                     current_layer,
                     ignore_net_nos,
                     clearance_class,
-                    exact_shape,
+                    exact_query.clone(),
                     result,
                 );
             }
@@ -1070,8 +1098,7 @@ impl ShapeSearchTree {
         });
 
         let exact_copper = board.rules.is_exact_copper();
-        let mut query_copper: Option<Option<ExactCopper>> =
-            exact_shape.and_then(|s| ExactCopper::of(s, 0.0)).map(Some);
+        let mut query_copper: Option<Option<ExactCopper>> = exact_query.map(Some);
         let query_is_copper = query_copper.is_some();
         let mut current_half_clearance = 0;
         let mut current_offset_shape = shape.clone();

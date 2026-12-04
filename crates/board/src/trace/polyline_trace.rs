@@ -422,7 +422,7 @@ impl BasicBoard {
                             }
                         }
                     }
-                    ItemKind::ConductionArea(found_area) => {
+                    ItemKind::ConductionArea(_) => {
                         if this_item.is_user_fixed() {
                             continue;
                         }
@@ -434,7 +434,7 @@ impl BasicBoard {
                             && this_item
                                 .trace_end_contacts(self)
                                 .contains_key(&found_item.key())
-                            && found_area.joins_ends_of()
+                            && found_item.joins_ends_of(self, this_item.id)
                         {
                             self.remove_item(id);
 

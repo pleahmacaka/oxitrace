@@ -46,7 +46,7 @@ impl Pin {
             .get(usize::try_from(item.component_id - 1).ok()?)
     }
 
-    fn package<'a>(item: &Item, board: &'a BasicBoard) -> Option<&'a Package> {
+    pub(crate) fn package<'a>(item: &Item, board: &'a BasicBoard) -> Option<&'a Package> {
         let package_id = Self::component(item, board)?.package()?;
 
         Some(board.library.packages.as_ref()?.get(package_id))

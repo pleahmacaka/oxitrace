@@ -81,8 +81,8 @@ fn is_within_tolerance(p1: &Point, p2: &Point, tolerance: i32) -> bool {
     (fp1.x - fp2.x).abs() + (fp1.y - fp2.y).abs() <= f64::from(tolerance)
 }
 
-fn is_unfractured_plane(item: &Item) -> bool {
-    item.is_conduction_area()
+fn is_unfractured_plane(board: &BasicBoard, item: &Item) -> bool {
+    item.is_conduction_area() && !item.is_fractured(board)
 }
 
 fn via_center(board: &BasicBoard, via: &Item) -> Option<Point> {
@@ -172,7 +172,7 @@ pub fn opt_via_location(
 
         for contact in &contacts {
             if contact.is_shove_fixed() || contact.trace().is_none() {
-                if is_unfractured_plane(contact) {
+                if is_unfractured_plane(board, contact) {
                     is_plane_or_fanout_via = true;
                 } else {
                     return false;
@@ -297,7 +297,7 @@ fn opt_plane_or_fanout_via(
     let mut contact_trace: Option<Rc<Item>> = None;
 
     for contact in contacts.values() {
-        if is_unfractured_plane(contact) {
+        if is_unfractured_plane(board, contact) {
             if contact_plane.is_some() {
                 return false;
             }

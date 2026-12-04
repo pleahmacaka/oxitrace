@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use oxitrace_geometry::{
@@ -11,12 +11,14 @@ use oxitrace_geometry::{
 
 use crate::actions::ItemIdGenerator;
 use crate::datastructures::UndoableObjects;
+use crate::drc::ClearanceBaseline;
 use crate::facade::AutorouteHook;
 use crate::items::{
     ComponentOutline, ConductionArea, Item, ItemKind, ItemSet, ObstacleArea, Pin,
     StopConnectionOption, Via, insert_into,
 };
 use crate::library::BoardLibrary;
+use crate::plane_connectivity::{PlaneFractureResult, evaluate_fracture};
 use crate::rules::BoardRules;
 use crate::searchtree::{SearchTreeManager, ShapeSearchTree};
 use crate::state::{ChangedArea, Communication};
@@ -44,6 +46,8 @@ pub struct BasicBoard {
     pub deterministic_limits: bool,
     max_trace_half_width: i32,
     min_trace_half_width: i32,
+    pub clearance_baseline: Option<Rc<ClearanceBaseline>>,
+    fracture_cache: RefCell<HashMap<i32, (u64, Rc<PlaneFractureResult>)>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +85,8 @@ impl BasicBoard {
             deterministic_limits: false,
             max_trace_half_width: 1000,
             min_trace_half_width: 10000,
+            clearance_baseline: None,
+            fracture_cache: RefCell::new(HashMap::new()),
         };
         board.insert_outline(outline_shapes, outline_clearance_class);
 
@@ -967,6 +973,26 @@ impl BasicBoard {
                 }
             }
         }
+
+        result
+    }
+}
+
+impl BasicBoard {
+    pub fn fracture_result(&self, area: &Item) -> Rc<PlaneFractureResult> {
+        let version = self.item_list.content_version();
+
+        if let Some((cached_version, result)) = self.fracture_cache.borrow().get(&area.id)
+            && *cached_version == version
+        {
+            return Rc::clone(result);
+        }
+
+        let contacts = area.conduction_area_normal_contacts(self);
+        let result = Rc::new(evaluate_fracture(self, area, &contacts));
+        self.fracture_cache
+            .borrow_mut()
+            .insert(area.id, (version, Rc::clone(&result)));
 
         result
     }
