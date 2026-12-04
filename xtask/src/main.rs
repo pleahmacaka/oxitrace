@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const USAGE: &str = "usage: cargo xtask oracle [--force] [--jobs N] [path-filter]
-       cargo xtask geometry-oracle [CASES SEED OUT-DIR]";
+       cargo xtask geometry-oracle [CASES SEED OUT-DIR]
+       cargo xtask board-oracle";
 const BOARD_DIRS: [&str; 2] = ["fixtures", "examples"];
 const JOB_TIMEOUT: &str = "00:30:00";
 const KILL_AFTER: Duration = Duration::from_secs(31 * 60);
@@ -64,6 +65,7 @@ fn main() -> ExitCode {
             parse_options(rest).and_then(|o| oracle(&o))
         }
         Some((command, rest)) if command == "geometry-oracle" => geometry_oracle(rest),
+        Some((command, [])) if command == "board-oracle" => board_oracle(),
         _ => Err(USAGE.into()),
     };
 
@@ -137,6 +139,30 @@ fn geometry_oracle(args: &[String]) -> Result<()> {
 
     if !status.success() {
         return Err(format!("geometry oracle failed: {status}, see {}", log.display()).into());
+    }
+
+    Ok(())
+}
+
+fn board_oracle() -> Result<()> {
+    let root = workspace_root()?;
+    let vendor = root.join("vendor/freerouting");
+    let jar = build_jar(&vendor)?;
+
+    let status = Command::new(java())
+        .arg("-Xmx4g")
+        .arg("-Dfreerouting.logging.console.level=ERROR")
+        .arg("-cp")
+        .arg(&jar)
+        .arg(root.join("xtask/java/BoardOracle.java"))
+        .arg(root.join("target/board-oracle"))
+        .args(BOARD_DIRS)
+        .current_dir(&vendor)
+        .stdin(Stdio::null())
+        .status()?;
+
+    if !status.success() {
+        return Err(format!("board oracle failed: {status}").into());
     }
 
     Ok(())
