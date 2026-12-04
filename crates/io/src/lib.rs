@@ -9,6 +9,7 @@ mod identifier_type;
 mod indent_file_writer;
 mod java_double;
 mod keyword;
+pub mod kicad;
 mod kicad_round_rect_pad;
 mod lexer;
 mod library;
@@ -27,6 +28,7 @@ mod resolution;
 mod rule;
 mod scope_keyword;
 mod ses_numbers;
+mod ses_reader;
 mod ses_trace_path;
 mod ses_writer;
 mod shape;
@@ -46,6 +48,7 @@ pub use lexer::{LexState, Lexer, Token};
 pub use parser::{ParserInfo, WriteResolution, read_parser_scope};
 pub use polygon_wire_scan::nets_by_layer;
 pub use scope_keyword::{read_scope, skip_scope};
+pub use ses_reader::replace_routes_with_session;
 pub use ses_writer::{SesError, write_ses};
 pub use shape::{
     Circle, Layer, LayerStructure, Polygon, PolygonPath, PolylinePath, ReadAreaScopeResult,

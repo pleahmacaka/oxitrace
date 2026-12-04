@@ -144,7 +144,7 @@ fn subnets(net_id: Option<&NetId>, rules: &BoardRules) -> Vec<(i32, usize)> {
         .collect()
 }
 
-fn calc_fixed(lexer: &mut Lexer) -> Result<FixedState, DsnError> {
+pub(crate) fn calc_fixed(lexer: &mut Lexer) -> Result<FixedState, DsnError> {
     let result = match lexer.next_token()? {
         Token::Keyword(Keyword::ShoveFixed) => FixedState::ShoveFixed,
         Token::Keyword(Keyword::Fix) => FixedState::InputFixed,
@@ -173,7 +173,7 @@ fn read_net_id(lexer: &mut Lexer) -> Result<NetId, DsnError> {
     Ok(NetId::new(&net_name, subnet_number))
 }
 
-fn item_class_index(rules: &BoardRules, net_class: usize, item: ItemClass) -> i32 {
+pub(crate) fn item_class_index(rules: &BoardRules, net_class: usize, item: ItemClass) -> i32 {
     rules
         .net_classes
         .get(net_class)
