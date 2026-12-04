@@ -20,6 +20,7 @@ oxitrace-mcp = { version = "0.1.0", path = "../mcp" }
 oxitrace-protocol = { version = "0.1.0", path = "../protocol" }
 oxitrace-router = { version = "0.1.0", path = "../router" }
 oxitrace-scheduler = { version = "0.1.0", path = "../scheduler" }
+oxitrace-viewer = { version = "0.1.0", path = "../viewer" }
 serde_json = "1.0.154"
 
 [dev-dependencies]

@@ -14,10 +14,11 @@ use std::sync::Arc;
 use oxitrace_analytics::{AnalyticsSink, JsonlSink, NullSink, default_data_dir};
 use oxitrace_daemon::{Client, Endpoint, serve_with_analytics};
 use oxitrace_geometry::Point;
-use oxitrace_protocol::{JobId, JobInfo, JobState, Request, Response, RouteOptions};
+use oxitrace_protocol::{JobId, JobInfo, JobState, Request, Response, RouteOptions, SessionId};
 use oxitrace_router::net_incompletes::{incomplete_count, maximum_connections};
 use oxitrace_router::pipeline::{RoutingSummary, StopReason};
 use oxitrace_scheduler::{LoadedBoard, SchedulerConfig};
+use oxitrace_viewer::Target;
 
 #[derive(Parser)]
 #[command(name = "oxt", about = "PCB autorouter", subcommand_negates_reqs = true)]
@@ -89,6 +90,9 @@ enum Command {
         #[arg(long = "out", value_name = "SES")]
         out: Option<PathBuf>,
 
+        #[arg(long)]
+        view: bool,
+
         #[command(flatten)]
         route: RouteArgs,
 
@@ -134,6 +138,15 @@ enum Command {
     },
     Events {
         id: JobId,
+
+        #[command(flatten)]
+        client: ClientArgs,
+    },
+    View {
+        job: Option<JobId>,
+
+        #[arg(long, value_name = "ID", conflicts_with = "job")]
+        session: Option<SessionId>,
 
         #[command(flatten)]
         client: ClientArgs,
@@ -444,6 +457,19 @@ fn follow(client: &ClientArgs, id: JobId, mut on_event: impl FnMut(&str)) -> Res
     Ok(())
 }
 
+fn latest_job(client: &ClientArgs) -> Result<JobId, String> {
+    let Response::Jobs { jobs } = call(client, &Request::Jobs)? else {
+        return Err("unexpected response to jobs".to_string());
+    };
+
+    jobs.iter()
+        .filter(|j| !j.state.is_finished())
+        .chain(&jobs)
+        .map(|j| j.id)
+        .max()
+        .ok_or_else(|| "the daemon has no jobs".to_string())
+}
+
 fn fetch_result(client: &ClientArgs, id: JobId, output: &Path) -> Result<JobInfo, String> {
     match call(client, &Request::Result { job: id })? {
         Response::Result { job, ses } => {
@@ -458,6 +484,7 @@ fn fetch_result(client: &ClientArgs, id: JobId, output: &Path) -> Result<JobInfo
 fn submit(
     dsn: &Path,
     out: Option<&Path>,
+    view: bool,
     route: &RouteArgs,
     client: &ClientArgs,
 ) -> Result<(), String> {
@@ -471,6 +498,10 @@ fn submit(
         return Err("unexpected response to submit".to_string());
     };
     println!("{job}");
+
+    if view {
+        oxitrace_viewer::run(client.endpoint.clone(), Target::Job(job));
+    }
 
     let Some(out) = out else {
         return Ok(());
@@ -599,9 +630,24 @@ fn run_command(command: &Command) -> Result<(), String> {
         Command::Submit {
             dsn,
             out,
+            view,
             route,
             client,
-        } => submit(dsn, out.as_deref(), route, client),
+        } => submit(dsn, out.as_deref(), *view, route, client),
+        Command::View {
+            job,
+            session,
+            client,
+        } => {
+            let target = match (job, session) {
+                (_, Some(session)) => Target::Session(*session),
+                (Some(job), None) => Target::Job(*job),
+                (None, None) => Target::Job(latest_job(client)?),
+            };
+            oxitrace_viewer::run(client.endpoint.clone(), target);
+
+            Ok(())
+        }
         Command::Jobs { client } => {
             let Response::Jobs { jobs } = call(client, &Request::Jobs)? else {
                 return Err("unexpected response to jobs".to_string());

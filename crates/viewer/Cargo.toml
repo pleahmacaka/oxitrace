@@ -1,0 +1,15 @@
+[package]
+name = "oxitrace-viewer"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "b77ec90b2e6585622099235d9fb7d708d22ad956", version = "0.2.2" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "b77ec90b2e6585622099235d9fb7d708d22ad956", version = "0.1.0" }
+oxitrace-protocol = { version = "0.1.0", path = "../protocol" }
+
+[dev-dependencies]
+oxitrace-daemon = { path = "../daemon" }
+oxitrace-scheduler = { path = "../scheduler" }
