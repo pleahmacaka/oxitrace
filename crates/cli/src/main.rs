@@ -1,28 +1,45 @@
+use std::io::Write as _;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{ExitCode, Stdio};
 use std::sync::mpsc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use clap::Parser;
+use clap::{Args, Parser, Subcommand};
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind};
 use oxitrace_board::state::{BoardEvent, BoardObservers};
+use oxitrace_daemon::{Client, Endpoint, serve};
 use oxitrace_geometry::Point;
-use oxitrace_io::{AutorouteSettings, BoardReadResult, read_board, write_ses};
+use oxitrace_protocol::{JobId, JobInfo, JobState, Request, Response, RouteOptions};
 use oxitrace_router::net_incompletes::{incomplete_count, maximum_connections};
-use oxitrace_router::pipeline::{RoutingSummary, StopReason, route_board};
-use oxitrace_router::post_load::prepare_loaded_board;
-use oxitrace_router::settings::RouterSettings;
+use oxitrace_router::pipeline::{RoutingSummary, StopReason};
+use oxitrace_scheduler::{LoadedBoard, SchedulerConfig};
 
 #[derive(Parser)]
-#[command(name = "oxt", about = "PCB autorouter")]
+#[command(name = "oxt", about = "PCB autorouter", subcommand_negates_reqs = true)]
 struct Cli {
-    #[arg(long = "input", value_name = "DSN")]
-    input: PathBuf,
+    #[command(subcommand)]
+    command: Option<Command>,
 
-    #[arg(long = "output", value_name = "SES")]
-    output: PathBuf,
+    #[arg(long = "input", value_name = "DSN", required = true)]
+    input: Option<PathBuf>,
 
+    #[arg(long = "output", value_name = "SES", required = true)]
+    output: Option<PathBuf>,
+
+    #[command(flatten)]
+    route: RouteArgs,
+
+    #[arg(long = "router.result_json", value_name = "JSON")]
+    result_json: Option<PathBuf>,
+
+    #[arg(long = "trace-events", value_name = "JSONL")]
+    trace_events: Option<PathBuf>,
+}
+
+#[derive(Args, Clone)]
+struct RouteArgs {
     #[arg(long = "router.optimizer.enabled", value_name = "BOOL")]
     optimizer_enabled: Option<bool>,
 
@@ -37,12 +54,116 @@ struct Cli {
 
     #[arg(long = "deterministic")]
     deterministic: bool,
+}
 
-    #[arg(long = "router.result_json", value_name = "JSON")]
-    result_json: Option<PathBuf>,
+impl RouteArgs {
+    fn options(&self) -> RouteOptions {
+        RouteOptions {
+            optimizer_enabled: self.optimizer_enabled,
+            fanout_enabled: self.fanout_enabled,
+            max_passes: self.max_passes,
+            job_timeout_seconds: self.job_timeout,
+            deterministic: self.deterministic,
+        }
+    }
+}
 
-    #[arg(long = "trace-events", value_name = "JSONL")]
-    trace_events: Option<PathBuf>,
+#[derive(Args, Clone)]
+struct ClientArgs {
+    #[arg(long, value_name = "NAME|tcp:ADDR", default_value_t = Endpoint::default())]
+    endpoint: Endpoint,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    Daemon {
+        #[command(subcommand)]
+        action: DaemonAction,
+    },
+    Submit {
+        dsn: PathBuf,
+
+        #[arg(long = "out", value_name = "SES")]
+        out: Option<PathBuf>,
+
+        #[command(flatten)]
+        route: RouteArgs,
+
+        #[command(flatten)]
+        client: ClientArgs,
+    },
+    Jobs {
+        #[command(flatten)]
+        client: ClientArgs,
+    },
+    Status {
+        id: JobId,
+
+        #[command(flatten)]
+        client: ClientArgs,
+    },
+    Cancel {
+        id: JobId,
+
+        #[command(flatten)]
+        client: ClientArgs,
+    },
+    Pause {
+        id: JobId,
+
+        #[command(flatten)]
+        client: ClientArgs,
+    },
+    Resume {
+        id: JobId,
+
+        #[command(flatten)]
+        client: ClientArgs,
+    },
+    Result {
+        id: JobId,
+
+        #[arg(short = 'o', long = "output", value_name = "SES")]
+        output: PathBuf,
+
+        #[command(flatten)]
+        client: ClientArgs,
+    },
+    Events {
+        id: JobId,
+
+        #[command(flatten)]
+        client: ClientArgs,
+    },
+}
+
+#[derive(Subcommand)]
+enum DaemonAction {
+    Start {
+        #[arg(long, value_name = "ADDR")]
+        tcp: Option<SocketAddr>,
+
+        #[command(flatten)]
+        client: ClientArgs,
+    },
+    Run {
+        #[arg(long, value_name = "ADDR")]
+        tcp: Option<SocketAddr>,
+
+        #[arg(long = "max-jobs", value_name = "N")]
+        max_jobs: Option<usize>,
+
+        #[command(flatten)]
+        client: ClientArgs,
+    },
+    Stop {
+        #[command(flatten)]
+        client: ClientArgs,
+    },
+    Status {
+        #[command(flatten)]
+        client: ClientArgs,
+    },
 }
 
 fn parse_duration(text: &str) -> Result<u64, String> {
@@ -63,121 +184,32 @@ fn freerouting_flags(args: impl Iterator<Item = String>) -> impl Iterator<Item =
     })
 }
 
-fn apply_dsn_settings(settings: &mut RouterSettings, dsn: &AutorouteSettings) {
-    settings.enabled = dsn.run_router;
-
-    if let Some(vias_allowed) = dsn.vias_allowed {
-        settings.vias_allowed = vias_allowed;
-    }
-
-    if let Some(costs) = dsn.via_costs {
-        settings.set_via_costs(costs);
-    }
-
-    if let Some(costs) = dsn.plane_via_costs {
-        settings.set_plane_via_costs(costs);
-    }
-
-    if let Some(costs) = dsn.start_ripup_costs {
-        settings.set_start_ripup_costs(costs);
-    }
-
-    for (i, layer) in dsn.layers.iter().enumerate() {
-        if let Some(active) = layer.active {
-            settings.set_layer_active(i, active);
-        }
-
-        if let Some(horizontal) = layer.preferred_direction_is_horizontal {
-            settings.set_preferred_direction_is_horizontal(i, horizontal);
-        }
-
-        if let Some(costs) = layer.preferred_direction_trace_costs {
-            settings.set_preferred_direction_trace_costs(i, costs);
-        }
-
-        if let Some(costs) = layer.against_preferred_direction_trace_costs {
-            settings.set_against_preferred_direction_trace_costs(i, costs);
-        }
-    }
-}
-
-fn router_settings(
-    cli: &Cli,
-    board: &BasicBoard,
-    dsn: Option<&AutorouteSettings>,
-) -> Result<RouterSettings, String> {
-    let mut settings = RouterSettings::default();
-    settings.set_layer_count(board.layer_count().max(0) as usize);
-    settings.optimizer_enabled = cli.optimizer_enabled.unwrap_or(true);
-    settings.fanout_enabled = cli.fanout_enabled.unwrap_or(true);
-
-    if let Some(dsn) = dsn {
-        apply_dsn_settings(&mut settings, dsn);
-    }
-
-    if let Some(max_passes) = cli.max_passes {
-        settings.max_passes = max_passes;
-    }
-
-    if let Some(seconds) = cli.job_timeout {
-        settings.job_timeout_seconds = seconds;
-    }
-
-    settings.deterministic = cli.deterministic;
-
-    Ok(settings)
-}
-
-fn run(cli: &Cli) -> Result<(), String> {
-    let bytes = std::fs::read(&cli.input).map_err(|e| format!("{}: {e}", cli.input.display()))?;
-    let file_name = file_name(&cli.input);
-    let design_name = match file_name.rfind('.') {
-        Some(dot) => &file_name[..dot],
-        None => &file_name,
-    };
-
-    let (mut board, parser, dsn) = match read_board(&bytes, Some(&file_name)) {
-        BoardReadResult::Success {
-            board,
-            parser,
-            autoroute_settings,
-            ..
-        } => (board, parser, autoroute_settings),
-        BoardReadResult::OutlineMissing { .. } => {
-            return Err(format!("{file_name}: board outline missing"));
-        }
-        BoardReadResult::ParseError { location, detail } => {
-            return Err(format!("{file_name}: parse error at {location}: {detail}"));
-        }
-    };
-
-    let mut settings = router_settings(cli, &board, dsn.as_ref())?;
-    prepare_loaded_board(&mut board, &mut settings);
+fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
+    let bytes = std::fs::read(input).map_err(|e| format!("{}: {e}", input.display()))?;
+    let mut loaded = LoadedBoard::load(&bytes, &file_name(input), &cli.route.options())?;
     let (events, received) = mpsc::channel();
 
     if cli.trace_events.is_some() {
-        board.communication.observers = BoardObservers::new(events);
+        loaded.board.communication.observers = BoardObservers::new(events);
     }
 
     let started = Instant::now();
-    let summary = route_board(&mut board, &settings);
-    board.communication.observers = BoardObservers::default();
+    let summary = loaded.route(None);
+    loaded.board.communication.observers = BoardObservers::default();
 
     if let Some(path) = &cli.trace_events {
         let lines: String = received
             .try_iter()
-            .map(|e| event_line(&board, &e) + "\n")
+            .map(|e| event_line(&loaded.board, &e) + "\n")
             .collect();
         std::fs::write(path, lines).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     let seconds = started.elapsed().as_secs_f64();
 
-    let ses = write_ses(&board, &parser, design_name).map_err(|e| e.to_string())?;
-
-    std::fs::write(&cli.output, ses).map_err(|e| format!("{}: {e}", cli.output.display()))?;
+    std::fs::write(output, loaded.ses()?).map_err(|e| format!("{}: {e}", output.display()))?;
 
     match &cli.result_json {
-        Some(path) => write_result(path, &board, &summary, seconds),
+        Some(path) => write_result(path, &loaded.board, &summary, seconds),
         None => Ok(()),
     }
 }
@@ -300,10 +332,259 @@ fn file_name(path: &Path) -> String {
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
 }
 
+fn connect(client: &ClientArgs) -> Result<Client, String> {
+    Client::connect(&client.endpoint)
+        .map_err(|e| format!("cannot reach the daemon at {}: {e}", client.endpoint))
+}
+
+fn call(client: &ClientArgs, request: &Request) -> Result<Response, String> {
+    match connect(client)?.request(request) {
+        Ok(Response::Error { message }) => Err(message),
+        Ok(response) => Ok(response),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn job_info(client: &ClientArgs, request: &Request) -> Result<JobInfo, String> {
+    match call(client, request)? {
+        Response::Job { job } => Ok(job),
+        other => Err(format!("unexpected response {other:?}")),
+    }
+}
+
+fn state_name(state: JobState) -> String {
+    format!("{state:?}").to_lowercase()
+}
+
+fn print_job(job: &JobInfo) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(job).map_err(|e| e.to_string())?;
+    println!("{text}");
+
+    Ok(())
+}
+
+fn follow(client: &ClientArgs, id: JobId, mut on_event: impl FnMut(&str)) -> Result<(), String> {
+    let mut connection = connect(client)?;
+
+    match connection.request(&Request::Subscribe { job: id }) {
+        Ok(Response::Subscribed { .. }) => {}
+        Ok(Response::Error { message }) => return Err(message),
+        Ok(other) => return Err(format!("unexpected response {other:?}")),
+        Err(e) => return Err(e.to_string()),
+    }
+
+    while let Some(response) = connection.receive().map_err(|e| e.to_string())? {
+        if let Response::Event { event } = response {
+            on_event(&serde_json::to_string(&event).map_err(|e| e.to_string())?);
+        }
+    }
+
+    Ok(())
+}
+
+fn fetch_result(client: &ClientArgs, id: JobId, output: &Path) -> Result<JobInfo, String> {
+    match call(client, &Request::Result { job: id })? {
+        Response::Result { job, ses } => {
+            std::fs::write(output, ses).map_err(|e| format!("{}: {e}", output.display()))?;
+
+            Ok(job)
+        }
+        other => Err(format!("unexpected response {other:?}")),
+    }
+}
+
+fn submit(
+    dsn: &Path,
+    out: Option<&Path>,
+    route: &RouteArgs,
+    client: &ClientArgs,
+) -> Result<(), String> {
+    let bytes = std::fs::read(dsn).map_err(|e| format!("{}: {e}", dsn.display()))?;
+    let request = Request::Submit {
+        file_name: file_name(dsn),
+        dsn: bytes,
+        options: route.options(),
+    };
+    let Response::Submitted { job } = call(client, &request)? else {
+        return Err("unexpected response to submit".to_string());
+    };
+    println!("{job}");
+
+    let Some(out) = out else {
+        return Ok(());
+    };
+    follow(client, job, |_| {})?;
+    let info = fetch_result(client, job, out)?;
+
+    match info.state {
+        JobState::Completed => Ok(()),
+        state => Err(format!("job {job} ended {}", state_name(state))),
+    }
+}
+
+fn ping(client: &ClientArgs) -> Option<String> {
+    match Client::connect(&client.endpoint)
+        .ok()?
+        .request(&Request::Ping)
+    {
+        Ok(Response::Pong { version }) => Some(version),
+        _ => None,
+    }
+}
+
+fn start_daemon(tcp: Option<SocketAddr>, client: &ClientArgs) -> Result<(), String> {
+    if ping(client).is_some() {
+        println!("daemon already running at {}", client.endpoint);
+
+        return Ok(());
+    }
+
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut command = std::process::Command::new(exe);
+    command
+        .args(["daemon", "run", "--endpoint", &client.endpoint.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    if let Some(tcp) = tcp {
+        command.args(["--tcp", &tcp.to_string()]);
+    }
+
+    detach(&mut command);
+    command
+        .spawn()
+        .map_err(|e| format!("cannot start the daemon: {e}"))?;
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+
+    while Instant::now() < deadline {
+        if ping(client).is_some() {
+            println!("daemon started at {}", client.endpoint);
+
+            return Ok(());
+        }
+
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    Err(format!("the daemon did not answer at {}", client.endpoint))
+}
+
+#[cfg(windows)]
+fn detach(command: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt;
+
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+}
+
+#[cfg(unix)]
+fn detach(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+
+    command.process_group(0);
+}
+
+fn daemon(action: &DaemonAction) -> Result<(), String> {
+    match action {
+        DaemonAction::Start { tcp, client } => start_daemon(*tcp, client),
+        DaemonAction::Run {
+            tcp,
+            max_jobs,
+            client,
+        } => {
+            let mut endpoints = vec![client.endpoint.clone()];
+            endpoints.extend(tcp.map(Endpoint::Tcp));
+
+            let mut config = SchedulerConfig::default();
+
+            if let Some(max_jobs) = max_jobs {
+                config.max_concurrent_jobs = *max_jobs;
+            }
+
+            serve(&endpoints, config).map_err(|e| format!("{}: {e}", client.endpoint))
+        }
+        DaemonAction::Stop { client } => {
+            call(client, &Request::Shutdown)?;
+            println!("daemon stopped");
+
+            Ok(())
+        }
+        DaemonAction::Status { client } => match ping(client) {
+            Some(version) => {
+                println!("daemon {version} running at {}", client.endpoint);
+
+                Ok(())
+            }
+            None => Err(format!("no daemon at {}", client.endpoint)),
+        },
+    }
+}
+
+fn run_command(command: &Command) -> Result<(), String> {
+    match command {
+        Command::Daemon { action } => daemon(action),
+        Command::Submit {
+            dsn,
+            out,
+            route,
+            client,
+        } => submit(dsn, out.as_deref(), route, client),
+        Command::Jobs { client } => {
+            let Response::Jobs { jobs } = call(client, &Request::Jobs)? else {
+                return Err("unexpected response to jobs".to_string());
+            };
+
+            for job in jobs {
+                let unrouted = job
+                    .unrouted
+                    .map_or_else(|| "-".to_string(), |n| n.to_string());
+                println!(
+                    "{}\t{}\t{}\t{}\t{}",
+                    job.id,
+                    state_name(job.state),
+                    job.pass,
+                    unrouted,
+                    job.name
+                );
+            }
+
+            Ok(())
+        }
+        Command::Status { id, client } => {
+            print_job(&job_info(client, &Request::Status { job: *id })?)
+        }
+        Command::Cancel { id, client } => {
+            print_job(&job_info(client, &Request::Cancel { job: *id })?)
+        }
+        Command::Pause { id, client } => {
+            print_job(&job_info(client, &Request::Pause { job: *id })?)
+        }
+        Command::Resume { id, client } => {
+            print_job(&job_info(client, &Request::Resume { job: *id })?)
+        }
+        Command::Result { id, output, client } => fetch_result(client, *id, output).map(|_| ()),
+        Command::Events { id, client } => {
+            let mut stdout = std::io::stdout().lock();
+
+            follow(client, *id, |line| {
+                let _ = writeln!(stdout, "{line}");
+            })
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse_from(freerouting_flags(std::env::args()));
+    let outcome = match (&cli.command, &cli.input, &cli.output) {
+        (Some(command), _, _) => run_command(command),
+        (None, Some(input), Some(output)) => route_once(&cli, input, output),
+        _ => Err("--input and --output are required".to_string()),
+    };
 
-    match run(&cli) {
+    match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("oxt: {e}");
