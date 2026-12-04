@@ -21,13 +21,30 @@ fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+#[derive(Clone, Copy)]
+struct Mode {
+    oracle: &'static str,
+    optimizer: bool,
+}
+
+const AUTOROUTE: Mode = Mode {
+    oracle: "oracle/autoroute",
+    optimizer: false,
+};
+
+const OPTIMIZER: Mode = Mode {
+    oracle: "oracle/optimizer",
+    optimizer: true,
+};
+
 struct Case {
+    mode: Mode,
     board: String,
     java_seconds: f64,
     java_incomplete: i64,
 }
 
-fn collect_cases(dir: &Path, root: &Path, limit: f64, out: &mut Vec<Case>) {
+fn collect_cases(mode: Mode, dir: &Path, root: &Path, limit: f64, out: &mut Vec<Case>) {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
         .expect("readable oracle directory")
         .map(|e| e.expect("directory entry").path())
@@ -36,7 +53,7 @@ fn collect_cases(dir: &Path, root: &Path, limit: f64, out: &mut Vec<Case>) {
 
     for path in entries {
         if path.is_dir() {
-            collect_cases(&path, root, limit, out);
+            collect_cases(mode, &path, root, limit, out);
             continue;
         }
 
@@ -47,17 +64,24 @@ fn collect_cases(dir: &Path, root: &Path, limit: f64, out: &mut Vec<Case>) {
         let manifest: Value =
             serde_json::from_str(&std::fs::read_to_string(&path).expect("readable manifest"))
                 .expect("manifest json");
-        let java_seconds = manifest["phases"]["autorouter"]["duration_seconds"]
+        let phase_seconds = |phase: &str| {
+            manifest["phases"][phase]["duration_seconds"]
+                .as_f64()
+                .unwrap_or(0.0)
+        };
+        let autoroute_seconds = manifest["phases"]["autorouter"]["duration_seconds"]
             .as_f64()
             .unwrap_or(f64::INFINITY);
+        let java_seconds = autoroute_seconds + phase_seconds("optimizer");
 
-        if manifest["final_state"] != "COMPLETED" || java_seconds > limit {
+        if manifest["final_state"] != "COMPLETED" || autoroute_seconds > limit {
             continue;
         }
 
         let relative = path.strip_prefix(root).expect("manifest below root");
 
         out.push(Case {
+            mode,
             board: relative
                 .with_extension("")
                 .to_string_lossy()
@@ -149,13 +173,14 @@ fn route_case(case: &Case) -> Result<(bool, i64), String> {
     }
 
     settings.deterministic = true;
+    settings.optimizer_enabled = case.mode.optimizer;
     prepare_loaded_board(&mut board, &mut settings);
     route_board(&mut board, &settings);
 
     let ses = write_ses(&board, &parser, &design_name).map_err(|e| e.to_string())?;
     let expected = std::fs::read(
         workspace_root()
-            .join("oracle/autoroute")
+            .join(case.mode.oracle)
             .join(format!("{}.ses", case.board)),
     )
     .map_err(|e| e.to_string())?;
@@ -163,6 +188,7 @@ fn route_case(case: &Case) -> Result<(bool, i64), String> {
     if ses != expected {
         let dump = workspace_root()
             .join("target/routing-oracle-actual")
+            .join(case.mode.oracle.trim_start_matches("oracle/"))
             .join(format!("{}.ses", case.board));
         std::fs::create_dir_all(dump.parent().expect("dump parent")).expect("dump directory");
         std::fs::write(&dump, &ses).expect("dump written");
@@ -198,15 +224,24 @@ fn check_case(case: &Case) -> Outcome {
 
 #[test]
 fn routing_matches_java_oracle() {
+    check_mode(AUTOROUTE);
+}
+
+#[test]
+fn optimizer_matches_java_oracle() {
+    check_mode(OPTIMIZER);
+}
+
+fn check_mode(mode: Mode) {
     let full_set = std::env::var_os(FULL_SET_VARIABLE).is_some();
     let limit = if full_set {
         MAX_JAVA_SECONDS
     } else {
         QUICK_JAVA_SECONDS
     };
-    let root = workspace_root().join("oracle/autoroute");
+    let root = workspace_root().join(mode.oracle);
     let mut cases = Vec::new();
-    collect_cases(&root, &root, limit, &mut cases);
+    collect_cases(mode, &root, &root, limit, &mut cases);
     assert!(!cases.is_empty(), "no routed boards in {}", root.display());
 
     let next = AtomicUsize::new(0);

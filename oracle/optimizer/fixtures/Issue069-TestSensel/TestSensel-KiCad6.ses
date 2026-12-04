@@ -1,0 +1,184 @@
+(session "TestSensel-KiCad6"
+  (base_design "TestSensel-KiCad6")
+  (placement
+    (resolution um 10)
+    (component "Resistor_SMD:R_0603_1608Metric"
+      (place R1 1272000 -507000 front 180)
+      (place R2 1189735.800000000000000000000000 -506886 front 0)
+    )
+    (component "MyLibs:PCB_Fork_10mils_5mmx5mm"
+      (place J1 1175000 -535000 front 0)
+      (place J2 1175000 -595000 front 0)
+      (place J3 1235000 -535000 front 0)
+      (place J4 1235000 -595000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "(6.0.5)")
+    )
+    (library_out 
+      (padstack "Via[0-1]_700:300_um"
+        (shape
+          (circle F.Cu 7000 0 0)
+        )
+        (shape
+          (circle B.Cu 7000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net "/Col_2"
+        (wire
+          (path F.Cu 2540
+            1236300 -536607
+            1250268 -536607
+            1279875 -507000
+          )
+        )
+        (wire
+          (path F.Cu 2540
+            1236300 -596292
+            1236250 -596250
+          )
+          (type protect)
+        )
+        (wire
+          (path F.Cu 2540
+            1236300 -536299
+            1236250 -536250
+          )
+          (type protect)
+        )
+        (wire
+          (path F.Cu 2540
+            1236300 -536299
+            1236300 -596292
+          )
+          (type protect)
+        )
+      )
+      (net "/Row_1"
+        (wire
+          (path F.Cu 2540
+            1230000 -535000
+            1201886 -506886
+            1197611 -506886
+          )
+        )
+        (wire
+          (path F.Cu 2540
+            1223670 -583672
+            1223750 -583750
+          )
+          (type protect)
+        )
+        (via "Via[0-1]_700:300_um" 1223670 -588775
+          (type protect)
+        )
+        (wire
+          (path F.Cu 2540
+            1227440 -585000
+            1230000 -585000
+            1230000 -535000
+          )
+          (type protect)
+        )
+        (wire
+          (path F.Cu 2540
+            1223670 -583672
+            1223670 -588775
+          )
+          (type protect)
+        )
+        (wire
+          (path F.Cu 2540
+            1223670 -588775
+            1227440 -585000
+          )
+          (type protect)
+        )
+      )
+      (net "/Col_1"
+        (wire
+          (path F.Cu 2540
+            1176300 -536299
+            1189736 -522863
+            1189736 -502562
+            1193099 -499199
+            1256324 -499199
+            1264125 -507000
+          )
+        )
+        (wire
+          (path F.Cu 2540
+            1176300 -596292
+            1176250 -596250
+          )
+          (type protect)
+        )
+        (wire
+          (path F.Cu 2540
+            1176300 -536299
+            1176250 -536250
+          )
+          (type protect)
+        )
+        (wire
+          (path F.Cu 2540
+            1176300 -536299
+            1176300 -596292
+          )
+          (type protect)
+        )
+      )
+      (net "/Row_2"
+        (wire
+          (path B.Cu 2540
+            1228500 -641430
+            1178917 -591847
+            1178917 -524680
+          )
+        )
+        (wire
+          (path F.Cu 2540
+            1181861 -506886
+            1178917 -509830
+            1178917 -524680
+          )
+        )
+        (via "Via[0-1]_700:300_um" 1178917 -524680
+        )
+        (wire
+          (path F.Cu 2540
+            1223720 -643698
+            1223750 -643750
+          )
+          (type protect)
+        )
+        (via "Via[0-1]_700:300_um" 1228500 -641430
+          (type protect)
+        )
+        (wire
+          (path F.Cu 2540
+            1223720 -643698
+            1226230 -643698
+          )
+          (type protect)
+        )
+        (wire
+          (path F.Cu 2540
+            1226230 -643698
+            1228500 -641430
+          )
+          (type protect)
+        )
+      )
+    )
+  )
+)

@@ -1,0 +1,47 @@
+(session "oblique-board-edge"
+  (base_design "oblique-board-edge")
+  (placement
+    (resolution um 10)
+    (component "LED_2835"
+      (place D1 1310000 -670000 front 180)
+      (place D2 1305000 -720000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "10.0.2")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:400_um"
+        (shape
+          (circle F.Cu 6000 0 0)
+        )
+        (shape
+          (circle B.Cu 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net LINK
+        (wire
+          (path F.Cu 10000
+            1300700 -670000
+            1300700 -690500
+          )
+        )
+        (wire
+          (path F.Cu 10000
+            1291700 -720000
+            1291700 -699500
+            1300700 -690500
+          )
+        )
+      )
+    )
+  )
+)

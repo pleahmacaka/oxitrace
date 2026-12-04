@@ -1,0 +1,45 @@
+(session "Cross-class-clearance-garland"
+  (base_design "Cross-class-clearance-garland")
+  (placement
+    (resolution um 10)
+    (component WALL
+      (place W1 100000 74750 front 0)
+      (place W2 100000 106250 front 0)
+      (place W3 100000 13750 front 0)
+      (place W4 100000 45250 front 0)
+    )
+    (component SMD
+      (place L1 30000 90500 front 0)
+      (place L2 30000 29500 front 0)
+      (place R1 170000 90500 front 0)
+      (place R2 170000 29500 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad hand)
+      (host_version "1")
+    )
+    (library_out 
+      (padstack "Via[0-0]_600:300_um"
+        (shape
+          (circle Top 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net B
+        (wire
+          (path Top 2000
+            170000 90500
+            30000 90500
+          )
+        )
+      )
+    )
+  )
+)

@@ -1,0 +1,68 @@
+(session "Optimizer-via-oscillation-garland"
+  (base_design "Optimizer-via-oscillation-garland")
+  (placement
+    (resolution um 10)
+    (component SMD
+      (place S1 122000 -51350 front 0)
+    )
+    (component SMDB
+      (place B1 94000 -65800 front 0)
+      (place M1a 106710 -32000 front 0)
+      (place M1b 106710 -74000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad hand)
+      (host_version "1")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle Top 6000 0 0)
+        )
+        (shape
+          (circle Bottom 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net N1
+        (wire
+          (path Bottom 2000
+            94000 -65800
+            94000 -61283
+          )
+        )
+        (wire
+          (path Bottom 2000
+            95142 -60750
+            94609 -61283
+            94000 -61283
+          )
+        )
+        (via "Via[0-1]_600:300_um" 95142 -60750
+        )
+        (wire
+          (path Top 2000
+            122000 -51350
+            104542 -51350
+            95142 -60750
+          )
+        )
+      )
+      (net M1
+        (wire
+          (path Bottom 2000
+            106710 -74000
+            106710 -32000
+          )
+        )
+      )
+    )
+  )
+)

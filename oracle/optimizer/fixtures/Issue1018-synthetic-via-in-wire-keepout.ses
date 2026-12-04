@@ -1,0 +1,70 @@
+(session "Issue1018-synthetic-via-in-wire-keepout"
+  (base_design "Issue1018-synthetic-via-in-wire-keepout")
+  (placement
+    (resolution um 10)
+    (component "Pad_1x1"
+      (place P1 30000 100000 front 0)
+      (place P2 170000 100000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "10.99 (synthetic)")
+    )
+    (library_out 
+      (padstack "Via[0-1]_450:200_um"
+        (shape
+          (circle F.Cu 4500 0 0)
+        )
+        (shape
+          (circle B.Cu 4500 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net GND
+        (wire 
+          (polygon F.Cu 0
+            5000 5000
+            195000 5000
+            195000 195000
+            5000 195000
+          )
+        )
+      )
+      (net A
+        (wire
+          (path F.Cu 1500
+            30000 100000
+            37267 100000
+          )
+        )
+        (wire
+          (path F.Cu 1500
+            100000 150000
+            87267 150000
+            37267 100000
+          )
+        )
+        (wire
+          (path F.Cu 1500
+            170000 100000
+            162733 100000
+          )
+        )
+        (wire
+          (path F.Cu 1500
+            100000 150000
+            112733 150000
+            162733 100000
+          )
+        )
+      )
+    )
+  )
+)

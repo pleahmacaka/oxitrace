@@ -1,0 +1,94 @@
+(session "Plane-thermal-relief-pocket-2layer"
+  (base_design "Plane-thermal-relief-pocket-2layer")
+  (placement
+    (resolution um 10)
+    (component "PinHeader_1x01_P2.54mm_Vertical"
+      (place J1 220000 -125000 front 0)
+      (place J2 320000 -125000 front 0)
+      (place J3 180000 -200000 front 0)
+    )
+    (component "TestPoint_Pad_1.0x1.0mm"
+      (place TP1 26000 -125000 front 0)
+    )
+    (component "Shield_Bar_0.6x23.8mm"
+      (place SH1 50000 -125000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "10.0.8-10.0.8~ubuntu24.04.1")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle F.Cu 6000 0 0)
+        )
+        (shape
+          (circle B.Cu 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net GND
+        (wire
+          (path F.Cu 2500
+            220000 -125000
+            231000 -125000
+          )
+          (type protect)
+        )
+      )
+      (net SIG
+        (wire
+          (path B.Cu 2500
+            199250 -145750
+            199250 -200000
+            180000 -200000
+          )
+          (type protect)
+        )
+        (wire
+          (path B.Cu 2500
+            220000 -145750
+            240750 -145750
+            240750 -125000
+          )
+          (type protect)
+        )
+        (wire
+          (path B.Cu 2500
+            199250 -125000
+            199250 -145750
+            220000 -145750
+          )
+          (type protect)
+        )
+        (wire
+          (path B.Cu 2500
+            220000 -102250
+            199250 -102250
+            199250 -125000
+          )
+          (type protect)
+        )
+        (via "Via[0-1]_600:300_um" 220000 -102250
+          (type protect)
+        )
+        (via "Via[0-1]_600:300_um" 220000 -145750
+          (type protect)
+        )
+        (via "Via[0-1]_600:300_um" 240750 -125000
+          (type protect)
+        )
+        (via "Via[0-1]_600:300_um" 199250 -125000
+          (type protect)
+        )
+      )
+    )
+  )
+)

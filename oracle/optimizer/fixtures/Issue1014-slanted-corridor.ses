@@ -1,0 +1,27 @@
+(session "Issue1014-slanted-corridor"
+  (base_design "Issue1014-slanted-corridor")
+  (placement
+    (resolution um 1)
+    (component P
+      (place A 1000 800 front 0)
+      (place B 9000 3200 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 1)
+    (parser
+    )
+    (library_out 
+      (padstack V
+        (shape
+          (circle top 200 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+    )
+  )
+)

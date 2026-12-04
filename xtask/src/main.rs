@@ -16,12 +16,12 @@ use route_trace::route_trace;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const USAGE: &str =
-    "usage: cargo xtask oracle [--force] [--autoroute-only] [--jobs N] [path-filter]
+    "usage: cargo xtask oracle [--force] [--mode full|autoroute|optimizer] [--jobs N] [path-filter]
        cargo xtask geometry-oracle [CASES SEED OUT-DIR]
        cargo xtask board-oracle
        cargo xtask ses-oracle
        cargo xtask compare [--jobs N] [path-filter]
-       cargo xtask route-trace BOARD";
+       cargo xtask route-trace [--optimizer] BOARD";
 const BOARD_DIRS: [&str; 2] = ["fixtures", "examples"];
 const JOB_TIMEOUT: &str = "00:30:00";
 const KILL_AFTER: Duration = Duration::from_secs(31 * 60);
@@ -31,10 +31,22 @@ const AUTOROUTE_ONLY: &[&str] = &[
     "--router.optimizer.enabled=false",
     "--router.fanout.enabled=false",
 ];
+const OPTIMIZER_ONLY: &[&str] = &[
+    "--router.optimizer.enabled=true",
+    "--router.fanout.enabled=false",
+];
+const OPTIMIZER_MAX_AUTOROUTE_SECONDS: f64 = 5.0;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Full,
+    Autoroute,
+    Optimizer,
+}
 
 struct Options {
     force: bool,
-    autoroute_only: bool,
+    mode: Mode,
     jobs: usize,
     filter: String,
 }
@@ -89,7 +101,10 @@ fn main() -> ExitCode {
         Some((command, rest)) if command == "compare" => {
             parse_options(rest).and_then(|o| compare(&o))
         }
-        Some((command, [board])) if command == "route-trace" => route_trace(board),
+        Some((command, [board])) if command == "route-trace" => route_trace(board, false),
+        Some((command, [flag, board])) if command == "route-trace" && flag == "--optimizer" => {
+            route_trace(board, true)
+        }
         _ => Err(USAGE.into()),
     };
 
@@ -105,7 +120,7 @@ fn main() -> ExitCode {
 fn parse_options(args: &[String]) -> Result<Options> {
     let mut options = Options {
         force: false,
-        autoroute_only: false,
+        mode: Mode::Full,
         jobs: DEFAULT_JOBS,
         filter: String::new(),
     };
@@ -115,7 +130,15 @@ fn parse_options(args: &[String]) -> Result<Options> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--force" => options.force = true,
-            "--autoroute-only" => options.autoroute_only = true,
+            "--autoroute-only" => options.mode = Mode::Autoroute,
+            "--mode" => {
+                options.mode = match args.next().map(String::as_str) {
+                    Some("full") => Mode::Full,
+                    Some("autoroute") => Mode::Autoroute,
+                    Some("optimizer") => Mode::Optimizer,
+                    _ => return Err(USAGE.into()),
+                };
+            }
             "--jobs" => {
                 options.jobs = args
                     .next()
@@ -200,14 +223,18 @@ fn oracle(options: &Options) -> Result<()> {
     let vendor = root.join("vendor/freerouting");
     let jar = build_jar(&vendor)?;
     let java = java();
-    let (out, work, extra_args) = if options.autoroute_only {
-        (
+    let (out, work, extra_args) = match options.mode {
+        Mode::Full => (root.join("oracle"), root.join("target/oracle"), &[][..]),
+        Mode::Autoroute => (
             root.join("oracle/autoroute"),
             root.join("target/oracle-autoroute"),
             AUTOROUTE_ONLY,
-        )
-    } else {
-        (root.join("oracle"), root.join("target/oracle"), &[][..])
+        ),
+        Mode::Optimizer => (
+            root.join("oracle/optimizer"),
+            root.join("target/oracle-optimizer"),
+            OPTIMIZER_ONLY,
+        ),
     };
 
     let paths = Paths {
@@ -226,6 +253,12 @@ fn oracle(options: &Options) -> Result<()> {
     }
 
     boards.retain(|b| slash_path(b).contains(&options.filter));
+
+    if options.mode == Mode::Optimizer {
+        let autoroute = root.join("oracle/autoroute");
+        boards.retain(|b| quick_autoroute(&autoroute.join(b.with_extension("json"))));
+    }
+
     boards.sort();
 
     let todo: Vec<&PathBuf> = boards
@@ -366,6 +399,20 @@ fn route(paths: &Paths, board: &Path) -> Result<Option<ExitStatus>> {
     }
 
     Ok(status)
+}
+
+fn quick_autoroute(manifest: &Path) -> bool {
+    let Some(json) = fs::read_to_string(manifest)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+    else {
+        return false;
+    };
+    let seconds = json["phases"]["autorouter"]["duration_seconds"]
+        .as_f64()
+        .unwrap_or(f64::INFINITY);
+
+    json["final_state"] == "COMPLETED" && seconds <= OPTIMIZER_MAX_AUTOROUTE_SECONDS
 }
 
 fn final_state(manifest: &Path) -> Option<String> {

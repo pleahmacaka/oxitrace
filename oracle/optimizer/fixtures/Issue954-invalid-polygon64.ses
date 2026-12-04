@@ -1,0 +1,43 @@
+(session "Issue954-invalid-polygon64"
+  (base_design "Issue954-invalid-polygon64")
+  (placement
+    (resolution um 10)
+    (component "physical_hole"
+      (place P0 100000 -100000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+    )
+    (library_out 
+      (padstack Via560
+        (shape
+          (circle F.Cu 5600 0 0)
+        )
+        (shape
+          (circle B.Cu 5600 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net TEST
+        (wire
+          (path F.Cu 1500
+            111193 -127023
+            112369 -127023
+            128305 -111087
+            128305 -57555
+            100000 -29250
+          )
+        )
+        (via Via560 111193 -127023
+          (type protect)
+        )
+      )
+    )
+  )
+)

@@ -1,0 +1,233 @@
+(session "Netless-copper-garland-4layer"
+  (base_design "Netless-copper-garland-4layer")
+  (placement
+    (resolution um 10)
+    (component "TestPoint_Pad_1.5x1.5mm"
+      (place TP10a 50000 -370000 front 0)
+      (place TP10b 650000 -370000 front 0)
+      (place TP13a 50000 -470000 front 0)
+      (place TP13b 650000 -470000 front 0)
+      (place TP14b 650000 -570000 front 0)
+      (place TP1a 50000 -70000 front 0)
+      (place TP1b 650000 -70000 front 0)
+      (place TP2a 50000 -170000 front 0)
+      (place TP2b 650000 -170000 front 0)
+    )
+    (component ""
+      (place NL1 350000 -70000 front 0)
+    )
+    (component "TestPoint_Pad_1.5x1.5mm::1"
+      (place TP14a 50000 -570000 front 0)
+    )
+    (component ::1
+      (place NL2 350000 -170000 front 0)
+    )
+    (component "TestPoint_Pad_1.5x1.5mm::2"
+      (place TP7a 50000 -270000 back 0)
+      (place TP7b 650000 -270000 back 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "10.0.8-10.0.8~ubuntu24.04.1")
+    )
+    (library_out 
+      (padstack "Via[0-3]_600:300_um"
+        (shape
+          (circle F.Cu 6000 0 0)
+        )
+        (shape
+          (circle In1.Cu 6000 0 0)
+        )
+        (shape
+          (circle In2.Cu 6000 0 0)
+        )
+        (shape
+          (circle B.Cu 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net N2
+        (wire
+          (path In2.Cu 2000
+            657125 -159497
+            71020 -159497
+            60517 -170000
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            50000 -170000
+            60517 -170000
+          )
+        )
+        (via "Via[0-3]_600:300_um" 60517 -170000
+        )
+        (via "Via[0-3]_600:300_um" 657125 -159497
+        )
+        (wire
+          (path F.Cu 2000
+            650000 -170000
+            657125 -162875
+            657125 -159497
+          )
+        )
+      )
+      (net N1
+        (wire
+          (path In1.Cu 2000
+            660632 -70000
+            639376 -70000
+          )
+        )
+        (wire
+          (path In2.Cu 2000
+            60517 -70000
+            639376 -70000
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            650000 -70000
+            660632 -70000
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            50000 -70000
+            60517 -70000
+          )
+        )
+        (via "Via[0-3]_600:300_um" 60517 -70000
+        )
+        (via "Via[0-3]_600:300_um" 639376 -70000
+        )
+        (via "Via[0-3]_600:300_um" 660632 -70000
+        )
+      )
+      (net N10
+        (wire
+          (path F.Cu 2000
+            650000 -370000
+            639414 -370000
+          )
+        )
+        (wire
+          (path In2.Cu 2000
+            60517 -370000
+            639414 -370000
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            50000 -370000
+            60517 -370000
+          )
+        )
+        (via "Via[0-3]_600:300_um" 60517 -370000
+        )
+        (via "Via[0-3]_600:300_um" 639414 -370000
+        )
+      )
+      (net N14
+        (wire
+          (path F.Cu 2000
+            650000 -570000
+            639285 -570000
+          )
+        )
+        (wire
+          (path In2.Cu 2000
+            60517 -570000
+            639285 -570000
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            50000 -570000
+            60517 -570000
+          )
+        )
+        (via "Via[0-3]_600:300_um" 60517 -570000
+        )
+        (via "Via[0-3]_600:300_um" 639285 -570000
+        )
+      )
+      (net N13
+        (wire
+          (path F.Cu 2000
+            650000 -459483
+            649682 -459483
+          )
+        )
+        (wire
+          (path In1.Cu 2000
+            639165 -470000
+            649682 -459483
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            650000 -470000
+            650000 -459483
+          )
+        )
+        (wire
+          (path In2.Cu 2000
+            60517 -470000
+            639165 -470000
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            50000 -470000
+            60517 -470000
+          )
+        )
+        (via "Via[0-3]_600:300_um" 60517 -470000
+        )
+        (via "Via[0-3]_600:300_um" 639165 -470000
+        )
+        (via "Via[0-3]_600:300_um" 649682 -459483
+        )
+      )
+      (net N7
+        (wire
+          (path In2.Cu 2000
+            60517 -276045
+            633438 -276045
+            650000 -259483
+          )
+        )
+        (wire
+          (path B.Cu 2000
+            650000 -270000
+            650000 -259483
+          )
+        )
+        (wire
+          (path B.Cu 2000
+            60517 -276045
+            60517 -270000
+          )
+        )
+        (wire
+          (path B.Cu 2000
+            50000 -270000
+            60517 -270000
+          )
+        )
+        (via "Via[0-3]_600:300_um" 60517 -276045
+        )
+        (via "Via[0-3]_600:300_um" 650000 -259483
+        )
+      )
+    )
+  )
+)

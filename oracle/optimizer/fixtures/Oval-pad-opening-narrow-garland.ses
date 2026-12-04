@@ -1,0 +1,33 @@
+(session "Oval-pad-opening-narrow-garland"
+  (base_design "Oval-pad-opening-narrow-garland")
+  (placement
+    (resolution um 10)
+    (component OVAL
+      (place O1 0 0 front 0)
+      (place O2 23040 19400 front 0)
+    )
+    (component SMD
+      (place P1 -45000 9700 front 0)
+      (place P2 68040 9700 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad hand)
+      (host_version "1")
+    )
+    (library_out 
+      (padstack "Via[0-0]_600:300_um"
+        (shape
+          (circle Top 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+    )
+  )
+)

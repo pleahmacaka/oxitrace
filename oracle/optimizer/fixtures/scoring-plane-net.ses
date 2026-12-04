@@ -1,0 +1,40 @@
+(session "scoring-plane-net"
+  (base_design "scoring-plane-net")
+  (placement
+    (resolution um 10)
+    (component "PAD_F"
+      (place U1 30000 30000 front 0)
+      (place U2 70000 70000 front 0)
+      (place U3 120000 50000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+    )
+    (library_out 
+      (padstack "Via[0-1]_800:400_um"
+        (shape
+          (circle F.Cu 8000 0 0)
+        )
+        (shape
+          (circle B.Cu 8000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net GND
+        (wire
+          (path F.Cu 2500
+            83038 43038
+            113038 43038
+            120000 50000
+          )
+        )
+      )
+    )
+  )
+)

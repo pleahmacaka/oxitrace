@@ -1,0 +1,154 @@
+(session "Plane-fork-vias"
+  (base_design "Plane-fork-vias")
+  (placement
+    (resolution um 10)
+    (component SMD
+      (place A0 15000 15000 front 0)
+      (place A1 15000 45000 front 0)
+      (place A2 15000 75000 front 0)
+      (place A3 15000 105000 front 0)
+      (place B0 145000 15000 front 0)
+      (place B1 145000 45000 front 0)
+      (place B2 145000 75000 front 0)
+      (place B3 145000 105000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad hand)
+      (host_version "1")
+    )
+    (library_out 
+      (padstack "Via[0-3]_600:300_um"
+        (shape
+          (circle Top 6000 0 0)
+        )
+        (shape
+          (circle In1 6000 0 0)
+        )
+        (shape
+          (circle In2 6000 0 0)
+        )
+        (shape
+          (circle Bottom 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net GND
+        (wire
+          (path Top 2000
+            120000 105000
+            145000 105000
+          )
+          (type protect)
+        )
+        (via "Via[0-3]_600:300_um" 120000 105000
+          (type protect)
+        )
+        (wire
+          (path In2 2000
+            40000 105000
+            120000 105000
+          )
+          (type protect)
+        )
+        (via "Via[0-3]_600:300_um" 40000 105000
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            15000 105000
+            40000 105000
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            120000 75000
+            145000 75000
+          )
+          (type protect)
+        )
+        (via "Via[0-3]_600:300_um" 120000 75000
+          (type protect)
+        )
+        (wire
+          (path In2 2000
+            40000 75000
+            120000 75000
+          )
+          (type protect)
+        )
+        (via "Via[0-3]_600:300_um" 40000 75000
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            15000 75000
+            40000 75000
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            120000 45000
+            145000 45000
+          )
+          (type protect)
+        )
+        (via "Via[0-3]_600:300_um" 120000 45000
+          (type protect)
+        )
+        (wire
+          (path In2 2000
+            40000 45000
+            120000 45000
+          )
+          (type protect)
+        )
+        (via "Via[0-3]_600:300_um" 40000 45000
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            15000 45000
+            40000 45000
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            120000 15000
+            145000 15000
+          )
+          (type protect)
+        )
+        (via "Via[0-3]_600:300_um" 120000 15000
+          (type protect)
+        )
+        (wire
+          (path In2 2000
+            40000 15000
+            120000 15000
+          )
+          (type protect)
+        )
+        (via "Via[0-3]_600:300_um" 40000 15000
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            15000 15000
+            40000 15000
+          )
+          (type protect)
+        )
+      )
+    )
+  )
+)

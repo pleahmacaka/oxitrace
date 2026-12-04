@@ -32,12 +32,13 @@ public class RouteTraceOracle {
   public static void main(String[] args) throws Exception {
     File dsn = new File(args[0]);
     Path out = Path.of(args[1]);
+    boolean optimizer = args.length > 2 && args[2].equals("optimizer");
     String[] cli = {
       "--gui.enabled=false",
       "--api_server.enabled=false",
       "--usage_and_diagnostic_data.disable_analytics=true",
       "--router.max_threads=1",
-      "--router.optimizer.enabled=false",
+      "--router.optimizer.enabled=" + optimizer,
       "--router.fanout.enabled=false",
       "--router.job_timeout=00:30:00"
     };

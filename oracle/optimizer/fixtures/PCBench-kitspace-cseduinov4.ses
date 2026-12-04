@@ -1,0 +1,517 @@
+(session "PCBench-kitspace-cseduinov4"
+  (base_design "PCBench-kitspace-cseduinov4")
+  (placement
+    (resolution um 10)
+    (component "Sockets_DIP:DIP-28__300_ELL"
+      (place IC1 673100 -546100 front 270)
+    )
+    (component Discret:C1
+      (place C3 520700 -673100 front 270)
+      (place C4 520700 -596900 front 90)
+    )
+    (component Discret:C2
+      (place C5 444500 -381000 front 180)
+    )
+    (component "Diodes_ThroughHole:Diode_DO-41_SOD81_Horizontal_RM10"
+      (place D1 673100 -342900 front 180)
+    )
+    (component "Discret:SW_PUSH_SMALL"
+      (place SW1 457200 -520700 front 0)
+    )
+    (component "Crystal_HC50-U_Vertical"
+      (place X1 482600 -622300 front 90)
+    )
+    (component "Pin_Headers:Pin_Header_Straight_1x05"
+      (place "REF**_3" 381000 -596900 front 0)
+      (place "REF**_4" 406400 -596900 front 0)
+    )
+    (component "Pin_Headers:Pin_Header_Straight_1x06"
+      (place P5 381000 -381000 front 0)
+    )
+    (component "Pin_Headers:Pin_Header_Straight_1x08"
+      (place P4 558800 -381000 front 0)
+    )
+    (component "Pin_Headers:Pin_Header_Straight_1x02"
+      (place P1 787400 -304800 front 0)
+    )
+    (component "Pin_Headers:Pin_Header_Straight_1x04"
+      (place P3 558800 -635000 front 0)
+    )
+    (component "Pin_Headers:Pin_Header_Straight_1x14"
+      (place P2 787400 -711200 front 180)
+    )
+    (component "Capacitors_ThroughHole:C_Radial_D6.3_L11.2_P2.5"
+      (place C1 698500 -304800 front 90)
+    )
+    (component "Capacitors_ThroughHole:C_Radial_D6.3_L11.2_P2.5::1"
+      (place C2 609600 -279400 front 270)
+    )
+    (component "LEDs:LED-3MM"
+      (place D2 482600 -711200 front 180)
+    )
+    (component "Resistors_ThroughHole:Resistor_Horizontal_RM10mm"
+      (place R1 444500 -647700 front 90)
+      (place R2 520700 -431800 front 90)
+    )
+    (component Discret:LM78XX
+      (place U1 558800 -304800 front 180)
+    )
+    (component "Mounting_Holes:MountingHole_3mm"
+      (place "REF**_2" 787400 -266700 front 0)
+    )
+    (component "Mounting_Holes:MountingHole_3mm::1"
+      (place REF** 355600 -723900 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "10.0.8-10.0.8~ubuntu24.04.1")
+    )
+    (library_out 
+      (padstack "Via[0-1]_889:635_um"
+        (shape
+          (circle F.Cu 8890 0 0)
+        )
+        (shape
+          (circle B.Cu 8890 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net "Net-(C1-Pad1)"
+        (wire
+          (path B.Cu 5080
+            622300 -342900
+            639932 -342900
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            639932 -342900
+            678032 -304800
+            698500 -304800
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            622300 -342900
+            604668 -342900
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            558800 -330200
+            591968 -330200
+            604668 -342900
+          )
+        )
+      )
+      (net +5V
+        (wire
+          (path F.Cu 5080
+            520700 -482600
+            538838 -464462
+            538838 -296030
+            555468 -279400
+            558800 -279400
+          )
+        )
+        (wire
+          (path F.Cu 5080
+            525462 -533400
+            525462 -541338
+            506077 -560723
+            506077 -700423
+            495300 -711200
+          )
+        )
+        (wire
+          (path F.Cu 5080
+            520700 -482600
+            520700 -528638
+            525462 -533400
+          )
+        )
+        (wire
+          (path F.Cu 5080
+            525462 -533400
+            558800 -533400
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            711200 -584200
+            692133 -584200
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            632331 -542526
+            635000 -539857
+            635000 -533400
+          )
+        )
+        (wire
+          (path B.Cu 3810
+            632950 -543288
+            632331 -542669
+            632331 -542526
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            692133 -584200
+            651221 -543288
+            632950 -543288
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            787400 -584200
+            711200 -584200
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            558800 -533400
+            635000 -533400
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            381000 -457200
+            495300 -457200
+            520700 -482600
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            558800 -279400
+            609600 -279400
+          )
+        )
+      )
+      (net "Net-(C3-Pad1)"
+        (wire
+          (path B.Cu 5080
+            514710 -654410
+            520700 -660400
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            482600 -646709
+            507009 -646709
+            514710 -654410
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            635000 -609600
+            559520 -609600
+            514710 -654410
+          )
+        )
+      )
+      (net "Net-(C4-Pad1)"
+        (wire
+          (path B.Cu 5080
+            635000 -584200
+            546100 -584200
+            520700 -609600
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            482600 -597891
+            502734 -597891
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            502734 -597891
+            514443 -609600
+            520700 -609600
+          )
+        )
+      )
+      (net "Net-(C5-Pad1)"
+        (wire
+          (path F.Cu 5080
+            635000 -381000
+            558800 -381000
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            520700 -381000
+            469900 -381000
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            520700 -381000
+            558800 -381000
+          )
+        )
+        (wire
+          (path F.Cu 5080
+            495300 -495300
+            469900 -469900
+            469900 -381000
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            419100 -495300
+            495300 -495300
+          )
+        )
+      )
+      (net "Net-(C5-Pad2)"
+        (wire
+          (path B.Cu 5080
+            381000 -381000
+            419100 -381000
+          )
+        )
+      )
+      (net "Net-(D1-Pad1)"
+        (wire
+          (path B.Cu 5080
+            787400 -304800
+            762000 -304800
+            723900 -342900
+          )
+        )
+      )
+      (net "Net-(IC1-Pad2)"
+        (wire
+          (path F.Cu 5080
+            558800 -406400
+            635000 -406400
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            381000 -431800
+            533400 -431800
+            558800 -406400
+          )
+        )
+      )
+      (net "Net-(IC1-Pad3)"
+        (wire
+          (path B.Cu 5080
+            605522.500000000000000000000000 -402874.500000000000000000000000
+            624560 -421912
+            631711 -421912
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            381000 -406400
+            414463 -406400
+            457852 -363011
+            570977 -363011
+            601521 -393555
+            601521 -398873
+            605522.500000000000000000000000 -402874.500000000000000000000000
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            576597 -431800
+            605522.500000000000000000000000 -402874.500000000000000000000000
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            558800 -431800
+            576597 -431800
+          )
+        )
+        (wire
+          (path B.Cu 5080
+            632330 -422674
+            635000 -425344
+            635000 -431800
+          )
+        )
+        (wire
+          (path B.Cu 3810
+            631711 -421912
+            632330 -422531
+            632330 -422674
+          )
+        )
+      )
+      (net "Net-(IC1-Pad4)"
+        (wire
+          (path B.Cu 5080
+            558800 -457200
+            635000 -457200
+          )
+        )
+      )
+      (net "Net-(IC1-Pad5)"
+        (wire
+          (path B.Cu 5080
+            558800 -482600
+            635000 -482600
+          )
+        )
+      )
+      (net "Net-(IC1-Pad6)"
+        (wire
+          (path B.Cu 5080
+            558800 -508000
+            635000 -508000
+          )
+        )
+      )
+      (net "Net-(IC1-Pad11)"
+        (wire
+          (path B.Cu 5080
+            558800 -635000
+            635000 -635000
+          )
+        )
+      )
+      (net "Net-(IC1-Pad12)"
+        (wire
+          (path B.Cu 5080
+            558800 -660400
+            635000 -660400
+          )
+        )
+      )
+      (net "Net-(IC1-Pad13)"
+        (wire
+          (path B.Cu 5080
+            558800 -685800
+            635000 -685800
+          )
+        )
+      )
+      (net "Net-(IC1-Pad14)"
+        (wire
+          (path B.Cu 5080
+            558800 -711200
+            635000 -711200
+          )
+        )
+      )
+      (net "Net-(IC1-Pad15)"
+        (wire
+          (path B.Cu 5080
+            787400 -711200
+            711200 -711200
+          )
+        )
+      )
+      (net "Net-(IC1-Pad16)"
+        (wire
+          (path B.Cu 5080
+            787400 -685800
+            711200 -685800
+          )
+        )
+      )
+      (net "Net-(IC1-Pad17)"
+        (wire
+          (path B.Cu 5080
+            787400 -660400
+            711200 -660400
+          )
+        )
+      )
+      (net "Net-(IC1-Pad18)"
+        (wire
+          (path B.Cu 5080
+            787400 -635000
+            711200 -635000
+          )
+        )
+      )
+      (net "Net-(IC1-Pad19)"
+        (wire
+          (path B.Cu 5080
+            787400 -609600
+            711200 -609600
+          )
+        )
+      )
+      (net "Net-(IC1-Pad21)"
+        (wire
+          (path B.Cu 5080
+            787400 -558800
+            711200 -558800
+          )
+        )
+      )
+      (net "Net-(IC1-Pad23)"
+        (wire
+          (path B.Cu 5080
+            787400 -508000
+            711200 -508000
+          )
+        )
+      )
+      (net "Net-(IC1-Pad24)"
+        (wire
+          (path B.Cu 5080
+            787400 -482600
+            711200 -482600
+          )
+        )
+      )
+      (net "Net-(IC1-Pad25)"
+        (wire
+          (path B.Cu 5080
+            787400 -457200
+            711200 -457200
+          )
+        )
+      )
+      (net "Net-(IC1-Pad26)"
+        (wire
+          (path B.Cu 5080
+            787400 -431800
+            711200 -431800
+          )
+        )
+      )
+      (net "Net-(IC1-Pad27)"
+        (wire
+          (path B.Cu 5080
+            787400 -406400
+            711200 -406400
+          )
+        )
+      )
+      (net "Net-(IC1-Pad28)"
+        (wire
+          (path B.Cu 5080
+            787400 -381000
+            711200 -381000
+          )
+        )
+      )
+      (net "Net-(D2-Pad2)"
+        (wire
+          (path B.Cu 5080
+            444500 -698500
+            457200 -698500
+            469900 -711200
+          )
+        )
+      )
+    )
+  )
+)

@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use super::{AUTOROUTE_ONLY, HEAP, Result, build_jar, java, workspace_root};
+use super::{AUTOROUTE_ONLY, HEAP, OPTIMIZER_ONLY, Result, build_jar, java, workspace_root};
 
 const CONTEXT: usize = 6;
 
@@ -37,7 +37,12 @@ fn show(label: &str, lines: &[String], from: usize, to: usize) {
     }
 }
 
-pub fn route_trace(board: &str) -> Result<()> {
+pub fn route_trace(board: &str, optimizer: bool) -> Result<()> {
+    let (flags, java_mode) = if optimizer {
+        (OPTIMIZER_ONLY, "optimizer")
+    } else {
+        (AUTOROUTE_ONLY, "autoroute")
+    };
     let root = workspace_root()?;
     let vendor = root.join("vendor/freerouting");
     let dsn = vendor.join(board);
@@ -68,7 +73,7 @@ pub fn route_trace(board: &str) -> Result<()> {
         .arg(&dsn)
         .arg("-do")
         .arg(out.join("rust.ses"))
-        .args(AUTOROUTE_ONLY)
+        .args(flags)
         .arg("--deterministic")
         .arg("--trace-events")
         .arg(&rust_trace),
@@ -83,6 +88,7 @@ pub fn route_trace(board: &str) -> Result<()> {
             .arg(root.join("xtask/java/RouteTraceOracle.java"))
             .arg(&dsn)
             .arg(&java_trace)
+            .arg(java_mode)
             .current_dir(&vendor),
         "RouteTraceOracle",
     )?;

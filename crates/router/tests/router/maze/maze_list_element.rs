@@ -1,18 +1,13 @@
-use std::collections::BTreeSet;
-
 use oxitrace_geometry::{FloatLine, FloatPoint};
 use oxitrace_router::expansion::{DoorId, ExpandableObject};
+use oxitrace_router::java_tree_set::JavaTreeSet;
 use oxitrace_router::maze::{Adjustment, MazeListElement};
 
-fn element(
-    sorting_value: f64,
-    expansion_value: f64,
-    door_id: i32,
-    section: usize,
-) -> MazeListElement {
-    MazeListElement {
+type Keyed = (i32, MazeListElement);
+
+fn element(sorting_value: f64, expansion_value: f64, door_id: i32, section: usize) -> Keyed {
+    let element = MazeListElement {
         door: ExpandableObject::Door(DoorId::default()),
-        door_id,
         section_no_of_door: section,
         backtrack_door: None,
         section_no_of_backtrack_door: 0,
@@ -27,16 +22,18 @@ fn element(
         adjustment: Adjustment::None,
         already_checked: false,
         ripup_cost: 0,
-    }
+    };
+
+    (door_id, element)
 }
 
-fn key(e: &MazeListElement) -> (i32, usize) {
-    (e.door_id, e.section_no_of_door)
+fn insert(list: &mut JavaTreeSet<Keyed>, keyed: Keyed) -> bool {
+    list.insert(keyed, |a, b| a.1.compare_to(&b.1, a.0, b.0) as i32)
 }
 
 #[test]
 fn pops_in_java_tree_set_order() {
-    let mut list = BTreeSet::new();
+    let mut list = JavaTreeSet::new();
 
     for e in [
         element(5.0, 1.0, 3, 0),
@@ -45,11 +42,11 @@ fn pops_in_java_tree_set_order() {
         element(5.0, 1.0, 2, 4),
         element(5.0, 1.0, 2, 1),
     ] {
-        list.insert(e);
+        insert(&mut list, e);
     }
 
     let order: Vec<_> = std::iter::from_fn(|| list.pop_first())
-        .map(|e| key(&e))
+        .map(|(id, e)| (id, e.section_no_of_door))
         .collect();
 
     assert_eq!(order, vec![(7, 1), (9, 0), (2, 1), (2, 4), (3, 0)]);
@@ -57,11 +54,11 @@ fn pops_in_java_tree_set_order() {
 
 #[test]
 fn equal_element_is_rejected_like_tree_set_add() {
-    let mut list = BTreeSet::new();
+    let mut list = JavaTreeSet::new();
     let mut later = element(1.0, 1.0, 4, 2);
-    later.ripup_cost = 99;
+    later.1.ripup_cost = 99;
 
-    assert!(list.insert(element(1.0, 1.0, 4, 2)));
-    assert!(!list.insert(later));
-    assert_eq!(list.first().map(|e| e.ripup_cost), Some(0));
+    assert!(insert(&mut list, element(1.0, 1.0, 4, 2)));
+    assert!(!insert(&mut list, later));
+    assert_eq!(list.pop_first().map(|(_, e)| e.ripup_cost), Some(0));
 }

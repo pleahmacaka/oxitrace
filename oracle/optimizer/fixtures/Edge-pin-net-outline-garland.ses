@@ -1,0 +1,85 @@
+(session "Edge-pin-net-outline-garland"
+  (base_design "Edge-pin-net-outline-garland")
+  (placement
+    (resolution um 10)
+    (component SMD
+      (place A 50000 170000 front 0)
+      (place B 250000 170000 front 0)
+      (place C 50000 130000 front 0)
+      (place D 250000 130000 front 0)
+    )
+    (component FINGER
+      (place E 50000 194000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad hand)
+      (host_version "1")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle Top 6000 0 0)
+        )
+        (shape
+          (circle Bottom 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net EDGE
+        (wire
+          (path Top 2000
+            50000 170000
+            58017 170000
+          )
+        )
+        (wire
+          (path Top 2000
+            250000 170000
+            250000 161983
+          )
+        )
+        (wire
+          (path Top 2000
+            250000 161983
+            235965 147948
+            235965 123763
+            170841 58639
+            129404 58639
+            58017 130026
+            58017 170000
+          )
+        )
+        (wire
+          (path Top 2000
+            50000 194000
+            50000 170000
+          )
+        )
+      )
+      (net CTRL
+        (wire
+          (path Top 2000
+            250000 130000
+            241983 130000
+          )
+        )
+        (wire
+          (path Top 2000
+            241983 130000
+            241983 123987
+            172404 54408
+            125592 54408
+            50000 130000
+          )
+        )
+      )
+    )
+  )
+)

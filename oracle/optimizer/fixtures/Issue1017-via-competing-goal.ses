@@ -1,0 +1,58 @@
+(session "Issue1017-via-competing-goal"
+  (base_design "Issue1017-via-competing-goal")
+  (placement
+    (resolution um 10)
+    (component PAD
+      (place DEST 150000 50000 back 0)
+      (place SOURCE 50000 50000 front 0)
+      (place V1 100000 5000 back 0)
+      (place V2 100000 95000 back 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+    )
+    (library_out 
+      (padstack VIA
+        (shape
+          (circle F.Cu 5600 0 0)
+        )
+        (shape
+          (circle B.Cu 5600 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net ROUTE
+        (wire
+          (path B.Cu 1500
+            113500 62750
+            137250 62750
+            150000 50000
+          )
+        )
+        (via VIA 113500 62750
+        )
+        (wire
+          (path F.Cu 1500
+            50000 50000
+            62750 62750
+            113500 62750
+          )
+        )
+      )
+      (net VICTIM
+        (wire
+          (path B.Cu 1500
+            100000 5000
+            100000 95000
+          )
+        )
+      )
+    )
+  )
+)

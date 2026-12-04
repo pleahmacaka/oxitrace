@@ -1,0 +1,32 @@
+(session "Plane-floating-fragment-2layer"
+  (base_design "Plane-floating-fragment-2layer")
+  (placement
+    (resolution um 10)
+    (component "PinHeader_1x01_P2.54mm_Vertical"
+      (place J1 80000 -125000 front 0)
+      (place J2 120000 -125000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "10.0.8-10.0.8~ubuntu24.04.1")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle F.Cu 6000 0 0)
+        )
+        (shape
+          (circle B.Cu 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+    )
+  )
+)
