@@ -1,0 +1,4 @@
+[submodule "vendor/freerouting"]
+	path = vendor/freerouting
+	url = https://github.com/freerouting/freerouting
+	shallow = true
