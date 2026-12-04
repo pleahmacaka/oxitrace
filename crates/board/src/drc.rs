@@ -150,7 +150,15 @@ impl Item {
     }
 
     pub fn clearance_violations(&self, board: &BasicBoard) -> Vec<ClearanceViolation> {
-        let mut result = with_drc_tree(board, |tree| self.raw_clearance_violations(board, tree));
+        with_drc_tree(board, |tree| self.clearance_violations_in(board, tree))
+    }
+
+    pub fn clearance_violations_in(
+        &self,
+        board: &BasicBoard,
+        drc_tree: &ShapeSearchTree,
+    ) -> Vec<ClearanceViolation> {
+        let mut result = self.raw_clearance_violations(board, drc_tree);
 
         if self.is_via() {
             self.add_hole_to_hole_violations(board, &mut result);
@@ -184,6 +192,7 @@ impl Item {
                 layer,
                 self.clearance_class as i32,
                 exact_this.clone(),
+                &|other| other.id != self.id && other.is_obstacle(self, board),
             );
 
             for entry in entries {
@@ -587,7 +596,7 @@ fn clearance_between_two_shapes(
     low
 }
 
-fn with_drc_tree<R>(board: &BasicBoard, f: impl FnOnce(&ShapeSearchTree) -> R) -> R {
+pub fn with_drc_tree<R>(board: &BasicBoard, f: impl FnOnce(&ShapeSearchTree) -> R) -> R {
     if let Some(tree) = board
         .search_tree_manager
         .trees()
@@ -608,11 +617,18 @@ fn with_drc_tree<R>(board: &BasicBoard, f: impl FnOnce(&ShapeSearchTree) -> R) -
 }
 
 pub fn all_clearance_violations(board: &BasicBoard) -> Vec<ClearanceViolation> {
+    with_drc_tree(board, |tree| all_clearance_violations_in(board, tree))
+}
+
+fn all_clearance_violations_in(
+    board: &BasicBoard,
+    drc_tree: &ShapeSearchTree,
+) -> Vec<ClearanceViolation> {
     let mut result = Vec::new();
     let mut seen: HashSet<(i32, i32, i32, bool)> = HashSet::new();
 
     for item in board.items() {
-        for violation in item.clearance_violations(board) {
+        for violation in item.clearance_violations_in(board, drc_tree) {
             let id1 = violation.first_item.id;
             let id2 = violation.second_item.id;
 

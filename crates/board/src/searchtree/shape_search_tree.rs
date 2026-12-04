@@ -989,9 +989,9 @@ impl ShapeSearchTree {
             board,
             shape,
             layer,
-            ignore_net_nos,
             clearance_class,
             exact_shape.and_then(|s| ExactCopper::of(s, 0.0)),
+            &|item| ignore_net_nos.iter().all(|&n| item.is_obstacle_for_net(n)),
             &mut result,
         );
 
@@ -1005,11 +1005,15 @@ impl ShapeSearchTree {
         layer: i32,
         clearance_class: i32,
         exact_query: Option<ExactCopper>,
+        keep: &dyn Fn(&Item) -> bool,
     ) -> Vec<TreeEntry> {
         if self.is_clearance_compensation_used()
             && clearance_class == self.compensated_clearance_class
         {
-            return self.overlapping_tree_entries(board, shape, layer, &[]);
+            let mut entries = self.overlapping_tree_entries(board, shape, layer, &[]);
+            entries.retain(|e| keep(&e.item));
+
+            return entries;
         }
 
         let mut result = Vec::new();
@@ -1017,9 +1021,9 @@ impl ShapeSearchTree {
             board,
             shape,
             layer,
-            &[],
             clearance_class,
             exact_query,
+            keep,
             &mut result,
         );
 
@@ -1031,9 +1035,9 @@ impl ShapeSearchTree {
         board: &BasicBoard,
         shape: &TileShape,
         layer: i32,
-        ignore_net_nos: &[i32],
         clearance_class: i32,
         exact_query: Option<ExactCopper>,
+        keep: &dyn Fn(&Item) -> bool,
         result: &mut Vec<TreeEntry>,
     ) {
         if layer < 0 {
@@ -1042,9 +1046,9 @@ impl ShapeSearchTree {
                     board,
                     shape,
                     current_layer,
-                    ignore_net_nos,
                     clearance_class,
                     exact_query.clone(),
+                    keep,
                     result,
                 );
             }
@@ -1078,7 +1082,7 @@ impl ShapeSearchTree {
                 continue;
             }
 
-            if ignore_net_nos.iter().any(|&n| !item.is_obstacle_for_net(n)) {
+            if !keep(item) {
                 continue;
             }
 
