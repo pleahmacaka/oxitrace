@@ -8,9 +8,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod compare;
+mod package_kicad;
+mod quality;
 mod route_trace;
 
 use compare::compare;
+use package_kicad::package_kicad;
+use quality::quality;
 use route_trace::route_trace;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -21,7 +25,9 @@ const USAGE: &str =
        cargo xtask board-oracle
        cargo xtask ses-oracle
        cargo xtask compare [--jobs N] [path-filter]
-       cargo xtask route-trace [--optimizer] BOARD";
+       cargo xtask quality [--jobs N] [path-filter]
+       cargo xtask route-trace [--optimizer|--fanout|--full] BOARD
+       cargo xtask package-kicad-plugin";
 const BOARD_DIRS: [&str; 2] = ["fixtures", "examples"];
 const JOB_TIMEOUT: &str = "00:30:00";
 const KILL_AFTER: Duration = Duration::from_secs(31 * 60);
@@ -101,9 +107,15 @@ fn main() -> ExitCode {
         Some((command, rest)) if command == "compare" => {
             parse_options(rest).and_then(|o| compare(&o))
         }
-        Some((command, [board])) if command == "route-trace" => route_trace(board, false),
-        Some((command, [flag, board])) if command == "route-trace" && flag == "--optimizer" => {
-            route_trace(board, true)
+        Some((command, rest)) if command == "quality" => {
+            parse_options(rest).and_then(|o| quality(&o))
+        }
+        Some((command, [board])) if command == "route-trace" => route_trace(board, "autoroute"),
+        Some((command, [flag, board])) if command == "route-trace" && flag.starts_with("--") => {
+            route_trace(board, &flag[2..])
+        }
+        Some((command, [])) if command == "package-kicad-plugin" => {
+            workspace_root().and_then(|root| package_kicad(&root))
         }
         _ => Err(USAGE.into()),
     };
@@ -366,6 +378,7 @@ fn route(paths: &Paths, board: &Path) -> Result<Option<ExitStatus>> {
 
     let log = File::create(&log_path)?;
 
+    let started = Instant::now();
     let child = Command::new(&paths.java)
         .arg(HEAP)
         .arg("-jar")
@@ -391,6 +404,7 @@ fn route(paths: &Paths, board: &Path) -> Result<Option<ExitStatus>> {
         .spawn()?;
 
     let status = wait_or_kill(child)?;
+    record_wall_seconds(&manifest, started.elapsed().as_secs_f64())?;
 
     if let Some(status) = status
         && !ses.exists()
@@ -510,4 +524,15 @@ fn prefixed(prefix: &str, path: &Path) -> OsString {
 
 fn slash_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
+}
+
+fn record_wall_seconds(manifest: &Path, seconds: f64) -> Result<()> {
+    let Ok(text) = fs::read_to_string(manifest) else {
+        return Ok(());
+    };
+    let mut json: serde_json::Value = serde_json::from_str(&text)?;
+    json["wall_seconds"] = serde_json::json!(seconds);
+    fs::write(manifest, serde_json::to_string_pretty(&json)?)?;
+
+    Ok(())
 }

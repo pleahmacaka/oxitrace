@@ -23,7 +23,7 @@ struct Row {
     note: String,
 }
 
-fn read_json(path: &Path) -> Option<Value> {
+pub(crate) fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
 }
 
@@ -31,7 +31,12 @@ fn open_connections(manifest: &Value) -> Option<i64> {
     manifest["board_statistics"]["connections"]["incomplete_count"].as_i64()
 }
 
-fn collect_manifests(dir: &Path, root: &Path, filter: &str, out: &mut Vec<PathBuf>) -> Result<()> {
+pub(crate) fn collect_manifests(
+    dir: &Path,
+    root: &Path,
+    filter: &str,
+    out: &mut Vec<PathBuf>,
+) -> Result<()> {
     let mut entries: Vec<PathBuf> = fs::read_dir(dir)?
         .map(|e| e.map(|e| e.path()))
         .collect::<std::io::Result<_>>()?;

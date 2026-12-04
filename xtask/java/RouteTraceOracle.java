@@ -32,14 +32,16 @@ public class RouteTraceOracle {
   public static void main(String[] args) throws Exception {
     File dsn = new File(args[0]);
     Path out = Path.of(args[1]);
-    boolean optimizer = args.length > 2 && args[2].equals("optimizer");
+    String mode = args.length > 2 ? args[2] : "autoroute";
+    boolean optimizer = mode.equals("optimizer") || mode.equals("full");
+    boolean fanout = mode.equals("fanout") || mode.equals("full");
     String[] cli = {
       "--gui.enabled=false",
       "--api_server.enabled=false",
       "--usage_and_diagnostic_data.disable_analytics=true",
       "--router.max_threads=1",
       "--router.optimizer.enabled=" + optimizer,
-      "--router.fanout.enabled=false",
+      "--router.fanout.enabled=" + fanout,
       "--router.job_timeout=00:30:00"
     };
 

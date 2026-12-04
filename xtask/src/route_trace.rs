@@ -4,6 +4,15 @@ use std::process::{Command, Stdio};
 
 use super::{AUTOROUTE_ONLY, HEAP, OPTIMIZER_ONLY, Result, build_jar, java, workspace_root};
 
+const FANOUT_ONLY: &[&str] = &[
+    "--router.optimizer.enabled=false",
+    "--router.fanout.enabled=true",
+];
+const FULL: &[&str] = &[
+    "--router.optimizer.enabled=true",
+    "--router.fanout.enabled=true",
+];
+
 const CONTEXT: usize = 6;
 
 fn read_lines(path: &Path) -> Result<Vec<String>> {
@@ -37,11 +46,13 @@ fn show(label: &str, lines: &[String], from: usize, to: usize) {
     }
 }
 
-pub fn route_trace(board: &str, optimizer: bool) -> Result<()> {
-    let (flags, java_mode) = if optimizer {
-        (OPTIMIZER_ONLY, "optimizer")
-    } else {
-        (AUTOROUTE_ONLY, "autoroute")
+pub fn route_trace(board: &str, mode: &str) -> Result<()> {
+    let flags = match mode {
+        "autoroute" => AUTOROUTE_ONLY,
+        "optimizer" => OPTIMIZER_ONLY,
+        "fanout" => FANOUT_ONLY,
+        "full" => FULL,
+        _ => return Err(format!("unknown route-trace mode {mode}").into()),
     };
     let root = workspace_root()?;
     let vendor = root.join("vendor/freerouting");
@@ -88,7 +99,7 @@ pub fn route_trace(board: &str, optimizer: bool) -> Result<()> {
             .arg(root.join("xtask/java/RouteTraceOracle.java"))
             .arg(&dsn)
             .arg(&java_trace)
-            .arg(java_mode)
+            .arg(mode)
             .current_dir(&vendor),
         "RouteTraceOracle",
     )?;
