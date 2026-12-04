@@ -123,7 +123,7 @@ fn calculate_from_side(
             ),
         };
 
-        if room_shape.contains_float(check_point) {
+        if room_shape.contains_float_tolerance(check_point, 0.0) {
             let from_side_index = if is_90_degree { i } else { 2 * i };
 
             return Some(ShapeEntrySide::new(
@@ -149,7 +149,7 @@ fn calculate_from_side(
         };
         let check_point = FloatPoint::new(via_location.x + dx * dist, via_location.y + dy * dist);
 
-        if room_shape.contains_float(check_point) {
+        if room_shape.contains_float_tolerance(check_point, 0.0) {
             return Some(ShapeEntrySide::new(
                 2 * i + 1,
                 FloatPoint::new(
@@ -194,7 +194,7 @@ pub fn check_layer(
     let Some(from_side) = calculate_from_side(
         check.location.to_float(),
         &tile_shape,
-        check.room_shape,
+        &TileShape::Simplex(check.room_shape.to_simplex()),
         check_radius,
         is_90_degree,
     ) else {

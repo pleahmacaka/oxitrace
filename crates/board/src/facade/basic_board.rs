@@ -332,6 +332,20 @@ impl BasicBoard {
         self.insert_all_into_tree(0);
     }
 
+    pub fn deep_copy(&self) -> BasicBoard {
+        let mut copy = self.clone();
+        copy.changed_area = None;
+        copy.shove_failing_obstacle = None;
+        copy.shove_failing_layer = -1;
+        copy.autoroute_hook = None;
+        copy.normalize_suppressed_net_nos.clear();
+        // the original rebuilds the search tree from the item list on every copy; query order follows it
+        copy.search_tree_manager = SearchTreeManager::default();
+        copy.insert_all_into_tree(0);
+
+        copy
+    }
+
     pub fn autoroute_tree(&mut self, clearance_class: i32) -> usize {
         if let Some(index) = self
             .search_tree_manager
