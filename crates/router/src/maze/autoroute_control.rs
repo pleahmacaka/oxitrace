@@ -2,18 +2,13 @@
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::ItemKind;
+pub use oxitrace_board::optimize::ExpansionCostFactor;
 use oxitrace_board::structure::Unit;
 use oxitrace_geometry::Point;
 
 use super::autoroute_engine::TRACE_WIDTH_TOLERANCE;
 use crate::connectable::is_connectable;
 use crate::settings::RouterSettings;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ExpansionCostFactor {
-    pub horizontal: f64,
-    pub vertical: f64,
-}
 
 #[derive(Clone, Debug)]
 pub struct ViaCost {

@@ -189,6 +189,10 @@ impl AutorouteEngine {
         room
     }
 
+    pub fn open_incomplete_rooms(&mut self) {
+        self.incomplete_rooms.get_or_insert_with(Vec::new);
+    }
+
     pub fn first_incomplete_expansion_room(&self) -> Option<RoomId> {
         self.incomplete_rooms.as_ref()?.first().copied()
     }

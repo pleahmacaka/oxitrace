@@ -1,8 +1,13 @@
+pub mod autoroute_attempt_result;
+pub mod budget;
 pub mod connectable;
 pub mod drill;
 pub mod expansion;
+pub mod failure_reason;
 pub mod item_autoroute_info;
+pub mod item_route_result;
 pub mod java_tree_set;
 pub mod maze;
+pub mod path;
 pub mod searchtree;
 pub mod settings;

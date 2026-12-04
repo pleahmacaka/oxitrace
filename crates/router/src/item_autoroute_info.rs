@@ -1,15 +1,21 @@
 // ported from: autoroute/ItemAutorouteInfo.java
 
+use std::rc::Rc;
+
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_geometry::{IntBox, TileShape};
 
+use crate::drill::DrillId;
 use crate::expansion::{ExpansionRoom, RoomId, RoomKind};
 use crate::maze::AutorouteEngine;
+use crate::path::connection::Connection;
 
 #[derive(Clone, Debug, Default)]
 pub struct ItemAutorouteInfo {
     pub start_info: bool,
     pub destination_info: bool,
+    pub drill: Option<DrillId>,
+    pub precalculated_connection: Option<Rc<Connection>>,
     expansion_rooms: Option<Vec<Option<RoomId>>>,
 }
 
