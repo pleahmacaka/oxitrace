@@ -4,16 +4,16 @@ use std::cmp::Reverse;
 use std::rc::Rc;
 
 use oxitrace_geometry::{
-    Area, IntBox, IntPoint, Point, Polyline, PolylineShape, TileShape, Vector,
+    Area, IntBox, IntPoint, Point, Polyline, PolylineShape, PolylineShapeOps, TileShape, Vector,
 };
 
 use crate::actions::ItemIdGenerator;
 use crate::datastructures::UndoableObjects;
 use crate::items::{
     ComponentOutline, ConductionArea, Item, ItemKind, ItemSet, ObstacleArea, Pin,
-    StopConnectionOption, Via,
+    StopConnectionOption, Via, insert_into,
 };
-use crate::library::{BoardLibrary, Packages, Padstacks};
+use crate::library::BoardLibrary;
 use crate::rules::BoardRules;
 use crate::searchtree::{SearchTreeManager, ShapeSearchTree};
 use crate::state::Communication;
@@ -54,11 +54,10 @@ impl BasicBoard {
         rules: BoardRules,
         communication: Communication,
     ) -> BasicBoard {
-        let layer_count = layer_structure.layers.len();
         let mut board = BasicBoard {
             layer_structure,
             rules,
-            library: BoardLibrary::new(Padstacks::new(layer_count), Packages::new()),
+            library: BoardLibrary::new(None, None),
             components: Components::new(),
             communication,
             bounding_box,
@@ -179,6 +178,31 @@ impl BasicBoard {
         }
 
         result
+    }
+
+    pub fn set_fixed_state(&mut self, id: i32, fixed_state: FixedState) {
+        if let Some(item) = self.item_list.get_mut(&Reverse(id)) {
+            Rc::make_mut(item).fixed_state = fixed_state;
+        }
+    }
+
+    pub fn change_clearance_class_index(&mut self, id: i32, index: usize) {
+        if index >= self.rules.clearance_matrix.class_count() {
+            return;
+        }
+
+        let Some(item) = self.item_list.get_mut(&Reverse(id)) else {
+            return;
+        };
+        let item = Rc::make_mut(item);
+        item.clearance_class = index;
+        item.clear_derived_data();
+        self.item_list.note_content_change();
+
+        if self.search_tree_manager.is_clearance_compensation_used() {
+            self.search_tree_manager_remove(id);
+            self.search_tree_manager_insert(id);
+        }
     }
 
     pub(crate) fn search_tree_manager_insert(&mut self, id: i32) {
@@ -448,7 +472,8 @@ impl BasicBoard {
         let (from_layer, to_layer) = self
             .library
             .padstacks
-            .get(padstack_id)
+            .as_ref()
+            .and_then(|p| p.get(padstack_id))
             .map_or((0, -1), |p| (p.from_layer(), p.to_layer()));
 
         for layer in from_layer..=to_layer {
@@ -730,4 +755,193 @@ pub fn java_hash_map_order(keys_in_insertion_order: &[i32]) -> Vec<i32> {
     ordered.sort_unstable();
 
     ordered.into_iter().map(|(_, _, key)| key).collect()
+}
+
+impl BasicBoard {
+    pub fn clearance_value(&self, class1: i32, class2: i32, layer: i32) -> i32 {
+        self.rules
+            .clearance_matrix
+            .value(class1, class2, layer, true)
+    }
+
+    pub fn overlapping_items_with_clearance(
+        &self,
+        shape: &TileShape,
+        layer: i32,
+        ignore_net_nos: &[i32],
+        clearance_class: i32,
+    ) -> ItemSet {
+        let mut result = ItemSet::new();
+
+        for entry in self
+            .search_tree_manager
+            .default_tree()
+            .overlapping_tree_entries_with_clearance(
+                self,
+                shape,
+                layer,
+                ignore_net_nos,
+                clearance_class,
+            )
+        {
+            insert_into(&mut result, &entry.item);
+        }
+
+        result
+    }
+
+    pub fn check_trace_shape(
+        &self,
+        shape: &TileShape,
+        layer: i32,
+        net_numbers: &[i32],
+        clearance_class: i32,
+        contact_pins: Option<&ItemSet>,
+    ) -> bool {
+        if !shape.is_contained_in(&self.bounding_box) {
+            return false;
+        }
+
+        let entries = self
+            .search_tree_manager
+            .default_tree()
+            .overlapping_tree_entries_with_clearance(self, shape, layer, &[], clearance_class);
+
+        for entry in entries {
+            let current_item = &entry.item;
+
+            if let Some(pins) = contact_pins {
+                if pins.contains_key(&current_item.key()) {
+                    continue;
+                }
+
+                if current_item.is_pin() {
+                    return false;
+                }
+            }
+
+            let mut is_obstacle = true;
+
+            if let ItemKind::BoardOutline(outline) = &current_item.kind {
+                is_obstacle =
+                    !outline.exempts_trace(current_item, self, entry.shape_index, net_numbers);
+            } else {
+                for &net in net_numbers {
+                    if !current_item.is_trace_obstacle_at(self, net, entry.shape_index) {
+                        is_obstacle = false;
+                    }
+                }
+            }
+
+            if is_obstacle
+                && current_item.trace().is_some()
+                && let Some(pins) = contact_pins
+            {
+                let mut intersection: Option<TileShape> = None;
+
+                for pin in pins.values() {
+                    if pin.net_count() <= 1 || !pin.shares_net(current_item) {
+                        continue;
+                    }
+
+                    if intersection.is_none() {
+                        let obstacle_trace_shape = self
+                            .search_tree_manager
+                            .default_tree()
+                            .tree_shape(self, current_item, entry.shape_index);
+                        intersection = obstacle_trace_shape.map(|s| shape.intersection(&s));
+                    }
+
+                    let pin_shape = pin.drill_tree_shape_on_layer(self, layer);
+
+                    if let (Some(pin_shape), Some(intersection)) = (pin_shape, &intersection)
+                        && pin_shape.contains_approx(intersection)
+                    {
+                        is_obstacle = false;
+                        break;
+                    }
+                }
+            }
+
+            if is_obstacle {
+                return false;
+            }
+        }
+
+        true
+    }
+
+    pub fn check_polyline_trace(
+        &mut self,
+        polyline: &Polyline,
+        layer: i32,
+        pen_half_width: i32,
+        net_numbers: &[i32],
+        clearance_class: usize,
+    ) -> bool {
+        let tmp_trace = Item {
+            id: self.id_generator.new_id(),
+            net_numbers: net_numbers.to_vec(),
+            clearance_class,
+            fixed_state: FixedState::Unfixed,
+            component_id: 0,
+            kind: ItemKind::PolylineTrace(PolylineTrace {
+                polyline: polyline.clone(),
+                layer,
+                half_width: pen_half_width,
+            }),
+        };
+        let contact_pins = self.touching_pins_at_end_corners(&tmp_trace);
+        let tree = self.search_tree_manager.default_tree();
+
+        for i in 0..tmp_trace.tile_shape_count(self) {
+            let Some(shape) = tree.tree_shape(self, &tmp_trace, i) else {
+                continue;
+            };
+
+            if !self.check_trace_shape(
+                &shape,
+                layer,
+                net_numbers,
+                clearance_class as i32,
+                Some(&contact_pins),
+            ) {
+                return false;
+            }
+        }
+
+        true
+    }
+
+    pub fn touching_pins_at_end_corners(&self, trace_item: &Item) -> ItemSet {
+        let mut result = ItemSet::new();
+        let Some(trace) = trace_item.trace() else {
+            return result;
+        };
+        let compensated_half_width = trace.half_width
+            + self
+                .search_tree_manager
+                .default_tree()
+                .clearance_compensation_value(self, trace_item.clearance_class as i32, trace.layer);
+
+        for end_point in [trace.first_corner(), trace.last_corner()] {
+            let octagon = end_point
+                .surrounding_octagon()
+                .enlarge(f64::from(compensated_half_width));
+            let overlaps = self.overlapping_items_with_clearance(
+                &TileShape::Octagon(octagon),
+                trace.layer,
+                &[],
+                trace_item.clearance_class as i32,
+            );
+
+            for item in overlaps.values() {
+                if item.is_pin() && item.shares_net(trace_item) {
+                    insert_into(&mut result, item);
+                }
+            }
+        }
+
+        result
+    }
 }

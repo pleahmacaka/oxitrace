@@ -312,7 +312,7 @@ impl BoardRules {
         &mut self,
         net_class: usize,
         name: String,
-        padstacks: &Padstacks,
+        padstacks: Option<&Padstacks>,
     ) {
         let mut rule = ViaRule::new(name);
         let default_via_class = self
@@ -329,6 +329,7 @@ impl BoardRules {
                 continue;
             }
 
+            let padstacks = padstacks.expect("via padstacks");
             let padstack = padstacks.get(info.padstack()).expect("via padstack");
             let from = padstack.from_layer();
             let to = padstack.to_layer();
@@ -511,7 +512,7 @@ impl BoardRules {
         self.use_slow_autoroute_algorithm = value;
     }
 
-    pub fn default_via_diameter(&self, padstacks: &Padstacks) -> f64 {
+    pub fn default_via_diameter(&self, padstacks: Option<&Padstacks>) -> f64 {
         let Some(rule) = self.default_via_rule() else {
             return 0.0;
         };
@@ -523,6 +524,7 @@ impl BoardRules {
         }
 
         let padstack = padstacks
+            .expect("via padstacks")
             .get(self.via_infos.get(rule.via(0)).padstack())
             .expect("via padstack");
         let first = padstack

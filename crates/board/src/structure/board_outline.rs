@@ -131,6 +131,53 @@ impl BoardOutline {
             .map_or(0, |s| s[line_index])
     }
 
+    pub fn exempts_piece(
+        &self,
+        item: &Item,
+        board: &BasicBoard,
+        shape_index: usize,
+        net_number: i32,
+    ) -> bool {
+        if net_number <= 0 {
+            return false;
+        }
+
+        let per_layer = self.line_slice_count(item, board);
+        let cache = self.cache.borrow();
+        let (Some(piece_windows), Some(edge_windows)) = (&cache.piece_windows, &cache.edge_windows)
+        else {
+            return false;
+        };
+
+        if per_layer == 0 {
+            return false;
+        }
+
+        let layer = (shape_index / per_layer) as i32;
+        let Some(Some(windows)) = piece_windows.get(shape_index % per_layer) else {
+            return false;
+        };
+
+        windows.iter().any(|&w| {
+            let window = &edge_windows[w];
+
+            window.layer == layer && window.nets.contains(&net_number)
+        })
+    }
+
+    pub fn exempts_trace(
+        &self,
+        item: &Item,
+        board: &BasicBoard,
+        shape_index: usize,
+        net_numbers: &[i32],
+    ) -> bool {
+        !net_numbers.is_empty()
+            && net_numbers
+                .iter()
+                .all(|&net| !item.is_trace_obstacle_at(board, net, shape_index))
+    }
+
     pub fn line_slice_count(&self, item: &Item, board: &BasicBoard) -> usize {
         let cached = {
             let cache = self.cache.borrow();

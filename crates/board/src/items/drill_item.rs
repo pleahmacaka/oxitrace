@@ -1,5 +1,7 @@
 // ported from: board/model/items/DrillItem.java
 
+use std::rc::Rc;
+
 use oxitrace_geometry::{IntBox, IntPoint, Point, Shape, TileShape};
 
 use super::{Item, ItemKind, ItemSet, Pin, insert_into};
@@ -22,7 +24,7 @@ impl Item {
     pub fn padstack<'a>(&self, board: &'a BasicBoard) -> Option<&'a Padstack> {
         match &self.kind {
             ItemKind::Pin(p) => p.padstack(self, board),
-            ItemKind::Via(v) => board.library.padstacks.get(v.padstack_id),
+            ItemKind::Via(v) => board.library.padstacks.as_ref()?.get(v.padstack_id),
             _ => None,
         }
     }
@@ -124,6 +126,66 @@ impl Item {
 
         self.drill_shape(board, (layer - self.first_layer(board)) as usize)
             .is_some_and(|s| s.contains(point))
+    }
+
+    pub(crate) fn pin_normal_contacts(&self, board: &BasicBoard) -> ItemSet {
+        let mut result = self.drill_normal_contacts(board);
+
+        if self.component_id == 0 {
+            return result;
+        }
+
+        for other in self.copper_overlapping_pins(board, |o| o.shares_net(self)) {
+            insert_into(&mut result, &other);
+        }
+
+        result
+    }
+
+    pub fn copper_overlapping_pins(
+        &self,
+        board: &BasicBoard,
+        accept: impl Fn(&Item) -> bool,
+    ) -> Vec<Rc<Item>> {
+        let bounds = self.bounding_box(board);
+        let candidates = board
+            .search_tree_manager
+            .default_tree()
+            .overlapping_objects(board, &TileShape::Box(bounds), -1);
+        let mut result = Vec::new();
+
+        for other in candidates.values() {
+            if !other.is_pin()
+                || other.id == self.id
+                || !accept(other)
+                || !other.shares_layer(self, board)
+                || !bounds.intersects(&other.bounding_box(board))
+            {
+                continue;
+            }
+
+            let overlaps = (0..self.tile_shape_count(board)).any(|i| {
+                let mine = self.drill_shape(board, i);
+
+                (0..other.tile_shape_count(board)).any(|j| {
+                    let theirs = other.drill_shape(board, j);
+
+                    match (&mine, &theirs) {
+                        (Some(mine), Some(theirs)) => {
+                            self.shape_layer(board, i) == other.shape_layer(board, j)
+                                && mine.intersects(theirs)
+                        }
+                        _ => false,
+                    }
+                })
+            });
+
+            if overlaps {
+                result.push(Rc::clone(other));
+            }
+        }
+
+        result
     }
 
     pub(crate) fn drill_normal_contacts(&self, board: &BasicBoard) -> ItemSet {

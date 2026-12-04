@@ -31,7 +31,12 @@ impl Via {
 
     pub fn shapes(&self, item: &Item, board: &BasicBoard) -> &[Option<Shape>] {
         self.shapes.get_or_init(|| {
-            let Some(padstack) = board.library.padstacks.get(self.padstack_id) else {
+            let Some(padstack) = board
+                .library
+                .padstacks
+                .as_ref()
+                .and_then(|p| p.get(self.padstack_id))
+            else {
                 return Vec::new();
             };
             let shape_count = (padstack.to_layer() - padstack.from_layer() + 1).max(0) as usize;

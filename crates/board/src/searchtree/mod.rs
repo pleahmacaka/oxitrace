@@ -1,3 +1,4 @@
+pub mod exact_copper;
 pub mod search_tree_manager;
 pub mod shape_search_tree;
 

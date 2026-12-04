@@ -5,9 +5,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use oxitrace_geometry::{
-    BoundingDirections, Circle, FloatPoint, Point, Polyline, PolylineShapeOps, Shape, TileShape,
+    BoundingDirections, Circle, FloatPoint, IntOctagon, Point, Polyline, PolylineShapeOps,
+    RegularTileShape, Shape, TileShape,
 };
 
+use super::exact_copper::ExactCopper;
 use crate::datastructures::min_area_tree::regular_intersects;
 use crate::datastructures::{MinAreaTree, TreeNodeId, TreeNodeKind};
 use crate::facade::BasicBoard;
@@ -770,5 +772,264 @@ impl ShapeSearchTree {
                 leaves: Some(new_leaves),
             },
         );
+    }
+}
+
+const ENLARGED_OCTAGON_MARGIN: f64 = 2.0;
+
+struct EntrySortedByClearance {
+    leaf: TreeNodeId,
+    clearance: i32,
+}
+
+impl ShapeSearchTree {
+    pub fn additional_clearance(
+        &self,
+        board: &BasicBoard,
+        first_class: i32,
+        second_class: i32,
+        layer: i32,
+    ) -> i32 {
+        if !self.is_clearance_compensation_used() {
+            return board.clearance_value(first_class, second_class, layer);
+        }
+
+        let clearance = board
+            .rules
+            .clearance_matrix
+            .value(first_class, second_class, layer, false);
+
+        (clearance
+            - self.clearance_compensation_value(board, first_class, layer)
+            - self.clearance_compensation_value(board, second_class, layer))
+        .max(0)
+    }
+
+    pub fn overlapping_tree_entries_with_clearance(
+        &self,
+        board: &BasicBoard,
+        shape: &TileShape,
+        layer: i32,
+        ignore_net_nos: &[i32],
+        clearance_class: i32,
+    ) -> Vec<TreeEntry> {
+        if self.is_clearance_compensation_used()
+            && clearance_class == self.compensated_clearance_class
+        {
+            return self.overlapping_tree_entries(board, shape, layer, ignore_net_nos);
+        }
+
+        let mut result = Vec::new();
+        self.overlapping_tree_entries_with_clearance_into(
+            board,
+            shape,
+            layer,
+            ignore_net_nos,
+            clearance_class,
+            &mut result,
+        );
+
+        result
+    }
+
+    fn overlapping_tree_entries_with_clearance_into(
+        &self,
+        board: &BasicBoard,
+        shape: &TileShape,
+        layer: i32,
+        ignore_net_nos: &[i32],
+        clearance_class: i32,
+        result: &mut Vec<TreeEntry>,
+    ) {
+        if layer < 0 {
+            for current_layer in 0..board.layer_count() {
+                self.overlapping_tree_entries_with_clearance_into(
+                    board,
+                    shape,
+                    current_layer,
+                    ignore_net_nos,
+                    clearance_class,
+                    result,
+                );
+            }
+
+            return;
+        }
+
+        let bounds = shape
+            .bounding_shape(self.tree.bounding_directions)
+            .unwrap_or(RegularTileShape::Box(board.bounding_box));
+        let max_clearance = (1.2
+            * f64::from(
+                board
+                    .rules
+                    .clearance_matrix
+                    .max_value(clearance_class, layer),
+            )) as i32;
+        let offset_bounds = bounds.offset(f64::from(max_clearance));
+        let mut leaves = Vec::new();
+        self.tree.collect_overlaps(&offset_bounds, &mut leaves);
+
+        let mut sorted_items = Vec::new();
+
+        for leaf in leaves {
+            let (Reverse(id), shape_index) = self.tree.leaf(leaf);
+            let Some(item) = board.item(id) else {
+                continue;
+            };
+
+            if item.shape_layer(board, shape_index) != layer {
+                continue;
+            }
+
+            if ignore_net_nos.iter().any(|&n| !item.is_obstacle_for_net(n)) {
+                continue;
+            }
+
+            let clearance = self.additional_clearance(
+                board,
+                clearance_class,
+                item.clearance_class as i32,
+                layer,
+            );
+            sorted_items.push(EntrySortedByClearance { leaf, clearance });
+        }
+
+        sorted_items.sort_by(|a, b| {
+            a.clearance
+                .cmp(&b.clearance)
+                .then_with(|| self.tree.compare_leaves(a.leaf, b.leaf))
+        });
+
+        let exact_copper = board.rules.is_exact_copper();
+        let mut query_copper: Option<Option<ExactCopper>> = None;
+        let mut current_half_clearance = 0;
+        let mut current_offset_shape = shape.clone();
+        let mut current_offset_octagon = current_offset_shape.bounding_octagon();
+
+        for entry in sorted_items {
+            let tmp_half_clearance = if self.is_clearance_compensation_used() {
+                (entry.clearance + 1) / 2
+            } else {
+                entry.clearance / 2
+            };
+
+            if tmp_half_clearance != current_half_clearance {
+                current_half_clearance = tmp_half_clearance;
+                current_offset_shape = shape.enlarge(f64::from(current_half_clearance));
+                current_offset_octagon = current_offset_shape.bounding_octagon();
+            }
+
+            let (Reverse(id), shape_index) = self.tree.leaf(entry.leaf);
+            let Some(tmp_shape) = self.stored_shape(id, shape_index) else {
+                continue;
+            };
+
+            if enlarged_simplex_apart(
+                current_offset_octagon.as_ref(),
+                tmp_shape,
+                current_half_clearance,
+            ) {
+                continue;
+            }
+
+            let tmp_offset_shape = tmp_shape.enlarge(f64::from(current_half_clearance));
+            let Some(item) = board.item(id) else {
+                continue;
+            };
+
+            if !bounding_octagons_apart(&current_offset_shape, &tmp_offset_shape)
+                && current_offset_shape.intersects_tile(&tmp_offset_shape)
+                && !(exact_copper
+                    && self.copper_apart(
+                        board,
+                        shape,
+                        &mut query_copper,
+                        item,
+                        shape_index,
+                        entry.clearance,
+                    ))
+            {
+                result.push(TreeEntry {
+                    item: Rc::clone(item),
+                    shape_index,
+                });
+            }
+        }
+    }
+
+    fn copper_apart(
+        &self,
+        board: &BasicBoard,
+        query_shape: &TileShape,
+        query_copper: &mut Option<Option<ExactCopper>>,
+        entry_item: &Item,
+        entry_index: usize,
+        clearance: i32,
+    ) -> bool {
+        let Some(entry) = self.exact_copper_of(board, entry_item, entry_index) else {
+            return false;
+        };
+        let query = query_copper.get_or_insert_with(|| ExactCopper::of_tile(query_shape, 0.0));
+        let Some(query) = query else {
+            return false;
+        };
+
+        ExactCopper::distance(query, &entry) >= f64::from(clearance.max(1))
+    }
+
+    pub fn exact_copper_of(
+        &self,
+        board: &BasicBoard,
+        item: &Item,
+        index: usize,
+    ) -> Option<ExactCopper> {
+        if !item.is_drill_item() || index >= item.tile_shape_count(board) {
+            return None;
+        }
+
+        let own_shape = item.drill_shape(board, index);
+        let shape = own_shape
+            .clone()
+            .or_else(|| self.drill_hole_obstacle(board, item))?;
+        let layer = item.shape_layer(board, index);
+        let grow = self.clearance_compensation_value(board, item.clearance_class as i32, layer)
+            + self.drill_hole_clearance_delta(board, item, &shape, layer);
+        let oval = match &item.kind {
+            ItemKind::Pin(pin) if own_shape.is_some() => pin.placed_oval(item, board, index),
+            _ => None,
+        };
+
+        match oval {
+            Some(oval) => Some(ExactCopper::of_oval(&oval, f64::from(grow))),
+            None => ExactCopper::of(&shape, f64::from(grow)),
+        }
+    }
+}
+
+fn enlarged_simplex_apart(
+    query_octagon: Option<&IntOctagon>,
+    entry_shape: &TileShape,
+    half_clearance: i32,
+) -> bool {
+    let (Some(query_octagon), TileShape::Simplex(_)) = (query_octagon, entry_shape) else {
+        return false;
+    };
+
+    entry_shape.bounding_octagon().is_some_and(|entry_octagon| {
+        !entry_octagon
+            .offset(f64::from(half_clearance) + ENLARGED_OCTAGON_MARGIN)
+            .intersects_octagon(query_octagon)
+    })
+}
+
+fn bounding_octagons_apart(a: &TileShape, b: &TileShape) -> bool {
+    if !matches!(a, TileShape::Simplex(_)) && !matches!(b, TileShape::Simplex(_)) {
+        return false;
+    }
+
+    match (a.bounding_octagon(), b.bounding_octagon()) {
+        (Some(octagon_a), Some(octagon_b)) => !octagon_a.intersects_octagon(&octagon_b),
+        _ => false,
     }
 }

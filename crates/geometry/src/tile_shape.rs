@@ -40,6 +40,13 @@ impl RegularTileShape {
         }
     }
 
+    pub fn offset(&self, distance: f64) -> RegularTileShape {
+        match self {
+            RegularTileShape::Box(b) => RegularTileShape::Box(b.offset(distance)),
+            RegularTileShape::Octagon(o) => RegularTileShape::Octagon(o.offset(distance)),
+        }
+    }
+
     pub fn compare(&self, other: &RegularTileShape, edge_index: usize) -> Side {
         let other_side = match (other, self) {
             (RegularTileShape::Box(o), RegularTileShape::Box(s)) => o.compare(s, edge_index),

@@ -65,6 +65,21 @@ impl Item {
         Reverse(self.id)
     }
 
+    pub fn clear_derived_data(&mut self) {
+        match &mut self.kind {
+            ItemKind::Pin(p) => p.clear_derived_data(),
+            ItemKind::Via(v) => v.clear_derived_data(),
+            ItemKind::ObstacleArea(a)
+            | ItemKind::ViaObstacleArea(a)
+            | ItemKind::WireObstacleArea(a)
+            | ItemKind::ComponentObstacleArea(a) => a.clear_derived_data(),
+            ItemKind::ConductionArea(c) => c.area.clear_derived_data(),
+            ItemKind::PolylineTrace(_)
+            | ItemKind::ComponentOutline(_)
+            | ItemKind::BoardOutline(_) => {}
+        }
+    }
+
     pub fn class_name(&self) -> &'static str {
         match &self.kind {
             ItemKind::Pin(_) => "Pin",
@@ -134,6 +149,30 @@ impl Item {
 
     pub fn is_obstacle_for_net(&self, net_number: i32) -> bool {
         !self.contains_net(net_number)
+    }
+
+    pub fn is_trace_obstacle(&self, net_number: i32) -> bool {
+        match &self.kind {
+            ItemKind::ComponentObstacleArea(_) | ItemKind::ViaObstacleArea(_) => false,
+            ItemKind::ConductionArea(c) => c.is_obstacle && !self.contains_net(net_number),
+            ItemKind::BoardOutline(_) => true,
+            _ => !self.contains_net(net_number),
+        }
+    }
+
+    pub fn is_trace_obstacle_at(
+        &self,
+        board: &BasicBoard,
+        net_number: i32,
+        shape_index: usize,
+    ) -> bool {
+        match &self.kind {
+            ItemKind::BoardOutline(outline) => {
+                self.is_trace_obstacle(net_number)
+                    && !outline.exempts_piece(self, board, shape_index, net_number)
+            }
+            _ => self.is_trace_obstacle(net_number),
+        }
     }
 
     pub fn shares_net(&self, other: &Item) -> bool {
@@ -274,7 +313,8 @@ impl Item {
 
     pub fn normal_contacts(&self, board: &BasicBoard) -> ItemSet {
         match &self.kind {
-            ItemKind::Pin(_) | ItemKind::Via(_) => self.drill_normal_contacts(board),
+            ItemKind::Pin(_) => self.pin_normal_contacts(board),
+            ItemKind::Via(_) => self.drill_normal_contacts(board),
             ItemKind::PolylineTrace(_) => self.trace_normal_contacts(board),
             ItemKind::ConductionArea(_) => self.conduction_area_normal_contacts(board),
             _ => ItemSet::new(),

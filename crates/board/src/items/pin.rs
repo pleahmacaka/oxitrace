@@ -6,7 +6,7 @@ use oxitrace_geometry::{IntPoint, Point, Shape};
 
 use super::Item;
 use crate::facade::BasicBoard;
-use crate::library::{Package, PackagePin, Padstack};
+use crate::library::{Package, PackagePin, PadOval, Padstack};
 use crate::structure::Component;
 
 #[derive(Clone, Debug)]
@@ -46,7 +46,7 @@ impl Pin {
     fn package<'a>(item: &Item, board: &'a BasicBoard) -> Option<&'a Package> {
         let package_id = Self::component(item, board)?.package()?;
 
-        Some(board.library.packages.get(package_id))
+        Some(board.library.packages.as_ref()?.get(package_id))
     }
 
     fn package_pin<'a>(&self, item: &Item, board: &'a BasicBoard) -> Option<&'a PackagePin> {
@@ -56,7 +56,7 @@ impl Pin {
     pub fn padstack<'a>(&self, item: &Item, board: &'a BasicBoard) -> Option<&'a Padstack> {
         let padstack_id = self.package_pin(item, board)?.padstack_id;
 
-        board.library.padstacks.get(padstack_id)
+        board.library.padstacks.as_ref()?.get(padstack_id)
     }
 
     pub(crate) fn placed_on_front(item: &Item, board: &BasicBoard) -> bool {
@@ -109,6 +109,45 @@ impl Pin {
         }
 
         result
+    }
+
+    pub fn transform_to_board(
+        &self,
+        item: &Item,
+        board: &BasicBoard,
+        padstack_shape: &Shape,
+    ) -> Option<Shape> {
+        let component = Self::component(item, board)?;
+        let package_pin = self.package_pin(item, board)?;
+
+        component
+            .placement_transform(board.components.flip_style_rotate_first())
+            .shape(
+                padstack_shape,
+                package_pin.exact_relative_location(),
+                package_pin.rotation_in_degree,
+            )
+            .ok()
+    }
+
+    pub fn placed_oval(&self, item: &Item, board: &BasicBoard, index: usize) -> Option<PadOval> {
+        let padstack = self.padstack(item, board)?;
+
+        if index as i32 > padstack.to_layer() - padstack.from_layer() {
+            return None;
+        }
+
+        let oval = padstack.oval(self.padstack_layer(item, board, index))?;
+        let component = Self::component(item, board)?;
+        let package_pin = self.package_pin(item, board)?;
+        let placement = component.placement_transform(board.components.flip_style_rotate_first());
+        let offset = package_pin.exact_relative_location();
+
+        Some(PadOval {
+            start: placement.pad_point(oval.start, offset, package_pin.rotation_in_degree),
+            end: placement.pad_point(oval.end, offset, package_pin.rotation_in_degree),
+            radius: oval.radius,
+        })
     }
 
     pub fn center(&self, item: &Item, board: &BasicBoard) -> Option<IntPoint> {

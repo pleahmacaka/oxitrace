@@ -53,7 +53,7 @@ impl PackagePin {
 #[derive(Clone, Debug)]
 pub struct Keepout {
     pub name: String,
-    pub area: Area,
+    pub area: Option<Area>,
     pub layer: i32,
 }
 
@@ -61,7 +61,7 @@ pub struct Keepout {
 pub struct Package {
     pub name: String,
     pub id: i32,
-    pub outline: Option<Vec<Shape>>,
+    pub outline: Option<Vec<Option<Shape>>>,
     pub outline_widths: Option<Vec<f64>>,
     pub outline_is_closed: Option<Vec<bool>>,
     pub keepouts: Vec<Keepout>,
@@ -74,7 +74,7 @@ pub struct Package {
 #[derive(Clone, Debug)]
 pub struct PackageParts {
     pub pins: Vec<PackagePin>,
-    pub outline: Option<Vec<Shape>>,
+    pub outline: Option<Vec<Option<Shape>>>,
     pub outline_widths: Option<Vec<f64>>,
     pub outline_is_closed: Option<Vec<bool>>,
     pub keepouts: Vec<Keepout>,
