@@ -42,6 +42,23 @@ pub struct ForcedTraceRequest<'a> {
     pub with_check: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum ForcedTraceEnd {
+    Start,
+    End,
+    Partial(Point),
+}
+
+impl ForcedTraceEnd {
+    pub fn point(&self, from_corner: &Point, to_corner: &Point) -> Point {
+        match self {
+            ForcedTraceEnd::Start => from_corner.clone(),
+            ForcedTraceEnd::End => to_corner.clone(),
+            ForcedTraceEnd::Partial(point) => point.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ForcedViaRequest<'a> {
     pub via_info: &'a ViaInfo,
@@ -989,21 +1006,14 @@ impl BasicBoard {
         to_corner: &Point,
         request: ForcedTraceRequest,
         time_limit: Option<&dyn TimeBudget>,
-    ) -> Option<Point> {
+    ) -> Option<ForcedTraceEnd> {
         if from_corner == to_corner {
-            return Some(to_corner.clone());
+            return Some(ForcedTraceEnd::End);
         }
 
         let insert_polyline = Polyline::between(from_corner, to_corner).ok()?;
-        let ok_point = self.insert_forced_trace_polyline(&insert_polyline, request, time_limit)?;
 
-        if ok_point == insert_polyline.first_corner() {
-            Some(from_corner.clone())
-        } else if ok_point == insert_polyline.last_corner() {
-            Some(to_corner.clone())
-        } else {
-            Some(ok_point)
-        }
+        self.insert_forced_trace_polyline(&insert_polyline, request, time_limit)
     }
 
     fn shove_shape(&self, shape: TileShape) -> TileShape {
@@ -1054,7 +1064,7 @@ impl BasicBoard {
         polyline: &Polyline,
         request: ForcedTraceRequest,
         time_limit: Option<&dyn TimeBudget>,
-    ) -> Option<Point> {
+    ) -> Option<ForcedTraceEnd> {
         self.clear_shove_failing_obstacle();
 
         if polyline.lines.len() < 3 {
@@ -1065,11 +1075,11 @@ impl BasicBoard {
         let to_corner = polyline.last_corner();
 
         if from_corner == to_corner {
-            return Some(to_corner);
+            return Some(ForcedTraceEnd::End);
         }
 
         if !matches!(from_corner, Point::Int(_)) || !matches!(to_corner, Point::Int(_)) {
-            return Some(from_corner);
+            return Some(ForcedTraceEnd::Start);
         }
 
         self.start_marking_changed_area();
@@ -1106,7 +1116,7 @@ impl BasicBoard {
             request.clearance_class,
             None,
         ) {
-            SpringOver::Failed => return Some(from_corner),
+            SpringOver::Failed => return Some(ForcedTraceEnd::Start),
             SpringOver::Unchanged => polyline.clone(),
             SpringOver::Changed(p) => p,
         };
@@ -1117,7 +1127,7 @@ impl BasicBoard {
         let mut combined_polyline = combine_with_picked(&new_polyline);
 
         if combined_polyline.lines.len() < 3 {
-            return Some(from_corner);
+            return Some(ForcedTraceEnd::Start);
         }
 
         let start_shape_no = combined_polyline.lines.len() - new_polyline.lines.len();
@@ -1166,6 +1176,7 @@ impl BasicBoard {
         }
 
         let mut new_corner = to_corner.clone();
+        let mut reached_end = true;
 
         if last_shape_no < trace_shape_count {
             let mut last_trace_shape = self.shove_shape(trace_shapes[last_shape_no].clone());
@@ -1175,7 +1186,7 @@ impl BasicBoard {
             let last_segment_length = last_corner.distance(prev_last_corner);
 
             if last_segment_length > 100.0 * f64::from(sample_width) {
-                return Some(from_corner);
+                return Some(ForcedTraceEnd::Start);
             }
 
             let mut shape_index =
@@ -1187,19 +1198,20 @@ impl BasicBoard {
                     f64::from(sample_width),
                 ) {
                     Ok(p) => p,
-                    Err(_) => return Some(from_corner),
+                    Err(_) => return Some(ForcedTraceEnd::Start),
                 };
                 let current_last_corner = new_polyline.last_corner();
 
                 if !matches!(current_last_corner, Point::Int(_)) {
-                    return Some(from_corner);
+                    return Some(ForcedTraceEnd::Start);
                 }
 
                 new_corner = current_last_corner;
+                reached_end = false;
                 combined_polyline = combine_with_picked(&new_polyline);
 
                 if combined_polyline.lines.len() < 3 {
-                    return Some(new_corner);
+                    return Some(ForcedTraceEnd::Partial(new_corner));
                 }
 
                 shape_index = combined_polyline.lines.len() - 3;
@@ -1220,7 +1232,7 @@ impl BasicBoard {
                 depths,
                 time_limit,
             ) {
-                return Some(from_corner);
+                return Some(ForcedTraceEnd::Start);
             }
 
             if !trace_shover::insert(
@@ -1294,7 +1306,11 @@ impl BasicBoard {
             self.pull_tight_trace(trace.id, &mut pull_tight_algo);
         }
 
-        Some(new_corner)
+        Some(if reached_end {
+            ForcedTraceEnd::End
+        } else {
+            ForcedTraceEnd::Partial(new_corner)
+        })
     }
 
     fn picked_traces(&self, location: &Point, layer: i32) -> Vec<Rc<Item>> {

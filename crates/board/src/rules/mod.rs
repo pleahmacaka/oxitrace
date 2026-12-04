@@ -3,6 +3,7 @@ pub mod clearance_matrix;
 pub mod corner_style;
 pub mod default_item_clearance_classes;
 pub mod differential_pair;
+pub mod differential_pair_detector;
 pub mod differential_pairs;
 pub mod hole_spacing;
 pub mod meander_pattern_type;

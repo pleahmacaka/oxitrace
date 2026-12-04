@@ -503,6 +503,27 @@ impl BoardOutline {
         false
     }
 
+    pub fn minimum_pin_gap(&self, board: &BasicBoard) -> f64 {
+        let mut result = f64::INFINITY;
+
+        for pin in board.pins() {
+            let first_layer = pin.first_layer(board);
+
+            for layer in first_layer..=pin.last_layer(board) {
+                let Some(shape) = pin.drill_shape(board, (layer - first_layer) as usize) else {
+                    continue;
+                };
+                result = result.min(self.corner_gap(&shape));
+
+                if result <= 0.0 {
+                    return 0.0;
+                }
+            }
+        }
+
+        result
+    }
+
     fn shape_gap(&self, pad_shape: &Shape) -> f64 {
         if pad_shape.is_empty() || !pad_shape.is_bounded() {
             return f64::INFINITY;

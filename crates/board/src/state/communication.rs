@@ -28,6 +28,10 @@ impl Communication {
         self.host_cad.is_some()
     }
 
+    pub fn physical_to_board(&self, value: f64, unit: Unit) -> f64 {
+        value * self.resolution_in(unit)
+    }
+
     pub fn resolution_in(&self, unit: Unit) -> f64 {
         match self.dsn_scale_factor {
             Some(scale_factor) => Unit::scale(scale_factor, unit, self.unit),

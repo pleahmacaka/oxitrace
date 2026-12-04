@@ -3,8 +3,8 @@
 use std::cell::OnceCell;
 
 use oxitrace_geometry::{
-    Direction, FloatPoint, IntPoint, Line, Point, Polyline, PolylineShapeOps, Shape, TileShape,
-    rotate,
+    Direction, FloatPoint, IntBox, IntPoint, Line, Point, Polyline, PolylineShapeOps, Shape,
+    TileShape, rotate,
 };
 
 use super::Item;
@@ -328,6 +328,84 @@ impl Pin {
             &pin_center,
         )
         .map(|e| e.direction)
+    }
+
+    fn padstack_bounding_box(&self, item: &Item, board: &BasicBoard, layer: i32) -> Option<IntBox> {
+        let index = (layer - item.first_layer(board)).max(0) as usize;
+        let padstack_layer = self.padstack_layer(item, board, index);
+
+        Some(
+            self.padstack(item, board)?
+                .shape(padstack_layer)?
+                .bounding_box(),
+        )
+    }
+
+    pub fn min_width(&self, item: &Item, board: &BasicBoard, layer: i32) -> f64 {
+        self.padstack_bounding_box(item, board, layer)
+            .map_or(0.0, |b| b.min_width())
+    }
+
+    pub fn max_width(&self, item: &Item, board: &BasicBoard, layer: i32) -> f64 {
+        self.padstack_bounding_box(item, board, layer)
+            .map_or(0.0, |b| b.max_width())
+    }
+
+    pub fn trace_neckdown_half_width(&self, item: &Item, board: &BasicBoard, layer: i32) -> i32 {
+        let result = (0.5 * self.min_width(item, board, layer) - 1.0).max(1.0);
+
+        (result as i32).max(board.rules.min_allowed_trace_half_width())
+    }
+
+    pub fn nearest_trace_exit_corner(
+        &self,
+        item: &Item,
+        board: &BasicBoard,
+        from_point: FloatPoint,
+        trace_half_width: i32,
+        layer: i32,
+    ) -> Option<FloatPoint> {
+        let restrictions = self.trace_exit_restrictions(item, board, layer);
+
+        if restrictions.is_empty() {
+            return None;
+        }
+
+        let index = (layer - item.first_layer(board)).max(0) as usize;
+        let Some(Shape::Tile(pin_shape)) = item.drill_shape(board, index) else {
+            return None;
+        };
+        let pin_center = Point::Int(self.center(item, board)?);
+        let edge_to_turn_dist = board.rules.pin_edge_to_turn_dist();
+
+        if edge_to_turn_dist < 0.0 {
+            return None;
+        }
+
+        let offset_pin_shape = pin_shape.offset(edge_to_turn_dist + f64::from(trace_half_width));
+        let mut min_exit_corner_distance = f64::MAX;
+        let mut nearest_exit_corner = None;
+
+        for restriction in &restrictions {
+            let Some(border_line_no) =
+                offset_pin_shape.intersecting_border_line_no(&pin_center, &restriction.direction)
+            else {
+                continue;
+            };
+            let Ok(ray) = Line::with_direction(&pin_center, &restriction.direction) else {
+                continue;
+            };
+            let exit_corner =
+                ray.intersection_approx(&offset_pin_shape.border_line(border_line_no));
+            let exit_corner_distance = exit_corner.distance_square(from_point);
+
+            if exit_corner_distance < min_exit_corner_distance {
+                min_exit_corner_distance = exit_corner_distance;
+                nearest_exit_corner = Some(exit_corner);
+            }
+        }
+
+        nearest_exit_corner
     }
 }
 

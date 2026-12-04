@@ -202,6 +202,27 @@ impl ShapeSearchTree {
         }
     }
 
+    pub fn change_item_shape(&mut self, id: i32, shape_index: usize, new_shape: TileShape) {
+        let Some(mut entries) = self.entries.remove(&id) else {
+            return;
+        };
+
+        if shape_index < entries.shapes.len() {
+            let mut leaves = entries
+                .leaves
+                .take()
+                .unwrap_or_else(|| vec![None; entries.shapes.len()]);
+            self.remove_leaf(leaves[shape_index]);
+            leaves[shape_index] =
+                self.tree
+                    .insert_shape(TreeObject::item(id), shape_index, &new_shape);
+            entries.shapes[shape_index] = Some(new_shape);
+            entries.leaves = Some(leaves);
+        }
+
+        self.entries.insert(id, entries);
+    }
+
     pub(crate) fn clear_entries(&mut self, id: i32) {
         self.entries.remove(&id);
     }
