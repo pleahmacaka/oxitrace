@@ -29,7 +29,7 @@ impl SearchTreeManager {
         &self.trees
     }
 
-    pub(crate) fn trees_mut(&mut self) -> &mut [ShapeSearchTree] {
+    pub fn trees_mut(&mut self) -> &mut [ShapeSearchTree] {
         &mut self.trees
     }
 

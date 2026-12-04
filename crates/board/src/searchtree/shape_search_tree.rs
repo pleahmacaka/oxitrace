@@ -1,6 +1,6 @@
 // ported from: board/searchtree/ShapeSearchTree.java
 
-use std::cmp::Reverse;
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -13,7 +13,7 @@ use super::exact_copper::ExactCopper;
 use crate::datastructures::min_area_tree::regular_intersects;
 use crate::datastructures::{MinAreaTree, TreeNodeId, TreeNodeKind};
 use crate::facade::BasicBoard;
-use crate::items::{Item, ItemKey, ItemKind, ItemSet, insert_into};
+use crate::items::{Item, ItemKind, ItemSet, insert_into};
 use crate::rules::BoardRules;
 use crate::structure::{AngleRestriction, Unit};
 
@@ -24,6 +24,58 @@ pub enum TreeVariant {
     Plain,
     FortyfiveDegree,
     NinetyDegree,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TreeObjectKind {
+    Room,
+    Item,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TreeObject(pub i32, pub TreeObjectKind);
+
+impl TreeObject {
+    pub fn item(id: i32) -> TreeObject {
+        TreeObject(id, TreeObjectKind::Item)
+    }
+
+    pub fn room(id: i32) -> TreeObject {
+        TreeObject(id, TreeObjectKind::Room)
+    }
+
+    pub fn item_id(self) -> Option<i32> {
+        (self.1 == TreeObjectKind::Item).then_some(self.0)
+    }
+
+    pub fn room_id(self) -> Option<i32> {
+        (self.1 == TreeObjectKind::Room).then_some(self.0)
+    }
+}
+
+impl Ord for TreeObject {
+    fn cmp(&self, other: &TreeObject) -> Ordering {
+        self.1.cmp(&other.1).then(other.0.cmp(&self.0))
+    }
+}
+
+impl PartialOrd for TreeObject {
+    fn partial_cmp(&self, other: &TreeObject) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TreeHit {
+    pub object: TreeObject,
+    pub shape_index: usize,
+}
+
+#[derive(Clone, Debug)]
+struct RoomEntry {
+    shape: TileShape,
+    layer: i32,
+    leaf: Option<TreeNodeId>,
 }
 
 #[derive(Clone, Debug)]
@@ -40,10 +92,11 @@ struct ItemEntries {
 
 #[derive(Clone, Debug)]
 pub struct ShapeSearchTree {
-    pub tree: MinAreaTree<ItemKey>,
+    pub tree: MinAreaTree<TreeObject>,
     pub variant: TreeVariant,
     pub compensated_clearance_class: i32,
     entries: HashMap<i32, ItemEntries>,
+    rooms: HashMap<i32, RoomEntry>,
 }
 
 impl ShapeSearchTree {
@@ -58,6 +111,7 @@ impl ShapeSearchTree {
             variant,
             compensated_clearance_class,
             entries: HashMap::new(),
+            rooms: HashMap::new(),
         }
     }
 
@@ -131,7 +185,7 @@ impl ShapeSearchTree {
                     .enumerate()
                     .map(|(i, s)| {
                         s.as_ref()
-                            .and_then(|s| self.tree.insert_shape(Reverse(id), i, s))
+                            .and_then(|s| self.tree.insert_shape(TreeObject::item(id), i, s))
                     })
                     .collect(),
             )
@@ -152,6 +206,40 @@ impl ShapeSearchTree {
         self.entries.remove(&id);
     }
 
+    pub fn insert_room(&mut self, id: i32, shape: TileShape, layer: i32) {
+        let leaf = self.tree.insert_shape(TreeObject::room(id), 0, &shape);
+        self.rooms.insert(id, RoomEntry { shape, layer, leaf });
+    }
+
+    pub fn remove_room(&mut self, id: i32) {
+        if let Some(entry) = self.rooms.remove(&id)
+            && let Some(leaf) = entry.leaf
+        {
+            self.tree.remove_leaf(leaf);
+        }
+    }
+
+    pub fn object_shape(
+        &self,
+        board: &BasicBoard,
+        object: TreeObject,
+        index: usize,
+    ) -> Option<TileShape> {
+        match object.1 {
+            TreeObjectKind::Room => self.rooms.get(&object.0).map(|r| r.shape.clone()),
+            TreeObjectKind::Item => self.tree_shape(board, board.item(object.0)?, index),
+        }
+    }
+
+    pub fn object_layer(&self, board: &BasicBoard, object: TreeObject, index: usize) -> i32 {
+        match object.1 {
+            TreeObjectKind::Room => self.rooms.get(&object.0).map_or(-1, |r| r.layer),
+            TreeObjectKind::Item => board
+                .item(object.0)
+                .map_or(-1, |item| item.shape_layer(board, index)),
+        }
+    }
+
     fn insert_leaf(
         &mut self,
         id: i32,
@@ -160,7 +248,7 @@ impl ShapeSearchTree {
     ) -> Option<TreeNodeId> {
         let shape = shapes.get(index)?.as_ref()?;
 
-        self.tree.insert_shape(Reverse(id), index, shape)
+        self.tree.insert_shape(TreeObject::item(id), index, shape)
     }
 
     fn relabel_leaf(&mut self, leaf: Option<TreeNodeId>, id: i32, index: usize) {
@@ -170,7 +258,7 @@ impl ShapeSearchTree {
                 shape_index_in_object,
             } = &mut self.tree.node_mut(leaf).kind
         {
-            *object = Reverse(id);
+            *object = TreeObject::item(id);
             *shape_index_in_object = index;
         }
     }
@@ -447,17 +535,16 @@ impl ShapeSearchTree {
         result
     }
 
-    fn overlapping_tree_entries_into(
+    pub fn overlapping_hits(
         &self,
         board: &BasicBoard,
         shape: &TileShape,
         layer: i32,
         ignore_net_nos: &[i32],
         in_leaf_order: bool,
-        result: &mut Vec<TreeEntry>,
-    ) {
+    ) -> Vec<TreeHit> {
         let Some(bounds) = shape.bounding_shape(self.tree.bounding_directions) else {
-            return;
+            return Vec::new();
         };
         let is_45_degree = matches!(shape, TileShape::Octagon(_));
         let mut leaves = Vec::new();
@@ -466,20 +553,36 @@ impl ShapeSearchTree {
         let mut kept = Vec::with_capacity(leaves.len());
 
         for leaf in leaves {
-            let (Reverse(id), shape_index) = self.tree.leaf(leaf);
-            let Some(item) = board.item(id) else {
-                continue;
+            let (object, shape_index) = self.tree.leaf(leaf);
+            let current_shape = match object.1 {
+                TreeObjectKind::Item => {
+                    let Some(item) = board.item(object.0) else {
+                        continue;
+                    };
+
+                    if layer >= 0 && item.shape_layer(board, shape_index) != layer {
+                        continue;
+                    }
+
+                    if ignore_net_nos.iter().any(|&n| !item.is_obstacle_for_net(n)) {
+                        continue;
+                    }
+
+                    self.stored_shape(object.0, shape_index)
+                }
+                TreeObjectKind::Room => {
+                    let Some(room) = self.rooms.get(&object.0) else {
+                        continue;
+                    };
+
+                    if layer >= 0 && room.layer != layer {
+                        continue;
+                    }
+
+                    Some(&room.shape)
+                }
             };
-
-            if layer >= 0 && item.shape_layer(board, shape_index) != layer {
-                continue;
-            }
-
-            if ignore_net_nos.iter().any(|&n| !item.is_obstacle_for_net(n)) {
-                continue;
-            }
-
-            let Some(current_shape) = self.stored_shape(id, shape_index) else {
+            let Some(current_shape) = current_shape else {
                 continue;
             };
 
@@ -494,13 +597,32 @@ impl ShapeSearchTree {
             kept.sort_by(|&a, &b| self.tree.compare_leaves(a, b));
         }
 
-        for leaf in kept {
-            let (Reverse(id), shape_index) = self.tree.leaf(leaf);
+        kept.into_iter()
+            .map(|leaf| {
+                let (object, shape_index) = self.tree.leaf(leaf);
 
-            if let Some(item) = board.item(id) {
+                TreeHit {
+                    object,
+                    shape_index,
+                }
+            })
+            .collect()
+    }
+
+    fn overlapping_tree_entries_into(
+        &self,
+        board: &BasicBoard,
+        shape: &TileShape,
+        layer: i32,
+        ignore_net_nos: &[i32],
+        in_leaf_order: bool,
+        result: &mut Vec<TreeEntry>,
+    ) {
+        for hit in self.overlapping_hits(board, shape, layer, ignore_net_nos, in_leaf_order) {
+            if let Some(item) = hit.object.item_id().and_then(|id| board.item(id)) {
                 result.push(TreeEntry {
                     item: Rc::clone(item),
-                    shape_index,
+                    shape_index: hit.shape_index,
                 });
             }
         }
@@ -551,7 +673,10 @@ impl ShapeSearchTree {
         self.tree.collect_overlaps(&area_bounds, &mut leaves);
 
         for leaf in leaves {
-            let (Reverse(id), shape_index) = self.tree.leaf(leaf);
+            let (object, shape_index) = self.tree.leaf(leaf);
+            let Some(id) = object.item_id() else {
+                continue;
+            };
             let Some(current) = board.item(id) else {
                 continue;
             };
@@ -572,9 +697,9 @@ impl ShapeSearchTree {
                 self.tree.collect_overlaps(&leaf_bounds, &mut point_leaves);
 
                 for area_leaf in point_leaves {
-                    let (Reverse(area_id), area_index) = self.tree.leaf(area_leaf);
+                    let (area_object, area_index) = self.tree.leaf(area_leaf);
 
-                    if area_id == area.id
+                    if area_object == TreeObject::item(area.id)
                         && self
                             .stored_shape(area.id, area_index)
                             .is_some_and(|s| s.intersection(object_shape).dimension() == 2)
@@ -601,9 +726,9 @@ impl ShapeSearchTree {
                 self.tree.collect_overlaps(&point_bounds, &mut point_leaves);
 
                 for area_leaf in point_leaves {
-                    let (Reverse(area_id), area_index) = self.tree.leaf(area_leaf);
+                    let (area_object, area_index) = self.tree.leaf(area_leaf);
 
-                    if area_id != area.id
+                    if area_object != TreeObject::item(area.id)
                         || !regular_intersects(
                             &leaf_bounds,
                             &self.tree.node(area_leaf).bounding_shape,
@@ -873,8 +998,8 @@ impl ShapeSearchTree {
         let mut sorted_items = Vec::new();
 
         for leaf in leaves {
-            let (Reverse(id), shape_index) = self.tree.leaf(leaf);
-            let Some(item) = board.item(id) else {
+            let (object, shape_index) = self.tree.leaf(leaf);
+            let Some(item) = object.item_id().and_then(|id| board.item(id)) else {
                 continue;
             };
 
@@ -920,7 +1045,7 @@ impl ShapeSearchTree {
                 current_offset_octagon = current_offset_shape.bounding_octagon();
             }
 
-            let (Reverse(id), shape_index) = self.tree.leaf(entry.leaf);
+            let (TreeObject(id, _), shape_index) = self.tree.leaf(entry.leaf);
             let Some(tmp_shape) = self.stored_shape(id, shape_index) else {
                 continue;
             };
