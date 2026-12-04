@@ -1,0 +1,422 @@
+(session "Issue1161-bundle-staircase-garland"
+  (base_design "Issue1161-bundle-staircase-garland")
+  (placement
+    (resolution um 10)
+    (component SMD
+      (place A0 30000 30000 front 0)
+      (place A1 37000 30000 front 0)
+      (place A10 100000 30000 front 0)
+      (place A11 107000 30000 front 0)
+      (place A12 114000 30000 front 0)
+      (place A13 121000 30000 front 0)
+      (place A14 128000 30000 front 0)
+      (place A15 135000 30000 front 0)
+      (place A2 44000 30000 front 0)
+      (place A3 51000 30000 front 0)
+      (place A4 58000 30000 front 0)
+      (place A5 65000 30000 front 0)
+      (place A6 72000 30000 front 0)
+      (place A7 79000 30000 front 0)
+      (place A8 86000 30000 front 0)
+      (place A9 93000 30000 front 0)
+      (place B0 330000 190000 front 0)
+      (place B1 337000 190000 front 0)
+      (place B10 400000 190000 front 0)
+      (place B11 407000 190000 front 0)
+      (place B12 414000 190000 front 0)
+      (place B13 421000 190000 front 0)
+      (place B14 428000 190000 front 0)
+      (place B15 435000 190000 front 0)
+      (place B2 344000 190000 front 0)
+      (place B3 351000 190000 front 0)
+      (place B4 358000 190000 front 0)
+      (place B5 365000 190000 front 0)
+      (place B6 372000 190000 front 0)
+      (place B7 379000 190000 front 0)
+      (place B8 386000 190000 front 0)
+      (place B9 393000 190000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad hand)
+      (host_version "1")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle Top 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net S0
+        (wire
+          (path Top 2000
+            30000 30000
+            30000 37017
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            330000 190000
+            88380 190000
+            22340 123960
+            22340 44677
+            30000 37017
+          )
+          (type protect)
+        )
+      )
+      (net S1
+        (wire
+          (path Top 2000
+            37000 30000
+            37000 43340
+            26357 53983
+            26357 122297
+            41788 137728
+            288921 137728
+            337000 185807
+            337000 190000
+          )
+          (type protect)
+        )
+      )
+      (net S2
+        (wire
+          (path Top 2000
+            344000 190000
+            344000 185000
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 1500
+            344000 185000
+            342374 183374
+            342374 182983
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            342374 182983
+            292289 132898
+            42638 132898
+            30374 120634
+            30374 64903
+            44000 51277
+            44000 30000
+          )
+          (type protect)
+        )
+      )
+      (net S3
+        (wire
+          (path Top 2000
+            351000 190000
+            351000 182983
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            351000 182983
+            296898 128881
+            44301 128881
+            34391 118971
+            34391 66568
+            51000 49959
+            51000 30000
+          )
+          (type protect)
+        )
+      )
+      (net S4
+        (wire
+          (path Top 2000
+            358000 190000
+            358000 182983
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            358000 182983
+            299881 124864
+            45964 124864
+            38408 117308
+            38408 88935
+            58000 69343
+            58000 30000
+          )
+          (type protect)
+        )
+      )
+      (net S5
+        (wire
+          (path Top 2000
+            365000 190000
+            365000 182983
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            365000 182983
+            302864 120847
+            47627 120847
+            42425 115645
+            42425 92261
+            65000 69686
+            65000 30000
+          )
+          (type protect)
+        )
+      )
+      (net S6
+        (wire
+          (path Top 2000
+            72000 30000
+            72000 68702
+            46442 94260
+            46442 113982
+            49290 116830
+            305847 116830
+            372000 182983
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            372000 190000
+            372000 182983
+          )
+          (type protect)
+        )
+      )
+      (net S7
+        (wire
+          (path Top 2000
+            79000 37017
+            145153 103170
+            310562 103170
+            334650 127258
+            334650 134431
+            379000 178781
+            379000 190000
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            79000 30000
+            79000 37017
+          )
+          (type protect)
+        )
+      )
+      (net S8
+        (wire
+          (path Top 2000
+            86000 30000
+            86000 37017
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            86000 37017
+            148136 99153
+            312225 99153
+            333626 120554
+            334295 120554
+            339496 125755
+            339496 130766
+            386000 177270
+            386000 190000
+          )
+          (type protect)
+        )
+      )
+      (net S9
+        (wire
+          (path Top 2000
+            93000 30000
+            93000 37017
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            93000 37017
+            151119 95136
+            314557 95136
+            335963 116542
+            336632 116542
+            343513 123423
+            343513 124761
+            393000 174248
+            393000 190000
+          )
+          (type protect)
+        )
+      )
+      (net S10
+        (wire
+          (path Top 2000
+            100000 30000
+            100000 37017
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            100000 37017
+            154101 91118
+            316453 91118
+            337860 112525
+            339638 112525
+            346700 119587
+            346700 120930
+            347530 121760
+            347530 122195
+            400000 174665
+            400000 190000
+          )
+          (type protect)
+        )
+      )
+      (net S11
+        (wire
+          (path Top 2000
+            407000 197017
+            438826 197017
+            440535 195308
+            440535 182329
+            281189 22983
+            107000 22983
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            407000 190000
+            407000 197017
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            107000 30000
+            107000 22983
+          )
+          (type protect)
+        )
+      )
+      (net S12
+        (wire
+          (path Top 2000
+            414000 190000
+            414000 182983
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            114000 30000
+            114000 37017
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            114000 37017
+            135431 58448
+            289465 58448
+            339525 108508
+            341301 108508
+            350717 117924
+            350717 119267
+            414000 182550
+            414000 182983
+          )
+          (type protect)
+        )
+      )
+      (net S13
+        (wire
+          (path Top 2000
+            421000 190000
+            421000 182983
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            121000 30000
+            121000 37017
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            121000 37017
+            127924 43941
+            282414 43941
+            421000 182527
+            421000 182983
+          )
+          (type protect)
+        )
+      )
+      (net S14
+        (wire
+          (path Top 2000
+            428000 182983
+            282034 37017
+            128000 37017
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            428000 190000
+            428000 182983
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            128000 30000
+            128000 37017
+          )
+          (type protect)
+        )
+      )
+      (net S15
+        (wire
+          (path Top 2000
+            435000 182983
+            282017 30000
+            135000 30000
+          )
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            435000 190000
+            435000 182983
+          )
+          (type protect)
+        )
+      )
+    )
+  )
+)

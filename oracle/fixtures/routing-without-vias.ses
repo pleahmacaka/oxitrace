@@ -1,0 +1,39 @@
+(session "routing-without-vias"
+  (base_design "routing-without-vias")
+  (placement
+    (resolution um 10)
+    (component Pad800
+      (place A 20000 -30000 front 0)
+      (place B 180000 -30000 front 0)
+      (place C 20000 -70000 front 0)
+      (place D 180000 -70000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+    )
+    (library_out 
+    )
+    (network_out 
+      (net SIG1
+        (wire
+          (path F.Cu 2500
+            180000 -30000
+            20000 -30000
+          )
+        )
+      )
+      (net SIG2
+        (wire
+          (path F.Cu 2500
+            180000 -70000
+            20000 -70000
+          )
+        )
+      )
+    )
+  )
+)

@@ -1,0 +1,104 @@
+(session "Creepage-later-clearance-garland"
+  (base_design "Creepage-later-clearance-garland")
+  (placement
+    (resolution um 10)
+    (component HVPAD
+      (place HA 150000 60000 front 0)
+      (place HB 150000 180000 front 0)
+      (place HC 150000 300000 front 0)
+    )
+    (component SMD
+      (place LA 30000 60000 front 0)
+      (place LB 30000 180000 front 0)
+      (place LC 30000 300000 front 0)
+      (place RA 270000 60000 front 0)
+      (place RB 270000 180000 front 0)
+      (place RC 270000 300000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad hand)
+      (host_version "1")
+    )
+    (library_out 
+      (padstack "Via[0-0]_600:300_um"
+        (shape
+          (circle Top 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net "LV_A"
+        (wire
+          (path Top 2000
+            30000 60000
+            37017 60000
+          )
+        )
+        (wire
+          (path Top 2000
+            270000 60000
+            262983 60000
+          )
+        )
+        (wire
+          (path Top 2000
+            262983 60000
+            249840 73143
+            50160 73143
+            37017 60000
+          )
+        )
+      )
+      (net "LV_B"
+        (wire
+          (path Top 2000
+            30000 180000
+            37017 180000
+          )
+        )
+        (wire
+          (path Top 2000
+            270000 180000
+            262983 180000
+          )
+        )
+        (wire
+          (path Top 2000
+            262983 180000
+            249841 166858
+            50159 166858
+            37017 180000
+          )
+        )
+      )
+      (net "LV_C"
+        (wire
+          (path Top 2000
+            30000 300000
+            37017 300000
+          )
+        )
+        (wire
+          (path Top 2000
+            270000 300000
+            262983 300000
+          )
+        )
+        (wire
+          (path Top 2000
+            262983 300000
+            249841 286858
+            50159 286858
+            37017 300000
+          )
+        )
+      )
+    )
+  )
+)

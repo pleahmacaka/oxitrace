@@ -1,0 +1,32 @@
+(session "Optimizer-fanout-via-zero-move"
+  (base_design "Optimizer-fanout-via-zero-move")
+  (placement
+    (resolution um 10)
+    (component SMD
+      (place O1 72000 -33350 front 0)
+      (place S1 20000 -30000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad hand)
+      (host_version "1")
+    )
+    (library_out 
+      (padstack "Via[0-1]_300:150_um"
+        (shape
+          (circle Top 3000 0 0)
+        )
+        (shape
+          (circle Bottom 3000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+    )
+  )
+)

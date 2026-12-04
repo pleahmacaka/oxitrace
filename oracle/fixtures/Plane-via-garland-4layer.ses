@@ -1,0 +1,244 @@
+(session "Plane-via-garland-4layer"
+  (base_design "Plane-via-garland-4layer")
+  (placement
+    (resolution um 10)
+    (component "PinHeader_1x02_P2.54mm_Vertical"
+      (place J1 35000 -112000 front 0)
+    )
+    (component "R_0805_2012Metric"
+      (place R1 220000 -160000 front 90)
+      (place R2 265000 -160000 front 90)
+      (place R3 310000 -160000 front 90)
+      (place R4 355000 -160000 front 90)
+    )
+    (component "C_0805_2012Metric"
+      (place C1 120000 -55000 front 0)
+    )
+    (component "LED_0805_2012Metric"
+      (place D1 220000 -80000 front 90)
+      (place D2 265000 -80000 front 90)
+      (place D3 310000 -80000 front 90)
+      (place D4 355000 -80000 front 90)
+    )
+    (component "SOIC-8_3.9x4.9mm_P1.27mm"
+      (place U1 120000 -125000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "10.0.8-11-ge2accaa02b-dirty")
+    )
+    (library_out 
+      (padstack "Via[0-3]_600:300_um"
+        (shape
+          (circle F.Cu 6000 0 0)
+        )
+        (shape
+          (circle In1.Cu 6000 0 0)
+        )
+        (shape
+          (circle In2.Cu 6000 0 0)
+        )
+        (shape
+          (circle B.Cu 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net GND
+        (wire
+          (path F.Cu 2000
+            362387 -96762
+            355000 -89375
+          )
+        )
+        (via "Via[0-3]_600:300_um" 362387 -96762
+        )
+        (wire
+          (path F.Cu 2000
+            265000 -89375
+            310000 -89375
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            230223 -89375
+            265000 -89375
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            230223 -89375
+            220000 -89375
+          )
+        )
+        (via "Via[0-3]_600:300_um" 230223 -89375
+        )
+        (wire
+          (path F.Cu 2000
+            137156 -62656
+            129500 -55000
+          )
+        )
+        (via "Via[0-3]_600:300_um" 137156 -62656
+        )
+        (wire
+          (path F.Cu 2000
+            89097 -150203
+            95250 -144050
+          )
+        )
+        (via "Via[0-3]_600:300_um" 89097 -150203
+        )
+      )
+      (net +3V3
+        (wire
+          (path F.Cu 2000
+            102844 -62656
+            110500 -55000
+          )
+        )
+        (via "Via[0-3]_600:300_um" 102844 -62656
+        )
+        (wire
+          (path F.Cu 2000
+            144750 -105950
+            131748 -105950
+          )
+        )
+        (via "Via[0-3]_600:300_um" 131748 -105950
+        )
+      )
+      (net PB0
+        (wire
+          (path F.Cu 2000
+            144750 -144050
+            169825 -169125
+            220000 -169125
+          )
+        )
+      )
+      (net LED1
+        (wire
+          (path B.Cu 2000
+            220000 -142653
+            209682 -132335
+            209682 -69000
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            220000 -142653
+            220000 -150875
+          )
+        )
+        (via "Via[0-3]_600:300_um" 220000 -142653
+        )
+        (wire
+          (path F.Cu 2000
+            209682 -69000
+            218375 -69000
+            220000 -70625
+          )
+        )
+        (via "Via[0-3]_600:300_um" 209682 -69000
+        )
+      )
+      (net LED4
+        (wire
+          (path F.Cu 2000
+            355000 -150875
+            344822 -140697
+            344822 -80803
+            355000 -70625
+          )
+        )
+      )
+      (net LED2
+        (wire
+          (path B.Cu 2000
+            265000 -142527
+            265000 -79203
+            275203 -69000
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            265000 -142527
+            265000 -150875
+          )
+        )
+        (via "Via[0-3]_600:300_um" 265000 -142527
+        )
+        (wire
+          (path F.Cu 2000
+            275203 -69000
+            266625 -69000
+            265000 -70625
+          )
+        )
+        (via "Via[0-3]_600:300_um" 275203 -69000
+        )
+      )
+      (net PB3
+        (wire
+          (path F.Cu 2000
+            95250 -118650
+            101879 -118650
+            160635 -177406
+            346719 -177406
+            355000 -169125
+          )
+        )
+      )
+      (net PB1
+        (wire
+          (path F.Cu 2000
+            144750 -131350
+            227225 -131350
+            265000 -169125
+          )
+        )
+      )
+      (net PB2
+        (wire
+          (path F.Cu 2000
+            144750 -118650
+            259525 -118650
+            310000 -169125
+          )
+        )
+      )
+      (net LED3
+        (wire
+          (path B.Cu 2000
+            310000 -142683
+            317471 -135212
+            317471 -78096
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            310000 -142683
+            310000 -150875
+          )
+        )
+        (via "Via[0-3]_600:300_um" 310000 -142683
+        )
+        (wire
+          (path F.Cu 2000
+            317471 -78096
+            310000 -70625
+          )
+        )
+        (via "Via[0-3]_600:300_um" 317471 -78096
+        )
+      )
+    )
+  )
+)

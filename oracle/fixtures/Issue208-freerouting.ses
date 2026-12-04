@@ -1,0 +1,45 @@
+(session "Issue208-freerouting"
+  (base_design "Issue208-freerouting")
+  (placement
+    (resolution um 10)
+    (component "SnapEDA:TE_1-2199119-5"
+      (place J1 311912 -836386 front 0)
+      (place J10 996358 -402214 front 180)
+      (place J11 1222588 -402310 front 180)
+      (place J13 1447970 -402686 front 180)
+      (place J2 538048 -835900 front 0)
+      (place J3 763270 -836168 front 0)
+      (place J4 987806 -835914 front 0)
+      (place J5 1213612 -836422 front 0)
+      (place J6 1440968 -835818 front 0)
+      (place J7 318348 -404088 front 180)
+      (place J8 544928 -403012 front 180)
+      (place J9 769452 -402818 front 180)
+    )
+    (component "MountingHole:MountingHole_3.2mm_M3_Pad_Via"
+      (place H3 1463849 -653589 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "7.0.2")
+    )
+    (library_out 
+      (padstack "Via[0-1]_685.8:330.2_um"
+        (shape
+          (circle F.Cu 6858 0 0)
+        )
+        (shape
+          (circle B.Cu 6858 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+    )
+  )
+)

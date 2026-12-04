@@ -1,0 +1,45 @@
+(session "KiCad10-roundrect-pads"
+  (base_design "KiCad10-roundrect-pads")
+  (placement
+    (resolution um 10)
+    (component "R_0603_1608Metric"
+      (place R1 30000 40000 front 0)
+      (place R2 56500 40000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "10.0.8")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle F.Cu 6000 0 0)
+        )
+        (shape
+          (circle B.Cu 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net D
+        (wire
+          (path F.Cu 2000
+            13942 46631
+            15527 48216
+            56534 48216
+            64750 40000
+          )
+        )
+        (via "Via[0-1]_600:300_um" 13942 46631
+          (type protect)
+        )
+      )
+    )
+  )
+)

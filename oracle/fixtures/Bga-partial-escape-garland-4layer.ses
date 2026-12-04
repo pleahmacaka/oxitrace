@@ -1,0 +1,149 @@
+(session "Bga-partial-escape-garland-4layer"
+  (base_design "Bga-partial-escape-garland-4layer")
+  (placement
+    (resolution um 10)
+    (component "PinHeader_1x10"
+      (place J2 550000 -85000 front 0)
+      (place J3 300000 -85000 front 0)
+    )
+    (component "BGA-25_5x5_1.0mm"
+      (place U3 420000 -200000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "10.0.8")
+    )
+    (library_out 
+      (padstack "Via[0-3]_600:300_um"
+        (shape
+          (circle F.Cu 6000 0 0)
+        )
+        (shape
+          (circle In1.Cu 6000 0 0)
+        )
+        (shape
+          (circle In2.Cu 6000 0 0)
+        )
+        (shape
+          (circle B.Cu 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net GND
+        (wire
+          (path F.Cu 2000
+            410000 -190000
+            420000 -200000
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            420000 -200000
+            430000 -210000
+          )
+        )
+      )
+      (net "BGA_A1"
+        (wire
+          (path F.Cu 2000
+            550000 -85000
+            486051 -85000
+            400000 -171051
+            400000 -180000
+          )
+        )
+      )
+      (net "BGA_A2"
+        (wire
+          (path F.Cu 2000
+            550000 -110400
+            519077 -141323
+            435408 -141323
+            410000 -166731
+            410000 -180000
+          )
+        )
+      )
+      (net "BGA_A3"
+        (wire
+          (path F.Cu 2000
+            550000 -135800
+            540460 -145340
+            437071 -145340
+            427136 -155275
+            427136 -172864
+            420000 -180000
+          )
+        )
+      )
+      (net "BGA_A4"
+        (wire
+          (path F.Cu 2000
+            550000 -161200
+            538157 -149357
+            438734 -149357
+            431153 -156938
+            431153 -178847
+            430000 -180000
+          )
+        )
+      )
+      (net "BGA_A5"
+        (wire
+          (path F.Cu 2000
+            440000 -180000
+            440055 -179945
+            440055 -159850
+            442512 -157393
+            514918 -157393
+            544125 -186600
+            550000 -186600
+          )
+        )
+      )
+      (net "BGA_B5"
+        (wire
+          (path F.Cu 2000
+            436038 -163446
+            436038 -157735
+            440398 -153375
+            519408 -153375
+            521618 -155585
+          )
+        )
+        (wire
+          (path In2.Cu 2000
+            550000 -262800
+            521618 -234418
+            521618 -155585
+          )
+        )
+        (wire
+          (path F.Cu 1500
+            436038 -163446
+            435233 -164251
+            435233 -185253
+            436038 -186058
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            436038 -186058
+            439979 -189999
+            440000 -189999
+            440000 -190000
+          )
+        )
+        (via "Via[0-3]_600:300_um" 521618 -155585
+        )
+      )
+    )
+  )
+)

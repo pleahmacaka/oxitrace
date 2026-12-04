@@ -1,0 +1,55 @@
+(session "Plane-outside-outline-2layer"
+  (base_design "Plane-outside-outline-2layer")
+  (placement
+    (resolution um 10)
+    (component "PinHeader_1x01_P2.54mm_Vertical"
+      (place J1 80000 -100000 front 0)
+      (place J2 320000 -100000 front 0)
+      (place J3 50000 -220000 front 0)
+      (place J4 200000 -225000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "10.0.8-10.0.8~ubuntu24.04.1")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle F.Cu 6000 0 0)
+        )
+        (shape
+          (circle B.Cu 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net GND
+        (wire
+          (path B.Cu 2500
+            80000 -100000
+            80000 -135976
+            148097 -204073
+            251857 -204073
+            320000 -135930
+            320000 -100000
+          )
+        )
+      )
+      (net SIG
+        (wire
+          (path F.Cu 2500
+            200000 -201000
+            200000 -249000
+          )
+          (type protect)
+        )
+      )
+    )
+  )
+)

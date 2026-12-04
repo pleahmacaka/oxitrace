@@ -1,0 +1,54 @@
+(session "Netless-copper-on-pad-2layer"
+  (base_design "Netless-copper-on-pad-2layer")
+  (placement
+    (resolution um 10)
+    (component ""
+      (place P5b 340000 -50000 front 0)
+    )
+    (component ::1
+      (place P5a 60000 -50000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "10.0.8-10.0.8~ubuntu24.04.1")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle F.Cu 6000 0 0)
+        )
+        (shape
+          (circle B.Cu 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net N5
+        (wire
+          (path F.Cu 2000
+            329483 -50000
+            70517 -50000
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            340000 -50000
+            329483 -50000
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            60000 -50000
+            70517 -50000
+          )
+        )
+      )
+    )
+  )
+)

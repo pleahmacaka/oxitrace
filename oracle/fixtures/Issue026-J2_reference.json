@@ -1,0 +1,888 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-04T07:25:36.923394100Z",
+  "app_version": "2.6.1-SNAPSHOT",
+  "git_sha": "unknown",
+  "fixture": {
+    "filename": "Issue026-J2_reference.dsn",
+    "sha256": "878b19e25675ac618de3224ae82d252068def794e6ee8d226582ca3d41f0b6d2"
+  },
+  "settings_snapshot": {
+    "autorouter": {
+      "enabled": true,
+      "algorithm": "freerouting-router",
+      "max_passes": 0,
+      "stagnation_pass_limit": 10,
+      "max_items": 2147483647,
+      "save_intermediate_stages": false,
+      "ignore_net_classes": [],
+      "start_necked": true,
+      "fallback_strategies": "direct-first,fanout-retry,short-escape,open-escape,no-fanout,continue-auto-neck",
+      "explore_fallback_strategies": "short-escape,open-escape",
+      "smd_net_via_cost_factor": 0.10,
+      "residual_repair_max_open": 4,
+      "explore_patience": 0,
+      "via_in_pad": false,
+      "via_touching_pad": false,
+      "fanout_via_pad_gap": 0.00,
+      "ball_escape_order": "auto",
+      "exit_stubs": true
+    },
+    "fanout": {
+      "enabled": true,
+      "max_passes": 20,
+      "max_items": 2147483647,
+      "max_milliseconds_per_pin": 10000,
+      "ripup_allowed": true,
+      "min_escape_length_mm": 2.50,
+      "max_escape_length_mm": 4.50,
+      "start_via_diameter_mm": 0.25,
+      "end_via_diameter_mm": 0.25,
+      "pin_sorting_order": "outer_first",
+      "fallback_to_board_vias": true,
+      "retry_without_escape_window": false,
+      "strategy": "eager",
+      "two_layer_bga": "no_fanout",
+      "bga_escape_enabled": true,
+      "bga_escape_min_pins": 9
+    },
+    "copper_to_edge_clearance_um": 250.00,
+    "hole_clearance_um": 0.00,
+    "hole_to_hole_um": 250.00,
+    "clearance_tolerance_um": 1.00,
+    "plane_nets": [],
+    "plane_as_obstacle": false,
+    "meander_min_amplitude_mm": 0.20,
+    "meander_max_amplitude_mm": 1.00,
+    "meander_spacing_mm": 0.60,
+    "meander_corner_style": "FILLET",
+    "meander_radius_percentage": 80.00,
+    "meander_single_sided": false,
+    "neck_width_um": 0.00,
+    "exact_copper": true,
+    "strict_drc": false,
+    "job_timeout": "00:30:00",
+    "validation_warnings": [],
+    "trace_pull_tight_accuracy": 500,
+    "allowed_via_types": true,
+    "automatic_neckdown": true,
+    "optimizer": {
+      "enabled": true,
+      "algorithm": "freerouting-optimizer",
+      "max_passes": 100,
+      "max_items": 2147483647,
+      "patience": "BALANCED",
+      "enable_preflight_guards": true,
+      "additional_ripup_cost_factor_at_start": 10,
+      "keep_increased_ripup_costs": false,
+      "via_nudge_enabled": false,
+      "step_slide_enabled": true,
+      "trace_ripup_cost_factor": 0.60,
+      "max_autoroute_passes": 6
+    },
+    "scoring": {
+      "default_preferred_direction_trace_cost": 1.00,
+      "default_undesired_direction_trace_cost": 1.00,
+      "via_costs": 50,
+      "plane_via_costs": 5,
+      "start_ripup_costs": 100,
+      "default_bend_cost": 0.00,
+      "unrouted_net_penalty": 5000000.00,
+      "clearance_violation_penalty": 1000000.00,
+      "bend_penalty": 10.00
+    },
+    "router_scoring": {
+      "version": "V2_CONTINUOUS",
+      "unrouted_connection_weight": 1000.00,
+      "unrouted_free_fraction": 0.50,
+      "unrouted_first_half_weight": 333.33,
+      "unrouted_second_half_weight": 666.67,
+      "clearance_violation_count_weight": 25.00,
+      "clearance_violation_depth_weight": 300.00,
+      "clearance_violation_depth_scale": 1000.00
+    },
+    "optimizer_scoring": {
+      "version": "V2_LOWER_BOUND",
+      "excess_wire_length_weight": 1000.00,
+      "excess_via_weight": 2000.00,
+      "excess_bend_weight": 500.00,
+      "length_floor": 1.00,
+      "difficulty_scale_floor": 1.00
+    },
+    "max_threads": 1,
+    "result_json": "C:\\Projects\\oxitrace\\oracle\\fixtures\\Issue026-J2_reference.json",
+    "layers": [
+      {
+        "routable": true,
+        "preferred_direction_horizontal": true,
+        "bend_cost": 0.00
+      },
+      {
+        "routable": true,
+        "preferred_direction_horizontal": false,
+        "bend_cost": 0.00
+      }
+    ]
+  },
+  "phases": {
+    "fanout": {
+      "before": {
+        "board_statistics": {
+          "host": "KiCad's Pcbnew,5.1.5-52549c5~86~ubuntu16.04.1",
+          "unit": "mm",
+          "board": {
+            "bounding_box": {
+              "x": 1059.45,
+              "y": -985.25,
+              "width": 471.90,
+              "height": 256.00
+            },
+            "size": {
+              "x": 0.00,
+              "y": 0.00,
+              "width": 471.90,
+              "height": 256.00
+            },
+            "area_cm2": 12.08
+          },
+          "layers": {
+            "total_count": 2,
+            "signal_count": 2
+          },
+          "items": {
+            "total_count": 81,
+            "trace_count": 0,
+            "via_count": 0,
+            "conduction_area_count": 0,
+            "drill_item_count": 0,
+            "pin_count": 59,
+            "component_count": 17,
+            "other_count": 5
+          },
+          "components": {
+            "total_count": 2
+          },
+          "pads": {
+            "total_count": 59
+          },
+          "nets": {
+            "total_count": 24,
+            "class_count": 1
+          },
+          "connections": {
+            "maximum_count": 33,
+            "incomplete_count": 33
+          },
+          "traces": {
+            "total_count": 0,
+            "total_segment_count": 0,
+            "total_length": 0.00,
+            "total_length_mm": 0.00,
+            "total_weighted_length": 0.00,
+            "average_length": 0.00,
+            "total_vertical_length": 0.00,
+            "total_horizontal_length": 0.00,
+            "total_angled_length": 0.00
+          },
+          "bends": {
+            "total_count": 0,
+            "90_degree_count": 0,
+            "45_degree_count": 0,
+            "other_angle_count": 0
+          },
+          "vias": {
+            "total_count": 0,
+            "through_hole_count": 0,
+            "blind_count": 0,
+            "buried_count": 0
+          },
+          "clearance_violations": {
+            "total_count": 0,
+            "pre_existing_count": 0,
+            "unfixable_count": 0,
+            "router_introduced_count": 0,
+            "new_or_changed_count": 0,
+            "total_violation_um": 0.00,
+            "fixable_violation_um": 0.00,
+            "min_violation_um": 0.00,
+            "max_violation_um": 0.00,
+            "avg_violation_um": 0.00
+          },
+          "difficulty": {
+            "pin_count": 59,
+            "signal_layer_count": 2,
+            "complexity_c": 118,
+            "difficulty_d": 118.00,
+            "board_area_cm2": 12.08
+          },
+          "bounds": {
+            "min_trace_length_mm": 336.88,
+            "min_via_count": 0,
+            "min_bend_count": 16
+          },
+          "fanout": {
+            "total_smd_pins": 51,
+            "pins_to_escape": 39,
+            "escaped_count": 0
+          }
+        },
+        "score_source": "not_applicable"
+      },
+      "after": {
+        "board_statistics": {
+          "host": "KiCad's Pcbnew,5.1.5-52549c5~86~ubuntu16.04.1",
+          "unit": "mm",
+          "board": {
+            "bounding_box": {
+              "x": 1059.45,
+              "y": -985.25,
+              "width": 471.90,
+              "height": 256.00
+            },
+            "size": {
+              "x": 0.00,
+              "y": 0.00,
+              "width": 471.90,
+              "height": 256.00
+            },
+            "area_cm2": 12.08
+          },
+          "layers": {
+            "total_count": 2,
+            "signal_count": 2
+          },
+          "items": {
+            "total_count": 169,
+            "trace_count": 68,
+            "via_count": 20,
+            "conduction_area_count": 0,
+            "drill_item_count": 0,
+            "pin_count": 59,
+            "component_count": 17,
+            "other_count": 5
+          },
+          "components": {
+            "total_count": 2
+          },
+          "pads": {
+            "total_count": 59
+          },
+          "nets": {
+            "total_count": 24,
+            "class_count": 1
+          },
+          "connections": {
+            "maximum_count": 33,
+            "incomplete_count": 15
+          },
+          "traces": {
+            "total_count": 68,
+            "total_segment_count": 93,
+            "total_length": 1386.97,
+            "total_length_mm": 138.70,
+            "total_weighted_length": 4026594.75,
+            "average_length": 20.40,
+            "total_vertical_length": 79.53,
+            "total_horizontal_length": 1311.14,
+            "total_angled_length": 204.38
+          },
+          "bends": {
+            "total_count": 25,
+            "90_degree_count": 0,
+            "45_degree_count": 25,
+            "other_angle_count": 0
+          },
+          "vias": {
+            "total_count": 20,
+            "through_hole_count": 20,
+            "blind_count": 0,
+            "buried_count": 0
+          },
+          "clearance_violations": {
+            "total_count": 0,
+            "pre_existing_count": 0,
+            "unfixable_count": 0,
+            "router_introduced_count": 0,
+            "new_or_changed_count": 0,
+            "total_violation_um": 0.00,
+            "fixable_violation_um": 0.00,
+            "min_violation_um": 0.00,
+            "max_violation_um": 0.00,
+            "avg_violation_um": 0.00
+          },
+          "difficulty": {
+            "pin_count": 59,
+            "signal_layer_count": 2,
+            "complexity_c": 118,
+            "difficulty_d": 118.00,
+            "board_area_cm2": 12.08
+          },
+          "bounds": {
+            "min_trace_length_mm": 336.88,
+            "min_via_count": 0,
+            "min_bend_count": 16
+          },
+          "fanout": {
+            "total_smd_pins": 51,
+            "pins_to_escape": 34,
+            "escaped_count": 38
+          }
+        },
+        "score_source": "not_applicable"
+      },
+      "duration_seconds": 0.62,
+      "cpu_seconds": 0.53
+    },
+    "autorouter": {
+      "before": {
+        "board_statistics": {
+          "host": "KiCad's Pcbnew,5.1.5-52549c5~86~ubuntu16.04.1",
+          "unit": "mm",
+          "board": {
+            "bounding_box": {
+              "x": 1059.45,
+              "y": -985.25,
+              "width": 471.90,
+              "height": 256.00
+            },
+            "size": {
+              "x": 0.00,
+              "y": 0.00,
+              "width": 471.90,
+              "height": 256.00
+            },
+            "area_cm2": 12.08
+          },
+          "layers": {
+            "total_count": 2,
+            "signal_count": 2
+          },
+          "items": {
+            "total_count": 169,
+            "trace_count": 68,
+            "via_count": 20,
+            "conduction_area_count": 0,
+            "drill_item_count": 0,
+            "pin_count": 59,
+            "component_count": 17,
+            "other_count": 5
+          },
+          "components": {
+            "total_count": 2
+          },
+          "pads": {
+            "total_count": 59
+          },
+          "nets": {
+            "total_count": 24,
+            "class_count": 1
+          },
+          "connections": {
+            "maximum_count": 33,
+            "incomplete_count": 15
+          },
+          "traces": {
+            "total_count": 68,
+            "total_segment_count": 93,
+            "total_length": 1386.97,
+            "total_length_mm": 138.70,
+            "total_weighted_length": 4026594.75,
+            "average_length": 20.40,
+            "total_vertical_length": 79.53,
+            "total_horizontal_length": 1311.14,
+            "total_angled_length": 204.38
+          },
+          "bends": {
+            "total_count": 25,
+            "90_degree_count": 0,
+            "45_degree_count": 25,
+            "other_angle_count": 0
+          },
+          "vias": {
+            "total_count": 20,
+            "through_hole_count": 20,
+            "blind_count": 0,
+            "buried_count": 0
+          },
+          "clearance_violations": {
+            "total_count": 0,
+            "pre_existing_count": 0,
+            "unfixable_count": 0,
+            "router_introduced_count": 0,
+            "new_or_changed_count": 0,
+            "total_violation_um": 0.00,
+            "fixable_violation_um": 0.00,
+            "min_violation_um": 0.00,
+            "max_violation_um": 0.00,
+            "avg_violation_um": 0.00
+          },
+          "difficulty": {
+            "pin_count": 59,
+            "signal_layer_count": 2,
+            "complexity_c": 118,
+            "difficulty_d": 118.00,
+            "board_area_cm2": 12.08
+          },
+          "bounds": {
+            "min_trace_length_mm": 336.88,
+            "min_via_count": 0,
+            "min_bend_count": 16
+          },
+          "fanout": {
+            "total_smd_pins": 51,
+            "pins_to_escape": 34,
+            "escaped_count": 38
+          }
+        },
+        "score": 393.94,
+        "router_score": 393.94,
+        "optimizer_score": 622.88,
+        "score_source": "current"
+      },
+      "after": {
+        "board_statistics": {
+          "host": "KiCad's Pcbnew,5.1.5-52549c5~86~ubuntu16.04.1",
+          "unit": "mm",
+          "board": {
+            "bounding_box": {
+              "x": 1059.45,
+              "y": -985.25,
+              "width": 471.90,
+              "height": 256.00
+            },
+            "size": {
+              "x": 0.00,
+              "y": 0.00,
+              "width": 471.90,
+              "height": 256.00
+            },
+            "area_cm2": 12.08
+          },
+          "layers": {
+            "total_count": 2,
+            "signal_count": 2
+          },
+          "items": {
+            "total_count": 182,
+            "trace_count": 83,
+            "via_count": 18,
+            "conduction_area_count": 0,
+            "drill_item_count": 0,
+            "pin_count": 59,
+            "component_count": 17,
+            "other_count": 5
+          },
+          "components": {
+            "total_count": 2
+          },
+          "pads": {
+            "total_count": 59
+          },
+          "nets": {
+            "total_count": 24,
+            "class_count": 1
+          },
+          "connections": {
+            "maximum_count": 33,
+            "incomplete_count": 0
+          },
+          "traces": {
+            "total_count": 83,
+            "total_segment_count": 121,
+            "total_length": 3787.12,
+            "total_length_mm": 378.71,
+            "total_weighted_length": 11830177.00,
+            "average_length": 45.63,
+            "total_vertical_length": 81.64,
+            "total_horizontal_length": 2539.22,
+            "total_angled_length": 861.03
+          },
+          "bends": {
+            "total_count": 38,
+            "90_degree_count": 0,
+            "45_degree_count": 38,
+            "other_angle_count": 0
+          },
+          "vias": {
+            "total_count": 18,
+            "through_hole_count": 18,
+            "blind_count": 0,
+            "buried_count": 0
+          },
+          "clearance_violations": {
+            "total_count": 0,
+            "pre_existing_count": 0,
+            "unfixable_count": 0,
+            "router_introduced_count": 0,
+            "new_or_changed_count": 0,
+            "total_violation_um": 0.00,
+            "fixable_violation_um": 0.00,
+            "min_violation_um": 0.00,
+            "max_violation_um": 0.00,
+            "avg_violation_um": 0.00
+          },
+          "difficulty": {
+            "pin_count": 59,
+            "signal_layer_count": 2,
+            "complexity_c": 118,
+            "difficulty_d": 118.00,
+            "board_area_cm2": 12.08
+          },
+          "bounds": {
+            "min_trace_length_mm": 336.88,
+            "min_via_count": 0,
+            "min_bend_count": 16
+          },
+          "fanout": {
+            "total_smd_pins": 51,
+            "pins_to_escape": 0,
+            "escaped_count": 39
+          }
+        },
+        "score": 1000.00,
+        "router_score": 1000.00,
+        "optimizer_score": 477.52,
+        "score_source": "current"
+      },
+      "duration_seconds": 0.79,
+      "cpu_seconds": 0.48,
+      "passes_completed": 4,
+      "total_allocated_gb": 0.21,
+      "peak_heap_mb": 128.39
+    },
+    "optimizer": {
+      "before": {
+        "board_statistics": {
+          "host": "KiCad's Pcbnew,5.1.5-52549c5~86~ubuntu16.04.1",
+          "unit": "mm",
+          "board": {
+            "bounding_box": {
+              "x": 1059.45,
+              "y": -985.25,
+              "width": 471.90,
+              "height": 256.00
+            },
+            "size": {
+              "x": 0.00,
+              "y": 0.00,
+              "width": 471.90,
+              "height": 256.00
+            },
+            "area_cm2": 12.08
+          },
+          "layers": {
+            "total_count": 2,
+            "signal_count": 2
+          },
+          "items": {
+            "total_count": 182,
+            "trace_count": 83,
+            "via_count": 18,
+            "conduction_area_count": 0,
+            "drill_item_count": 0,
+            "pin_count": 59,
+            "component_count": 17,
+            "other_count": 5
+          },
+          "components": {
+            "total_count": 2
+          },
+          "pads": {
+            "total_count": 59
+          },
+          "nets": {
+            "total_count": 24,
+            "class_count": 1
+          },
+          "connections": {
+            "maximum_count": 33,
+            "incomplete_count": 0
+          },
+          "traces": {
+            "total_count": 83,
+            "total_segment_count": 121,
+            "total_length": 3787.12,
+            "total_length_mm": 378.71,
+            "total_weighted_length": 11830177.00,
+            "average_length": 45.63,
+            "total_vertical_length": 81.64,
+            "total_horizontal_length": 2539.22,
+            "total_angled_length": 861.03
+          },
+          "bends": {
+            "total_count": 38,
+            "90_degree_count": 0,
+            "45_degree_count": 38,
+            "other_angle_count": 0
+          },
+          "vias": {
+            "total_count": 18,
+            "through_hole_count": 18,
+            "blind_count": 0,
+            "buried_count": 0
+          },
+          "clearance_violations": {
+            "total_count": 0,
+            "pre_existing_count": 0,
+            "unfixable_count": 0,
+            "router_introduced_count": 0,
+            "new_or_changed_count": 0,
+            "total_violation_um": 0.00,
+            "fixable_violation_um": 0.00,
+            "min_violation_um": 0.00,
+            "max_violation_um": 0.00,
+            "avg_violation_um": 0.00
+          },
+          "difficulty": {
+            "pin_count": 59,
+            "signal_layer_count": 2,
+            "complexity_c": 118,
+            "difficulty_d": 118.00,
+            "board_area_cm2": 12.08
+          },
+          "bounds": {
+            "min_trace_length_mm": 336.88,
+            "min_via_count": 0,
+            "min_bend_count": 16
+          },
+          "fanout": {
+            "total_smd_pins": 51,
+            "pins_to_escape": 0,
+            "escaped_count": 39
+          }
+        },
+        "score": 477.52,
+        "router_score": 1000.00,
+        "optimizer_score": 477.52,
+        "score_source": "current"
+      },
+      "after": {
+        "board_statistics": {
+          "host": "KiCad's Pcbnew,5.1.5-52549c5~86~ubuntu16.04.1",
+          "unit": "mm",
+          "board": {
+            "bounding_box": {
+              "x": 1059.45,
+              "y": -985.25,
+              "width": 471.90,
+              "height": 256.00
+            },
+            "size": {
+              "x": 0.00,
+              "y": 0.00,
+              "width": 471.90,
+              "height": 256.00
+            },
+            "area_cm2": 12.08
+          },
+          "layers": {
+            "total_count": 2,
+            "signal_count": 2
+          },
+          "items": {
+            "total_count": 184,
+            "trace_count": 85,
+            "via_count": 18,
+            "conduction_area_count": 0,
+            "drill_item_count": 0,
+            "pin_count": 59,
+            "component_count": 17,
+            "other_count": 5
+          },
+          "components": {
+            "total_count": 2
+          },
+          "pads": {
+            "total_count": 59
+          },
+          "nets": {
+            "total_count": 24,
+            "class_count": 1
+          },
+          "connections": {
+            "maximum_count": 33,
+            "incomplete_count": 0
+          },
+          "traces": {
+            "total_count": 85,
+            "total_segment_count": 125,
+            "total_length": 3752.61,
+            "total_length_mm": 375.26,
+            "total_weighted_length": 11714514.00,
+            "average_length": 44.15,
+            "total_vertical_length": 86.43,
+            "total_horizontal_length": 2290.63,
+            "total_angled_length": 730.89
+          },
+          "bends": {
+            "total_count": 40,
+            "90_degree_count": 0,
+            "45_degree_count": 40,
+            "other_angle_count": 0
+          },
+          "vias": {
+            "total_count": 18,
+            "through_hole_count": 18,
+            "blind_count": 0,
+            "buried_count": 0
+          },
+          "clearance_violations": {
+            "total_count": 0,
+            "pre_existing_count": 0,
+            "unfixable_count": 0,
+            "router_introduced_count": 0,
+            "new_or_changed_count": 0,
+            "total_violation_um": 0.00,
+            "fixable_violation_um": 0.00,
+            "min_violation_um": 0.00,
+            "max_violation_um": 0.00,
+            "avg_violation_um": 0.00
+          },
+          "difficulty": {
+            "pin_count": 59,
+            "signal_layer_count": 2,
+            "complexity_c": 118,
+            "difficulty_d": 118.00,
+            "board_area_cm2": 12.08
+          },
+          "bounds": {
+            "min_trace_length_mm": 336.88,
+            "min_via_count": 0,
+            "min_bend_count": 16
+          },
+          "fanout": {
+            "total_smd_pins": 51,
+            "pins_to_escape": 0,
+            "escaped_count": 39
+          }
+        },
+        "score": 479.29,
+        "router_score": 1000.00,
+        "optimizer_score": 479.29,
+        "score_source": "current"
+      },
+      "duration_seconds": 1.55,
+      "cpu_seconds": 0.88,
+      "passes_completed": 1,
+      "total_allocated_gb": 0.56,
+      "peak_heap_mb": 108.34
+    }
+  },
+  "board_statistics": {
+    "host": "KiCad's Pcbnew,5.1.5-52549c5~86~ubuntu16.04.1",
+    "unit": "mm",
+    "board": {
+      "bounding_box": {
+        "x": 1059.45,
+        "y": -985.25,
+        "width": 471.90,
+        "height": 256.00
+      },
+      "size": {
+        "x": 0.00,
+        "y": 0.00,
+        "width": 471.90,
+        "height": 256.00
+      },
+      "area_cm2": 12.08
+    },
+    "layers": {
+      "total_count": 2,
+      "signal_count": 2
+    },
+    "items": {
+      "total_count": 184,
+      "trace_count": 85,
+      "via_count": 18,
+      "conduction_area_count": 0,
+      "drill_item_count": 0,
+      "pin_count": 59,
+      "component_count": 17,
+      "other_count": 5
+    },
+    "components": {
+      "total_count": 2
+    },
+    "pads": {
+      "total_count": 59
+    },
+    "nets": {
+      "total_count": 24,
+      "class_count": 1
+    },
+    "connections": {
+      "maximum_count": 33,
+      "incomplete_count": 0
+    },
+    "traces": {
+      "total_count": 85,
+      "total_segment_count": 125,
+      "total_length": 3752.61,
+      "total_length_mm": 375.26,
+      "total_weighted_length": 11714514.00,
+      "average_length": 44.15,
+      "total_vertical_length": 86.43,
+      "total_horizontal_length": 2290.63,
+      "total_angled_length": 730.89
+    },
+    "bends": {
+      "total_count": 40,
+      "90_degree_count": 0,
+      "45_degree_count": 40,
+      "other_angle_count": 0
+    },
+    "vias": {
+      "total_count": 18,
+      "through_hole_count": 18,
+      "blind_count": 0,
+      "buried_count": 0
+    },
+    "clearance_violations": {
+      "total_count": 0,
+      "pre_existing_count": 0,
+      "unfixable_count": 0,
+      "router_introduced_count": 0,
+      "new_or_changed_count": 0,
+      "total_violation_um": 0.00,
+      "fixable_violation_um": 0.00,
+      "min_violation_um": 0.00,
+      "max_violation_um": 0.00,
+      "avg_violation_um": 0.00
+    },
+    "difficulty": {
+      "pin_count": 59,
+      "signal_layer_count": 2,
+      "complexity_c": 118,
+      "difficulty_d": 118.00,
+      "board_area_cm2": 12.08
+    },
+    "bounds": {
+      "min_trace_length_mm": 336.88,
+      "min_via_count": 0,
+      "min_bend_count": 16
+    },
+    "fanout": {
+      "total_smd_pins": 51,
+      "pins_to_escape": 0,
+      "escaped_count": 39
+    }
+  },
+  "bounds": {
+    "min_trace_length_mm": 336.88,
+    "min_via_count": 0,
+    "min_bend_count": 16
+  },
+  "normalized_score": 1000.00,
+  "optimizer_score": 479.29,
+  "resource_usage": {
+    "cpu_time": 1.19,
+    "max_memory": 413.19,
+    "peak_memory": 128.39,
+    "io_read": 0.00,
+    "io_written": 0.00
+  },
+  "final_state": "COMPLETED",
+  "exit_code": 0,
+  "output_written": true,
+  "cpu_score": 542
+}

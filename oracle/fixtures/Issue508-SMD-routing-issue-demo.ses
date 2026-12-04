@@ -1,0 +1,195 @@
+(session "Issue508-SMD-routing-issue-demo"
+  (base_design "Issue508-SMD-routing-issue-demo")
+  (placement
+    (resolution um 10)
+    (component "MiniQFN-6"
+      (place U1 750000 -450000 front 0)
+    )
+    (component "0603"
+      (place R1 200000 -350000 front 0)
+      (place R2 1300000 -350000 front 0)
+      (place R3 200000 -550000 front 0)
+      (place R4 1300000 -550000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "freerouting-test")
+      (host_version "1.0")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle Top 6000 0 0)
+        )
+        (shape
+          (circle Bottom 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net "NET_CROSS_A"
+        (wire
+          (path Top 1500
+            726767 -446000
+            729289 -443478
+            756873 -443478
+          )
+        )
+        (wire
+          (path Bottom 2000
+            756873 -443478
+            858368 -341983
+          )
+        )
+        (wire
+          (path Top 2000
+            858368 -341983
+            1308500 -341983
+          )
+        )
+        (via "Via[0-1]_600:300_um" 858368 -341983
+        )
+        (wire
+          (path Top 2000
+            1308500 -350000
+            1308500 -341983
+          )
+        )
+        (wire
+          (path Top 1500
+            720000 -446000
+            726767 -446000
+          )
+        )
+        (via "Via[0-1]_600:300_um" 756873 -443478
+        )
+      )
+      (net "NET_CROSS_B"
+        (wire
+          (path Top 1500
+            773233 -442547
+            773233 -446000
+          )
+        )
+        (wire
+          (path Top 2000
+            191500 -341983
+            672669 -341983
+            773233 -442547
+          )
+        )
+        (wire
+          (path Top 1500
+            780000 -446000
+            773233 -446000
+          )
+        )
+        (wire
+          (path Top 2000
+            191500 -350000
+            191500 -341983
+          )
+        )
+      )
+      (net "NET_LOCAL_LEFT_MID"
+        (wire
+          (path Top 2000
+            727020 -450000
+            728898 -451878
+          )
+        )
+        (wire
+          (path Bottom 2000
+            670697 -350000
+            670697 -393677
+            728898 -451878
+          )
+        )
+        (wire
+          (path Top 2000
+            670697 -350000
+            208500 -350000
+          )
+        )
+        (via "Via[0-1]_600:300_um" 670697 -350000
+        )
+        (via "Via[0-1]_600:300_um" 728898 -451878
+        )
+        (wire
+          (path Top 1500
+            720000 -450000
+            727020 -450000
+          )
+        )
+      )
+      (net "NET_LOCAL_LEFT_BOT"
+        (wire
+          (path Top 1500
+            720000 -454000
+            713233 -454000
+          )
+        )
+        (wire
+          (path Top 1500
+            624000 -550000
+            713233 -460767
+            713233 -454000
+          )
+        )
+        (wire
+          (path Top 2000
+            208500 -550000
+            624000 -550000
+          )
+        )
+      )
+      (net "NET_LOCAL_RIGHT_MID"
+        (wire
+          (path Top 2000
+            1291500 -350000
+            1291500 -358017
+          )
+        )
+        (wire
+          (path Top 2000
+            786641 -450000
+            1199517 -450000
+            1291500 -358017
+          )
+        )
+        (wire
+          (path Top 1500
+            780000 -450000
+            786641 -450000
+          )
+        )
+      )
+      (net "NET_LOCAL_RIGHT_BOT"
+        (wire
+          (path Top 2000
+            1291500 -550000
+            1291500 -541983
+          )
+        )
+        (wire
+          (path Top 2000
+            780000 -454018
+            1203535 -454018
+            1291500 -541983
+          )
+        )
+        (wire
+          (path Top 1500
+            780000 -454000
+            780000 -454018
+          )
+        )
+      )
+    )
+  )
+)

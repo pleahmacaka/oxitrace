@@ -1,0 +1,905 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-04T08:05:35.782787Z",
+  "app_version": "2.6.1-SNAPSHOT",
+  "git_sha": "unknown",
+  "fixture": {
+    "filename": "Issue113-Protein.dsn",
+    "sha256": "c400fb8dd163e2b4c5f5ea93959da3b64d3ff96a8365b9b9a4978751def0b174"
+  },
+  "settings_snapshot": {
+    "autorouter": {
+      "enabled": true,
+      "algorithm": "freerouting-router",
+      "max_passes": 0,
+      "stagnation_pass_limit": 10,
+      "max_items": 2147483647,
+      "save_intermediate_stages": false,
+      "ignore_net_classes": [],
+      "start_necked": true,
+      "fallback_strategies": "direct-first,fanout-retry,short-escape,open-escape,no-fanout,continue-auto-neck",
+      "explore_fallback_strategies": "short-escape,open-escape",
+      "smd_net_via_cost_factor": 0.10,
+      "residual_repair_max_open": 4,
+      "explore_patience": 0,
+      "via_in_pad": false,
+      "via_touching_pad": false,
+      "fanout_via_pad_gap": 0.00,
+      "ball_escape_order": "auto",
+      "exit_stubs": true
+    },
+    "fanout": {
+      "enabled": true,
+      "max_passes": 20,
+      "max_items": 2147483647,
+      "max_milliseconds_per_pin": 10000,
+      "ripup_allowed": true,
+      "min_escape_length_mm": 2.50,
+      "max_escape_length_mm": 4.50,
+      "start_via_diameter_mm": 0.25,
+      "end_via_diameter_mm": 0.25,
+      "pin_sorting_order": "outer_first",
+      "fallback_to_board_vias": true,
+      "retry_without_escape_window": false,
+      "strategy": "eager",
+      "two_layer_bga": "no_fanout",
+      "bga_escape_enabled": true,
+      "bga_escape_min_pins": 9
+    },
+    "copper_to_edge_clearance_um": 250.00,
+    "hole_clearance_um": 0.00,
+    "hole_to_hole_um": 250.00,
+    "clearance_tolerance_um": 1.00,
+    "plane_nets": [],
+    "plane_as_obstacle": false,
+    "meander_min_amplitude_mm": 0.20,
+    "meander_max_amplitude_mm": 1.00,
+    "meander_spacing_mm": 0.60,
+    "meander_corner_style": "FILLET",
+    "meander_radius_percentage": 80.00,
+    "meander_single_sided": false,
+    "neck_width_um": 0.00,
+    "exact_copper": true,
+    "strict_drc": false,
+    "job_timeout": "00:30:00",
+    "validation_warnings": [],
+    "trace_pull_tight_accuracy": 500,
+    "allowed_via_types": true,
+    "automatic_neckdown": true,
+    "optimizer": {
+      "enabled": true,
+      "algorithm": "freerouting-optimizer",
+      "max_passes": 100,
+      "max_items": 2147483647,
+      "patience": "BALANCED",
+      "enable_preflight_guards": true,
+      "additional_ripup_cost_factor_at_start": 10,
+      "keep_increased_ripup_costs": false,
+      "via_nudge_enabled": false,
+      "step_slide_enabled": true,
+      "trace_ripup_cost_factor": 0.60,
+      "max_autoroute_passes": 6
+    },
+    "scoring": {
+      "default_preferred_direction_trace_cost": 1.00,
+      "default_undesired_direction_trace_cost": 1.00,
+      "via_costs": 50,
+      "plane_via_costs": 5,
+      "start_ripup_costs": 100,
+      "default_bend_cost": 0.00,
+      "unrouted_net_penalty": 5000000.00,
+      "clearance_violation_penalty": 1000000.00,
+      "bend_penalty": 10.00
+    },
+    "router_scoring": {
+      "version": "V2_CONTINUOUS",
+      "unrouted_connection_weight": 1000.00,
+      "unrouted_free_fraction": 0.50,
+      "unrouted_first_half_weight": 333.33,
+      "unrouted_second_half_weight": 666.67,
+      "clearance_violation_count_weight": 25.00,
+      "clearance_violation_depth_weight": 300.00,
+      "clearance_violation_depth_scale": 1000.00
+    },
+    "optimizer_scoring": {
+      "version": "V2_LOWER_BOUND",
+      "excess_wire_length_weight": 1000.00,
+      "excess_via_weight": 2000.00,
+      "excess_bend_weight": 500.00,
+      "length_floor": 1.00,
+      "difficulty_scale_floor": 1.00
+    },
+    "max_threads": 1,
+    "result_json": "C:\\Projects\\oxitrace\\oracle\\fixtures\\Issue113-Protein.json",
+    "layers": [
+      {
+        "routable": true,
+        "preferred_direction_horizontal": true,
+        "bend_cost": 0.00
+      },
+      {
+        "routable": true,
+        "preferred_direction_horizontal": false,
+        "bend_cost": 0.00
+      }
+    ]
+  },
+  "phases": {
+    "fanout": {
+      "before": {
+        "board_statistics": {
+          "host": "KiCad's Pcbnew,(6.0.5)",
+          "unit": "mm",
+          "board": {
+            "bounding_box": {
+              "x": 289.00,
+              "y": -1601.00,
+              "width": 1517.00,
+              "height": 849.50
+            },
+            "size": {
+              "x": 0.00,
+              "y": 0.00,
+              "width": 1517.00,
+              "height": 849.50
+            },
+            "area_cm2": 128.87
+          },
+          "layers": {
+            "total_count": 2,
+            "signal_count": 2
+          },
+          "items": {
+            "total_count": 1748,
+            "trace_count": 241,
+            "via_count": 0,
+            "conduction_area_count": 2,
+            "drill_item_count": 0,
+            "pin_count": 648,
+            "component_count": 856,
+            "other_count": 1
+          },
+          "components": {
+            "total_count": 78
+          },
+          "pads": {
+            "total_count": 648
+          },
+          "nets": {
+            "total_count": 203,
+            "class_count": 2
+          },
+          "connections": {
+            "maximum_count": 444,
+            "incomplete_count": 283
+          },
+          "traces": {
+            "total_count": 241,
+            "total_segment_count": 250,
+            "total_length": 4269.82,
+            "total_length_mm": 426.98,
+            "total_weighted_length": 0.00,
+            "average_length": 17.72,
+            "total_vertical_length": 857.45,
+            "total_horizontal_length": 2524.85,
+            "total_angled_length": 945.44
+          },
+          "bends": {
+            "total_count": 9,
+            "90_degree_count": 0,
+            "45_degree_count": 9,
+            "other_angle_count": 0
+          },
+          "vias": {
+            "total_count": 0,
+            "through_hole_count": 0,
+            "blind_count": 0,
+            "buried_count": 0
+          },
+          "clearance_violations": {
+            "total_count": 0,
+            "pre_existing_count": 0,
+            "unfixable_count": 0,
+            "router_introduced_count": 0,
+            "new_or_changed_count": 0,
+            "total_violation_um": 0.00,
+            "fixable_violation_um": 0.00,
+            "min_violation_um": 0.00,
+            "max_violation_um": 0.00,
+            "avg_violation_um": 0.00
+          },
+          "difficulty": {
+            "pin_count": 648,
+            "signal_layer_count": 2,
+            "complexity_c": 1296,
+            "difficulty_d": 1296.00,
+            "board_area_cm2": 128.87
+          },
+          "bounds": {
+            "min_trace_length_mm": 9148.36,
+            "min_via_count": 13,
+            "min_bend_count": 355
+          },
+          "fanout": {
+            "total_smd_pins": 411,
+            "pins_to_escape": 328,
+            "escaped_count": 65
+          }
+        },
+        "score_source": "not_applicable"
+      },
+      "after": {
+        "board_statistics": {
+          "host": "KiCad's Pcbnew,(6.0.5)",
+          "unit": "mm",
+          "board": {
+            "bounding_box": {
+              "x": 289.00,
+              "y": -1601.00,
+              "width": 1517.00,
+              "height": 849.50
+            },
+            "size": {
+              "x": 0.00,
+              "y": 0.00,
+              "width": 1517.00,
+              "height": 849.50
+            },
+            "area_cm2": 128.87
+          },
+          "layers": {
+            "total_count": 2,
+            "signal_count": 2
+          },
+          "items": {
+            "total_count": 1848,
+            "trace_count": 341,
+            "via_count": 0,
+            "conduction_area_count": 2,
+            "drill_item_count": 0,
+            "pin_count": 648,
+            "component_count": 856,
+            "other_count": 1
+          },
+          "components": {
+            "total_count": 78
+          },
+          "pads": {
+            "total_count": 648
+          },
+          "nets": {
+            "total_count": 203,
+            "class_count": 2
+          },
+          "connections": {
+            "maximum_count": 444,
+            "incomplete_count": 210
+          },
+          "traces": {
+            "total_count": 341,
+            "total_segment_count": 625,
+            "total_length": 22769.67,
+            "total_length_mm": 2276.97,
+            "total_weighted_length": 62544348.00,
+            "average_length": 66.77,
+            "total_vertical_length": 3232.96,
+            "total_horizontal_length": 10214.94,
+            "total_angled_length": 7643.39
+          },
+          "bends": {
+            "total_count": 284,
+            "90_degree_count": 2,
+            "45_degree_count": 282,
+            "other_angle_count": 0
+          },
+          "vias": {
+            "total_count": 0,
+            "through_hole_count": 0,
+            "blind_count": 0,
+            "buried_count": 0
+          },
+          "clearance_violations": {
+            "total_count": 0,
+            "pre_existing_count": 0,
+            "unfixable_count": 0,
+            "router_introduced_count": 0,
+            "new_or_changed_count": 0,
+            "total_violation_um": 0.00,
+            "fixable_violation_um": 0.00,
+            "min_violation_um": 0.00,
+            "max_violation_um": 0.00,
+            "avg_violation_um": 0.00
+          },
+          "difficulty": {
+            "pin_count": 648,
+            "signal_layer_count": 2,
+            "complexity_c": 1296,
+            "difficulty_d": 1296.00,
+            "board_area_cm2": 128.87
+          },
+          "bounds": {
+            "min_trace_length_mm": 9148.36,
+            "min_via_count": 13,
+            "min_bend_count": 355
+          },
+          "fanout": {
+            "total_smd_pins": 411,
+            "pins_to_escape": 273,
+            "escaped_count": 143
+          }
+        },
+        "score_source": "not_applicable"
+      },
+      "duration_seconds": 2.65,
+      "cpu_seconds": 2.59
+    },
+    "autorouter": {
+      "before": {
+        "board_statistics": {
+          "host": "KiCad's Pcbnew,(6.0.5)",
+          "unit": "mm",
+          "board": {
+            "bounding_box": {
+              "x": 289.00,
+              "y": -1601.00,
+              "width": 1517.00,
+              "height": 849.50
+            },
+            "size": {
+              "x": 0.00,
+              "y": 0.00,
+              "width": 1517.00,
+              "height": 849.50
+            },
+            "area_cm2": 128.87
+          },
+          "layers": {
+            "total_count": 2,
+            "signal_count": 2
+          },
+          "items": {
+            "total_count": 1848,
+            "trace_count": 341,
+            "via_count": 0,
+            "conduction_area_count": 2,
+            "drill_item_count": 0,
+            "pin_count": 648,
+            "component_count": 856,
+            "other_count": 1
+          },
+          "components": {
+            "total_count": 78
+          },
+          "pads": {
+            "total_count": 648
+          },
+          "nets": {
+            "total_count": 203,
+            "class_count": 2
+          },
+          "connections": {
+            "maximum_count": 444,
+            "incomplete_count": 210
+          },
+          "traces": {
+            "total_count": 341,
+            "total_segment_count": 625,
+            "total_length": 22769.67,
+            "total_length_mm": 2276.97,
+            "total_weighted_length": 62544348.00,
+            "average_length": 66.77,
+            "total_vertical_length": 3232.96,
+            "total_horizontal_length": 10214.94,
+            "total_angled_length": 7643.39
+          },
+          "bends": {
+            "total_count": 284,
+            "90_degree_count": 2,
+            "45_degree_count": 282,
+            "other_angle_count": 0
+          },
+          "vias": {
+            "total_count": 0,
+            "through_hole_count": 0,
+            "blind_count": 0,
+            "buried_count": 0
+          },
+          "clearance_violations": {
+            "total_count": 0,
+            "pre_existing_count": 0,
+            "unfixable_count": 0,
+            "router_introduced_count": 0,
+            "new_or_changed_count": 0,
+            "total_violation_um": 0.00,
+            "fixable_violation_um": 0.00,
+            "min_violation_um": 0.00,
+            "max_violation_um": 0.00,
+            "avg_violation_um": 0.00
+          },
+          "difficulty": {
+            "pin_count": 648,
+            "signal_layer_count": 2,
+            "complexity_c": 1296,
+            "difficulty_d": 1296.00,
+            "board_area_cm2": 128.87
+          },
+          "bounds": {
+            "min_trace_length_mm": 9148.36,
+            "min_via_count": 13,
+            "min_bend_count": 355
+          },
+          "fanout": {
+            "total_smd_pins": 411,
+            "pins_to_escape": 273,
+            "escaped_count": 143
+          }
+        },
+        "score": 369.37,
+        "router_score": 369.37,
+        "optimizer_score": 1000.00,
+        "score_source": "current"
+      },
+      "after": {
+        "board_statistics": {
+          "host": "KiCad's Pcbnew,(6.0.5)",
+          "unit": "mm",
+          "board": {
+            "bounding_box": {
+              "x": 289.00,
+              "y": -1601.00,
+              "width": 1517.00,
+              "height": 849.50
+            },
+            "size": {
+              "x": 0.00,
+              "y": 0.00,
+              "width": 1517.00,
+              "height": 849.50
+            },
+            "area_cm2": 128.87
+          },
+          "layers": {
+            "total_count": 2,
+            "signal_count": 2
+          },
+          "items": {
+            "total_count": 2736,
+            "trace_count": 905,
+            "via_count": 324,
+            "conduction_area_count": 2,
+            "drill_item_count": 0,
+            "pin_count": 648,
+            "component_count": 856,
+            "other_count": 1
+          },
+          "components": {
+            "total_count": 78
+          },
+          "pads": {
+            "total_count": 648
+          },
+          "nets": {
+            "total_count": 203,
+            "class_count": 2
+          },
+          "connections": {
+            "maximum_count": 444,
+            "incomplete_count": 75
+          },
+          "traces": {
+            "total_count": 905,
+            "total_segment_count": 1960,
+            "total_length": 72815.69,
+            "total_length_mm": 7281.57,
+            "total_weighted_length": 211379568.00,
+            "average_length": 80.46,
+            "total_vertical_length": 18044.52,
+            "total_horizontal_length": 26012.71,
+            "total_angled_length": 17872.04
+          },
+          "bends": {
+            "total_count": 1055,
+            "90_degree_count": 6,
+            "45_degree_count": 1049,
+            "other_angle_count": 0
+          },
+          "vias": {
+            "total_count": 324,
+            "through_hole_count": 324,
+            "blind_count": 0,
+            "buried_count": 0
+          },
+          "clearance_violations": {
+            "total_count": 0,
+            "pre_existing_count": 0,
+            "unfixable_count": 0,
+            "router_introduced_count": 0,
+            "new_or_changed_count": 0,
+            "total_violation_um": 0.00,
+            "fixable_violation_um": 0.00,
+            "min_violation_um": 0.00,
+            "max_violation_um": 0.00,
+            "avg_violation_um": 0.00
+          },
+          "difficulty": {
+            "pin_count": 648,
+            "signal_layer_count": 2,
+            "complexity_c": 1296,
+            "difficulty_d": 1296.00,
+            "board_area_cm2": 128.87
+          },
+          "bounds": {
+            "min_trace_length_mm": 9148.36,
+            "min_via_count": 13,
+            "min_bend_count": 355
+          },
+          "fanout": {
+            "total_smd_pins": 411,
+            "pins_to_escape": 121,
+            "escaped_count": 322
+          },
+          "unrouted_net_failures": [
+            {
+              "net_name": "/A10",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "/A17",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "/A19",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "/A21",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "/A22",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "/A23",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "/A6",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "/A9",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "/D0",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "/D10",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "/D12",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "/D14",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "/D4",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "/D5",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "/D9",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "/DA4",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "AS",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "CHOICE_RESET",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "DTACK_CPU",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "GND",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "IDE_CS0",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "IDE_IOR",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "IDE_IOW",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "IOWR",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "MUX_SW",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "RW",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "SP_CS",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "TCK",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            },
+            {
+              "net_name": "TMS",
+              "failure_type": "CONNECTION_INSERTION_FAILED",
+              "category": "INTERNAL",
+              "retryable": false,
+              "permanent_blocker": false,
+              "description": "The found connection could not be inserted into the board."
+            }
+          ]
+        },
+        "score": 774.77,
+        "router_score": 774.77,
+        "optimizer_score": 250.00,
+        "score_source": "current"
+      },
+      "duration_seconds": 107.47,
+      "cpu_seconds": 104.48,
+      "passes_completed": 5,
+      "total_allocated_gb": 101.07,
+      "peak_heap_mb": 580.12
+    },
+    "optimizer": {}
+  },
+  "board_statistics": {
+    "host": "KiCad's Pcbnew,(6.0.5)",
+    "unit": "mm",
+    "board": {
+      "bounding_box": {
+        "x": 289.00,
+        "y": -1601.00,
+        "width": 1517.00,
+        "height": 849.50
+      },
+      "size": {
+        "x": 0.00,
+        "y": 0.00,
+        "width": 1517.00,
+        "height": 849.50
+      },
+      "area_cm2": 128.87
+    },
+    "layers": {
+      "total_count": 2,
+      "signal_count": 2
+    },
+    "items": {
+      "total_count": 3544,
+      "trace_count": 1293,
+      "via_count": 744,
+      "conduction_area_count": 2,
+      "drill_item_count": 0,
+      "pin_count": 648,
+      "component_count": 856,
+      "other_count": 1
+    },
+    "components": {
+      "total_count": 78
+    },
+    "pads": {
+      "total_count": 648
+    },
+    "nets": {
+      "total_count": 203,
+      "class_count": 2
+    },
+    "connections": {
+      "maximum_count": 444,
+      "incomplete_count": 29
+    },
+    "traces": {
+      "total_count": 1293,
+      "total_segment_count": 3547,
+      "total_length": 107646.59,
+      "total_length_mm": 10764.66,
+      "total_weighted_length": 316330528.00,
+      "average_length": 83.25,
+      "total_vertical_length": 26384.51,
+      "total_horizontal_length": 40062.41,
+      "total_angled_length": 26621.54
+    },
+    "bends": {
+      "total_count": 2254,
+      "90_degree_count": 26,
+      "45_degree_count": 2228,
+      "other_angle_count": 0
+    },
+    "vias": {
+      "total_count": 744,
+      "through_hole_count": 744,
+      "blind_count": 0,
+      "buried_count": 0
+    },
+    "clearance_violations": {
+      "total_count": 1,
+      "pre_existing_count": 0,
+      "unfixable_count": 0,
+      "router_introduced_count": 1,
+      "new_or_changed_count": 1,
+      "total_violation_um": 39.17,
+      "fixable_violation_um": 39.17,
+      "min_violation_um": 39.17,
+      "max_violation_um": 39.17,
+      "avg_violation_um": 39.17
+    },
+    "difficulty": {
+      "pin_count": 648,
+      "signal_layer_count": 2,
+      "complexity_c": 1296,
+      "difficulty_d": 1296.00,
+      "board_area_cm2": 128.87
+    },
+    "bounds": {
+      "min_trace_length_mm": 9148.36,
+      "min_via_count": 13,
+      "min_bend_count": 355
+    },
+    "fanout": {
+      "total_smd_pins": 411,
+      "pins_to_escape": 39,
+      "escaped_count": 344
+    }
+  },
+  "bounds": {
+    "min_trace_length_mm": 9148.36,
+    "min_via_count": 13,
+    "min_bend_count": 355
+  },
+  "normalized_score": 912.88,
+  "resource_usage": {
+    "cpu_time": 1729.11,
+    "max_memory": 1538849.75,
+    "peak_memory": 580.12,
+    "io_read": 0.00,
+    "io_written": 0.00
+  },
+  "final_state": "TIMED_OUT",
+  "exit_code": 0,
+  "output_written": true,
+  "cpu_score": 577
+}

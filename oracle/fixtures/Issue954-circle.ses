@@ -1,0 +1,42 @@
+(session "Issue954-circle"
+  (base_design "Issue954-circle")
+  (placement
+    (resolution um 10)
+    (component "physical_hole"
+      (place P0 100000 -100000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+    )
+    (library_out 
+      (padstack Via560
+        (shape
+          (circle F.Cu 5600 0 0)
+        )
+        (shape
+          (circle B.Cu 5600 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net TEST
+        (wire
+          (path F.Cu 1500
+            111768 -128409
+            127787 -112390
+            127787 -57037
+            100000 -29250
+          )
+        )
+        (via Via560 111768 -128409
+          (type protect)
+        )
+      )
+    )
+  )
+)

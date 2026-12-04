@@ -1,0 +1,70 @@
+(session "star-ground-fromto"
+  (base_design "star-ground-fromto")
+  (placement
+    (resolution um 10)
+    (component Pad800
+      (place A 240000 -50000 front 0)
+      (place B 240000 -100000 front 0)
+      (place C 240000 -150000 front 0)
+      (place R 40000 -100000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle F.Cu 6000 0 0)
+        )
+        (shape
+          (circle B.Cu 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net GND
+        (wire
+          (path F.Cu 2500
+            40000 -100000
+            90000 -50000
+            232733 -50000
+          )
+        )
+        (wire
+          (path F.Cu 2500
+            240000 -50000
+            232733 -50000
+          )
+        )
+      )
+      (net GND
+        (wire
+          (path F.Cu 2500
+            40000 -100000
+            240000 -100000
+          )
+        )
+      )
+      (net GND
+        (wire
+          (path F.Cu 2500
+            40000 -100000
+            90000 -150000
+            232733 -150000
+          )
+        )
+        (wire
+          (path F.Cu 2500
+            240000 -150000
+            232733 -150000
+          )
+        )
+      )
+    )
+  )
+)

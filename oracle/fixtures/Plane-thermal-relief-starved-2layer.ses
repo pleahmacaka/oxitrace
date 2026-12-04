@@ -1,0 +1,79 @@
+(session "Plane-thermal-relief-starved-2layer"
+  (base_design "Plane-thermal-relief-starved-2layer")
+  (placement
+    (resolution um 10)
+    (component "PinHeader_1x01_P2.54mm_Vertical"
+      (place J1 80000 -125000 front 0)
+      (place J2 320000 -125000 front 0)
+      (place J3 40000 -200000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "10.0.8-10.0.8~ubuntu24.04.1")
+    )
+    (library_out 
+      (padstack "Via[0-1]_600:300_um"
+        (shape
+          (circle F.Cu 6000 0 0)
+        )
+        (shape
+          (circle B.Cu 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net SIG
+        (wire
+          (path B.Cu 2500
+            59250 -145750
+            59250 -200000
+            40000 -200000
+          )
+          (type protect)
+        )
+        (wire
+          (path B.Cu 2500
+            80000 -145750
+            100750 -145750
+            100750 -125000
+          )
+          (type protect)
+        )
+        (wire
+          (path B.Cu 2500
+            59250 -125000
+            59250 -145750
+            80000 -145750
+          )
+          (type protect)
+        )
+        (wire
+          (path B.Cu 2500
+            80000 -102250
+            59250 -102250
+            59250 -125000
+          )
+          (type protect)
+        )
+        (via "Via[0-1]_600:300_um" 80000 -102250
+          (type protect)
+        )
+        (via "Via[0-1]_600:300_um" 80000 -145750
+          (type protect)
+        )
+        (via "Via[0-1]_600:300_um" 100750 -125000
+          (type protect)
+        )
+        (via "Via[0-1]_600:300_um" 59250 -125000
+          (type protect)
+        )
+      )
+    )
+  )
+)

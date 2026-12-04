@@ -1,0 +1,83 @@
+(session "Plane-cycle-tail-via"
+  (base_design "Plane-cycle-tail-via")
+  (placement
+    (resolution um 10)
+    (component SMD
+      (place A 15000 15000 front 0)
+      (place B 145000 75000 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad hand)
+      (host_version "1")
+    )
+    (library_out 
+      (padstack "Via[0-3]_600:300_um"
+        (shape
+          (circle Top 6000 0 0)
+        )
+        (shape
+          (circle In1 6000 0 0)
+        )
+        (shape
+          (circle In2 6000 0 0)
+        )
+        (shape
+          (circle Bottom 6000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net GND
+        (via "Via[0-3]_600:300_um" 120000 75000
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            145000 75000
+            120000 75000
+          )
+          (type protect)
+        )
+        (wire
+          (path In2 2500
+            120000 15000
+            120000 45000
+            80000 45000
+            80000 15000
+          )
+          (type protect)
+        )
+        (wire
+          (path In2 2000
+            80000 15000
+            120000 15000
+          )
+          (type protect)
+        )
+        (wire
+          (path In2 2000
+            40000 15000
+            80000 15000
+          )
+          (type protect)
+        )
+        (via "Via[0-3]_600:300_um" 40000 15000
+          (type protect)
+        )
+        (wire
+          (path Top 2000
+            15000 15000
+            40000 15000
+          )
+          (type protect)
+        )
+      )
+    )
+  )
+)

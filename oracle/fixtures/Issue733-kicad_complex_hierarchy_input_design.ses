@@ -1,0 +1,1550 @@
+(session "Issue733-kicad_complex_hierarchy_input_design"
+  (base_design "Issue733-kicad_complex_hierarchy_input_design")
+  (placement
+    (resolution um 10)
+    (component "complex_hierarchy:CP_Axial_L10.0mm_D4.5mm_P15.00mm_Horizontal"
+      (place C104 1266190 -607060 front 0)
+      (place C105 1397000 -772160 front 0)
+    )
+    (component "complex_hierarchy:CP_Axial_L11.0mm_D6.0mm_P18.00mm_Horizontal"
+      (place C101 1217930 -605790 front 180)
+    )
+    (component "complex_hierarchy:CP_Axial_L10.0mm_D4.5mm_P15.00mm_Horizontal::1"
+      (place C103 1600200 -783590 front 90)
+    )
+    (component "complex_hierarchy:TO-92_HandSolder"
+      (place Q201 1314450 -1153160 front 0)
+      (place Q202 1492250 -1150620 front 0)
+      (place Q204 1305560 -1257300 front 0)
+      (place Q301 1314450 -886460 front 0)
+      (place Q302 1504950 -899160 front 0)
+      (place Q304 1297940 -965200 front 0)
+    )
+    (component "complex_hierarchy:TO-92_HandSolder::1"
+      (place Q203 1517650 -1238250 front 180)
+      (place Q303 1510030 -1009650 front 180)
+    )
+    (component "complex_hierarchy:Potentiometer_Bourns_3266W_Vertical"
+      (place RV201 933450 -1254760 front 180)
+      (place RV301 933450 -1000760 front 180)
+    )
+    (component "complex_hierarchy:TO-92_HandSolder::2"
+      (place U101 1242060 -708660 front 90)
+    )
+    (component "complex_hierarchy:R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal"
+      (place R201 1098550 -1070610 front 180)
+      (place R202 1098550 -1102360 front 180)
+      (place R203 1098550 -1127760 front 180)
+      (place R204 1466850 -1089660 front 180)
+      (place R206 1733550 -1191260 front 180)
+      (place R207 1733550 -1229360 front 180)
+      (place R208 1263650 -1280160 front 180)
+      (place R211 1443990 -1268730 front 180)
+      (place R212 1344930 -1201420 front 180)
+      (place R301 1103630 -787400 front 180)
+      (place R302 1106170 -822960 front 180)
+      (place R304 1454150 -861060 front 180)
+      (place R306 1733550 -911860 front 180)
+      (place R307 1733550 -975360 front 180)
+      (place R308 1256030 -1013460 front 180)
+      (place R311 1416050 -1013460 front 180)
+      (place R312 1261110 -949960 front 180)
+    )
+    (component "complex_hierarchy:R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal::1"
+      (place R303 1029970 -849630 front 0)
+      (place R305 1377950 -810260 front 0)
+    )
+    (component "complex_hierarchy:R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal::2"
+      (place R205 1225550 -1153160 front 270)
+      (place R209 1562100 -1167130 front 270)
+      (place R210 1600200 -1165860 front 270)
+      (place R309 1568450 -899160 front 270)
+      (place R310 1612900 -899160 front 270)
+    )
+    (component "complex_hierarchy:R_Axial_DIN0204_L3.6mm_D1.6mm_P7.62mm_Horizontal::3"
+      (place R213 1028700 -1267460 front 90)
+      (place R313 1022350 -1026160 front 90)
+    )
+    (component "complex_hierarchy:DIP-8_W7.62mm_LongPads"
+      (place U102 1454150 -721360 front 90)
+      (place U201 1073150 -1242060 front 90)
+      (place U301 1073150 -962660 front 90)
+    )
+    (component "complex_hierarchy:C_Disc_D5.0mm_W2.5mm_P5.00mm"
+      (place C202 1136650 -1060450 front 0)
+      (place C203 1136650 -1127760 front 0)
+      (place C204 1381760 -1300480 front 0)
+      (place C302 1137920 -779780 front 0)
+      (place C303 1137920 -848360 front 0)
+      (place C304 1380490 -1041400 front 0)
+    )
+    (component "complex_hierarchy:C_Disc_D5.0mm_W2.5mm_P5.00mm::1"
+      (place C201 1186180 -1094740 front 180)
+      (place C301 1187450 -814070 front 180)
+    )
+    (component "complex_hierarchy:D_DO-41_SOD81_P12.70mm_Horizontal"
+      (place D101 1160780 -683260 front 180)
+    )
+    (component "complex_hierarchy:D_DO-35_SOD27_P7.62mm_Horizontal"
+      (place D201 1276350 -1059180 front 0)
+      (place D202 1276350 -1089660 front 0)
+      (place D301 1250950 -788670 front 0)
+    )
+    (component "complex_hierarchy:D_DO-35_SOD27_P7.62mm_Horizontal::1"
+      (place D203 1447800 -1235710 front 90)
+      (place D204 1409700 -1235710 front 90)
+      (place D303 1454150 -975360 front 90)
+      (place D304 1416050 -975360 front 90)
+    )
+    (component "complex_hierarchy:D_DO-35_SOD27_P7.62mm_Horizontal::2"
+      (place D302 1327150 -822960 front 180)
+    )
+    (component "complex_hierarchy:Altech_AK300_1x02_P5.00mm_45-Degree"
+      (place P101 949000 -569000 front 270)
+      (place P102 948000 -694000 front 270)
+      (place P201 946150 -1116330 front 270)
+      (place P301 949000 -850000 front 270)
+    )
+    (component "complex_hierarchy:Altech_AK300_1x02_P5.00mm_45-Degree::1"
+      (place P202 1811925 -1124575 front 90)
+      (place P302 1812000 -863000 front 90)
+    )
+    (component "complex_hierarchy:CP_Axial_L10.0mm_D4.5mm_P15.00mm_Horizontal::2"
+      (place C102 1173480 -734060 front 180)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad "KiCad's Pcbnew")
+      (host_version "10.0.2")
+    )
+    (library_out 
+      (padstack "Via[0-1]_1651:600_um"
+        (shape
+          (circle "top_copper" 16510 0 0)
+        )
+        (shape
+          (circle "bottom_copper" 16510 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net "-VAA"
+        (wire
+          (path "top_copper" 6000
+            1600200 -633590
+            1584183 -633590
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1530350 -645160
+            1530350 -627143
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1530350 -627143
+            1577736 -627143
+            1584183 -633590
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1530350 -645160
+            1530350 -663177
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1149350 -962660
+            1149350 -944643
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1149350 -944643
+            1430816 -663177
+            1530350 -663177
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1149350 -1242060
+            1149350 -1224043
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1149350 -962660
+            1149350 -980677
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1149350 -980677
+            1163367 -994694
+            1163367 -1210026
+            1149350 -1224043
+          )
+        )
+      )
+      (net "/12Vext"
+        (wire
+          (path "top_copper" 6000
+            1033780 -683260
+            1016763 -683260
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            948000 -694000
+            1006023 -694000
+            1016763 -683260
+          )
+        )
+      )
+      (net "/ampli_ht_horizontal/PIEZO_IN"
+        (wire
+          (path "bottom_copper" 4000
+            1027430 -787400
+            1027430 -799417
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            949000 -850000
+            969017 -850000
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1027430 -799417
+            1019600 -799417
+            969017 -850000
+          )
+        )
+      )
+      (net "/ampli_ht_horizontal/PIEZO_OUT"
+        (wire
+          (path "top_copper" 4000
+            1812000 -863000
+            1791983 -863000
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1733550 -911860
+            1743123 -911860
+            1791983 -863000
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1733550 -975360
+            1733550 -911860
+          )
+        )
+      )
+      (net "/ampli_ht_horizontal/S_OUT+"
+        (wire
+          (path "top_copper" 4000
+            1612900 -899160
+            1568450 -899160
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            984250 -1000760
+            1466850 -1000760
+            1568450 -899160
+          )
+        )
+      )
+      (net "/ampli_ht_horizontal/Vpil_0_3,3V"
+        (wire
+          (path "top_copper" 4000
+            1123950 -869443
+            1135490 -869443
+            1187450 -817483
+            1187450 -814070
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1098550 -869443
+            1123950 -869443
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1123950 -886460
+            1123950 -962660
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1123950 -886460
+            1123950 -869443
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1098550 -886460
+            1098550 -869443
+          )
+        )
+      )
+      (net "/ampli_ht_vertical/PIEZO_IN"
+        (wire
+          (path "top_copper" 4000
+            1022350 -1070610
+            1010333 -1070610
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            946150 -1116330
+            966167 -1116330
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1010333 -1070610
+            1010333 -1072164
+            966167 -1116330
+          )
+        )
+      )
+      (net "/ampli_ht_vertical/PIEZO_OUT"
+        (wire
+          (path "bottom_copper" 4000
+            1811925 -1124575
+            1791908 -1124575
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1733550 -1191260
+            1791908 -1132902
+            1791908 -1124575
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1733550 -1229360
+            1733550 -1191260
+          )
+        )
+      )
+      (net "/ampli_ht_vertical/S_OUT+"
+        (wire
+          (path "top_copper" 4000
+            984250 -1254760
+            1008967 -1279477
+            1033677 -1279477
+            1045012 -1268142
+            1240991 -1268142
+            1288902 -1220231
+            1508999 -1220231
+            1562100 -1167130
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1600200 -1165860
+            1563370 -1165860
+            1562100 -1167130
+          )
+        )
+      )
+      (net "/ampli_ht_vertical/Vpil_0_3,3V"
+        (wire
+          (path "top_copper" 4000
+            1123950 -1148843
+            1134220 -1148843
+            1186180 -1096883
+            1186180 -1094740
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1098550 -1148843
+            1123950 -1148843
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1123950 -1165860
+            1123950 -1242060
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1123950 -1165860
+            1123950 -1148843
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1098550 -1165860
+            1098550 -1148843
+          )
+        )
+      )
+      (net GND
+        (wire
+          (path "top_copper" 6000
+            1431760 -1300480
+            1417743 -1286463
+            1375954 -1286463
+            1369241 -1293176
+            1213483 -1293176
+            1200467 -1280160
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1037930 -605790
+            1037930 -623807
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1023480 -734060
+            1023480 -718043
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1023480 -718043
+            1016229 -710792
+            1016229 -645508
+            1037930 -623807
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1187450 -1280160
+            1200467 -1280160
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1416190 -607060
+            1300050 -607060
+            1229360 -677750
+            1229360 -695960
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1022350 -949960
+            1022350 -962977
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1028700 -1191260
+            1028700 -1178243
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1028700 -1178243
+            1035366 -1171577
+            1035366 -975993
+            1022350 -962977
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1186650 -1127760
+            1200587 -1113823
+            1200587 -1074387
+            1186650 -1060450
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1454150 -810260
+            1454150 -823277
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1484630 -1009650
+            1484630 -853757
+            1454150 -823277
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1187920 -779780
+            1163749 -779780
+            1118029 -734060
+            1023480 -734060
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1187920 -848360
+            1201857 -834423
+            1201857 -793717
+            1187920 -779780
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1430490 -1041400
+            1430490 -1176490
+            1492250 -1238250
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1037930 -605790
+            1019913 -605790
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            949000 -619000
+            1006703 -619000
+            1019913 -605790
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1023480 -734060
+            1007463 -734060
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            948000 -744000
+            997523 -744000
+            1007463 -734060
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1225550 -1229360
+            1212533 -1229360
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1028700 -1191260
+            1174433 -1191260
+            1212533 -1229360
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1811925 -1074575
+            1833532 -1052968
+            1833532 -834532
+            1812000 -813000
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            949000 -900000
+            927958 -878958
+            927958 -764042
+            948000 -744000
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1600200 -783590
+            1616217 -783590
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1812000 -813000
+            1645627 -813000
+            1616217 -783590
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1492250 -1238250
+            1492250 -1239990
+            1431760 -1300480
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1484630 -1009650
+            1452880 -1041400
+            1430490 -1041400
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1212533 -1229360
+            1186650 -1203477
+            1186650 -1127760
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1223559 -1229360
+            1212533 -1229360
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1225550 -1229360
+            1223559 -1229360
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1187450 -1280160
+            1187450 -1267143
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1187450 -1267143
+            1212533 -1242060
+            1212533 -1229360
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1028700 -1191260
+            971080 -1191260
+            946150 -1166330
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1600200 -783590
+            1584183 -783590
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1454150 -810260
+            1557513 -810260
+            1584183 -783590
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1179830 -1013460
+            1179830 -1026477
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1179830 -1026477
+            1186650 -1033297
+            1186650 -1060450
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1022350 -949960
+            998960 -949960
+            949000 -900000
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1229360 -695960
+            1229360 -738340
+            1187920 -779780
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1454150 -810260
+            1454150 -797243
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1504950 -721360
+            1504950 -746443
+            1454150 -797243
+          )
+        )
+      )
+      (net HT
+        (wire
+          (path "bottom_copper" 6000
+            1398270 -862868
+            1338089 -802687
+            1327150 -802687
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1352550 -1059180
+            1382787 -1059180
+            1398270 -1043697
+            1398270 -862868
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1454150 -861060
+            1400078 -861060
+            1398270 -862868
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1327150 -788670
+            1327150 -802687
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1313133 -788670
+            1282350 -757887
+            1168483 -757887
+            1157381 -746785
+            1157381 -720910
+            1217930 -660361
+            1217930 -605790
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1327150 -788670
+            1313133 -788670
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1217930 -605790
+            1199913 -605790
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            949000 -569000
+            1163123 -569000
+            1199913 -605790
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1466850 -1089660
+            1436370 -1059180
+            1352550 -1059180
+          )
+        )
+        (wire
+          (path "bottom_copper" 6000
+            1466850 -1089660
+            1482252 -1089660
+            1517650 -1125058
+            1517650 -1150620
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1454150 -861060
+            1517731 -861060
+            1530350 -873679
+            1530350 -899160
+          )
+        )
+      )
+      (net "Net-(U102-CAP+)"
+        (wire
+          (path "top_copper" 4000
+            1397000 -772160
+            1412017 -772160
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1479550 -721360
+            1479550 -738377
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1479550 -738377
+            1445800 -738377
+            1412017 -772160
+          )
+        )
+      )
+      (net "Net-(U102-CAP-)"
+        (wire
+          (path "bottom_copper" 4000
+            1530350 -721360
+            1530350 -738377
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1530350 -738377
+            1547000 -755027
+            1547000 -772160
+          )
+        )
+      )
+      (net "Net-(C201-Pad2)"
+        (wire
+          (path "top_copper" 4000
+            1098550 -1102360
+            1128560 -1102360
+            1136180 -1094740
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1022350 -1127760
+            1034367 -1127760
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1034367 -1127760
+            1059767 -1102360
+            1098550 -1102360
+          )
+        )
+      )
+      (net "Net-(C202-Pad1)"
+        (wire
+          (path "top_copper" 4000
+            1098550 -1070610
+            1126490 -1070610
+            1136650 -1060450
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1022350 -1102360
+            1034367 -1102360
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1034367 -1102360
+            1066117 -1070610
+            1098550 -1070610
+          )
+        )
+      )
+      (net "Net-(U201B-+)"
+        (wire
+          (path "top_copper" 4000
+            1098550 -1127760
+            1136650 -1127760
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1149350 -1165860
+            1149350 -1140460
+            1136650 -1127760
+          )
+        )
+      )
+      (net "Net-(C204-Pad1)"
+        (wire
+          (path "bottom_copper" 4000
+            1367790 -1268730
+            1367790 -1280747
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1367790 -1280747
+            1381760 -1294717
+            1381760 -1300480
+          )
+        )
+      )
+      (net "Net-(C301-Pad2)"
+        (wire
+          (path "top_copper" 4000
+            1106170 -822960
+            1128560 -822960
+            1137450 -814070
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1106170 -849630
+            1106170 -822960
+          )
+        )
+      )
+      (net "Net-(C302-Pad1)"
+        (wire
+          (path "top_copper" 4000
+            1103630 -787400
+            1130300 -787400
+            1137920 -779780
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1029970 -822960
+            1041987 -822960
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1041987 -822960
+            1077547 -787400
+            1103630 -787400
+          )
+        )
+      )
+      (net "Net-(U301B-+)"
+        (wire
+          (path "top_copper" 4000
+            1029970 -849630
+            1042045 -861705
+            1124575 -861705
+            1137920 -848360
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1149350 -886460
+            1149350 -859790
+            1137920 -848360
+          )
+        )
+      )
+      (net "Net-(C304-Pad1)"
+        (wire
+          (path "bottom_copper" 4000
+            1339850 -1013460
+            1352550 -1013460
+            1380490 -1041400
+          )
+        )
+      )
+      (net "Net-(D201-K)"
+        (wire
+          (path "top_copper" 4000
+            1352550 -1089660
+            1339533 -1089660
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1339533 -1089660
+            1309053 -1059180
+            1276350 -1059180
+          )
+        )
+      )
+      (net "Net-(D202-K)"
+        (wire
+          (path "bottom_copper" 4000
+            1276350 -1089660
+            1276350 -1102677
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1225550 -1153160
+            1276033 -1102677
+            1276350 -1102677
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1225550 -1153160
+            1238250 -1140460
+            1327150 -1140460
+          )
+        )
+      )
+      (net "Net-(D203-K)"
+        (wire
+          (path "bottom_copper" 4000
+            1409700 -1159510
+            1409700 -1172527
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1409700 -1172527
+            1447800 -1210627
+            1447800 -1235710
+          )
+        )
+      )
+      (net "Net-(D203-A)"
+        (wire
+          (path "top_copper" 4000
+            1447800 -1159510
+            1434783 -1159510
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1339850 -1153160
+            1346516 -1146494
+            1421767 -1146494
+            1434783 -1159510
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1447800 -1159510
+            1460817 -1159510
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1504950 -1137920
+            1482407 -1137920
+            1460817 -1159510
+          )
+        )
+      )
+      (net "Net-(D204-K)"
+        (wire
+          (path "top_copper" 4000
+            1504950 -1250950
+            1461770 -1250950
+            1443990 -1268730
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1330960 -1257300
+            1352550 -1235710
+            1409700 -1235710
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1409700 -1235710
+            1422717 -1235710
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1443990 -1268730
+            1422717 -1247457
+            1422717 -1235710
+          )
+        )
+      )
+      (net "Net-(D301-K)"
+        (wire
+          (path "bottom_copper" 4000
+            1250950 -822960
+            1250950 -788670
+          )
+        )
+      )
+      (net "Net-(D302-K)"
+        (wire
+          (path "bottom_copper" 4000
+            1327150 -873760
+            1327150 -822960
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1327150 -822960
+            1340167 -822960
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1377950 -810260
+            1352867 -810260
+            1340167 -822960
+          )
+        )
+      )
+      (net "Net-(D303-A)"
+        (wire
+          (path "top_copper" 4000
+            1454150 -899160
+            1441133 -899160
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1339850 -886460
+            1340166 -886144
+            1428117 -886144
+            1441133 -899160
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1454150 -899160
+            1467167 -899160
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1517650 -886460
+            1479867 -886460
+            1467167 -899160
+          )
+        )
+      )
+      (net "Net-(D303-K)"
+        (wire
+          (path "bottom_copper" 4000
+            1416050 -899160
+            1416050 -912177
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1416050 -912177
+            1454150 -950277
+            1454150 -975360
+          )
+        )
+      )
+      (net "Net-(D304-K)"
+        (wire
+          (path "bottom_copper" 4000
+            1497330 -1022350
+            1424940 -1022350
+            1416050 -1013460
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1416050 -975360
+            1403033 -975360
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1323340 -965200
+            1392873 -965200
+            1403033 -975360
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1416050 -1013460
+            1416050 -975360
+          )
+        )
+      )
+      (net VCC
+        (wire
+          (path "top_copper" 6000
+            1242060 -708660
+            1231043 -708660
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1231043 -708660
+            1205643 -734060
+            1173480 -734060
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1242060 -708660
+            1242060 -697143
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1454150 -645160
+            1454150 -663177
+          )
+        )
+        (wire
+          (path "top_copper" 6000
+            1454150 -663177
+            1420184 -697143
+            1242060 -697143
+          )
+        )
+      )
+      (net "Net-(Q201-E)"
+        (wire
+          (path "bottom_copper" 4000
+            1390650 -1089660
+            1378633 -1089660
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1378633 -1089660
+            1360640 -1107653
+            1335584 -1107653
+            1314450 -1128787
+            1314450 -1153160
+          )
+        )
+      )
+      (net "Net-(Q202-E)"
+        (wire
+          (path "bottom_copper" 4000
+            1492250 -1150620
+            1502767 -1150620
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1600200 -1242060
+            1585005 -1242060
+            1502767 -1159822
+            1502767 -1150620
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1657350 -1191260
+            1657350 -1203277
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1600200 -1242060
+            1612217 -1242060
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1612217 -1242060
+            1651000 -1203277
+            1657350 -1203277
+          )
+        )
+      )
+      (net "Net-(Q203-E)"
+        (wire
+          (path "top_copper" 4000
+            1562100 -1243330
+            1574117 -1243330
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1657350 -1229360
+            1588087 -1229360
+            1574117 -1243330
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1517650 -1238250
+            1528167 -1238250
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1562100 -1243330
+            1533247 -1243330
+            1528167 -1238250
+          )
+        )
+      )
+      (net "Net-(Q204-E)"
+        (wire
+          (path "bottom_copper" 4000
+            1344930 -1201420
+            1337014 -1201420
+            1305560 -1232874
+            1305560 -1257300
+          )
+        )
+      )
+      (net "Net-(Q204-B)"
+        (wire
+          (path "top_copper" 4000
+            1263650 -1280160
+            1299210 -1244600
+            1318260 -1244600
+          )
+        )
+      )
+      (net "Net-(Q301-E)"
+        (wire
+          (path "bottom_copper" 4000
+            1314450 -886460
+            1324967 -886460
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1377950 -861060
+            1377950 -873077
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1377950 -873077
+            1346449 -904578
+            1333883 -904578
+            1324967 -895662
+            1324967 -886460
+          )
+        )
+      )
+      (net +12V
+        (wire
+          (path "bottom_copper" 4000
+            1160780 -683260
+            1242060 -683260
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1242060 -683260
+            1266190 -659130
+            1266190 -607060
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1073150 -886460
+            1073150 -903477
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1073150 -1165860
+            1073150 -1148843
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1073150 -1148843
+            1060133 -1135826
+            1060133 -916494
+            1073150 -903477
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1160780 -683260
+            1160780 -699277
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1073150 -886460
+            1073150 -786907
+            1160780 -699277
+          )
+        )
+      )
+      (net "Net-(Q302-E)"
+        (wire
+          (path "bottom_copper" 4000
+            1612900 -943609
+            1550714 -943609
+            1515467 -908362
+            1515467 -899160
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1657350 -923877
+            1632632 -923877
+            1612900 -943609
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1612900 -963343
+            1612900 -943609
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1504950 -899160
+            1515467 -899160
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1657350 -911860
+            1657350 -923877
+          )
+        )
+        (wire
+          (path "bottom_copper" 4000
+            1612900 -975360
+            1612900 -963343
+          )
+        )
+      )
+      (net "Net-(Q303-E)"
+        (wire
+          (path "top_copper" 4000
+            1568450 -975360
+            1580467 -975360
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1657350 -975360
+            1645333 -975360
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1645333 -975360
+            1633317 -963344
+            1592483 -963344
+            1580467 -975360
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1510030 -1009650
+            1520547 -1009650
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1568450 -975360
+            1554837 -975360
+            1520547 -1009650
+          )
+        )
+      )
+      (net "Net-(Q304-B)"
+        (wire
+          (path "bottom_copper" 4000
+            1256030 -1013460
+            1256030 -989399
+            1292929 -952500
+            1310640 -952500
+          )
+        )
+      )
+      (net "Net-(Q304-E)"
+        (wire
+          (path "top_copper" 4000
+            1297940 -965200
+            1297940 -955183
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1261110 -949960
+            1292717 -949960
+            1297940 -955183
+          )
+        )
+      )
+      (net "Net-(R212-Pad2)"
+        (wire
+          (path "top_copper" 4000
+            1268730 -1201420
+            1268730 -1213437
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1073150 -1242060
+            1073150 -1259077
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1073150 -1259077
+            1223090 -1259077
+            1268730 -1213437
+          )
+        )
+      )
+      (net "Net-(R213-Pad1)"
+        (wire
+          (path "top_copper" 4000
+            933450 -1254760
+            946048 -1242162
+            1003402 -1242162
+            1028700 -1267460
+          )
+        )
+      )
+      (net "Net-(R312-Pad2)"
+        (wire
+          (path "top_copper" 4000
+            1184910 -949960
+            1172893 -949960
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1073150 -962660
+            1073150 -945643
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1073150 -945643
+            1168576 -945643
+            1172893 -949960
+          )
+        )
+      )
+      (net "Net-(R313-Pad1)"
+        (wire
+          (path "bottom_copper" 4000
+            933450 -1000760
+            946121 -988089
+            989493 -988089
+            1022350 -1020946
+            1022350 -1026160
+          )
+        )
+      )
+      (net "Net-(U201A--)"
+        (wire
+          (path "top_copper" 4000
+            1098550 -1242060
+            1098550 -1225043
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1098550 -1225043
+            963167 -1225043
+            958850 -1229360
+          )
+        )
+      )
+      (net "Net-(U301A--)"
+        (wire
+          (path "top_copper" 4000
+            1098550 -962660
+            1098550 -979677
+          )
+        )
+        (wire
+          (path "top_copper" 4000
+            1098550 -979677
+            963167 -979677
+            958850 -975360
+          )
+        )
+      )
+    )
+  )
+)

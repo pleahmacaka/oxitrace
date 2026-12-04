@@ -1,0 +1,126 @@
+(session "Plane-dead-islands"
+  (base_design "Plane-dead-islands")
+  (placement
+    (resolution um 10)
+    (component THT
+      (place P0 120000 160000 front 0)
+      (place P1 140000 160000 front 0)
+      (place P2 160000 160000 front 0)
+      (place S0a 20000 30000 front 0)
+      (place S0b 180000 30000 front 0)
+      (place S1a 20000 70000 front 0)
+      (place S1b 180000 70000 front 0)
+      (place S2a 20000 110000 front 0)
+      (place S2b 180000 110000 front 0)
+      (place S3a 20000 150000 front 0)
+      (place S3b 180000 150000 front 0)
+    )
+    (component TV
+      (place "T0_-350_-350" 56500 56500 front 0)
+      (place "T0_-350_350" 56500 63500 front 0)
+      (place "T0_350_-350" 63500 56500 front 0)
+      (place "T0_350_350" 63500 63500 front 0)
+      (place "T1_-350_-350" 76500 56500 front 0)
+      (place "T1_-350_350" 76500 63500 front 0)
+      (place "T1_350_-350" 83500 56500 front 0)
+      (place "T1_350_350" 83500 63500 front 0)
+      (place "T2_-350_-350" 56500 76500 front 0)
+      (place "T2_-350_350" 56500 83500 front 0)
+      (place "T2_350_-350" 63500 76500 front 0)
+      (place "T2_350_350" 63500 83500 front 0)
+      (place "T3_-350_-350" 76500 76500 front 0)
+      (place "T3_-350_350" 76500 83500 front 0)
+      (place "T3_350_-350" 83500 76500 front 0)
+      (place "T3_350_350" 83500 83500 front 0)
+    )
+  )
+  (was_is
+  )
+  (routes 
+    (resolution um 10)
+    (parser
+      (host_cad hand)
+      (host_version "1")
+    )
+    (library_out 
+      (padstack "Via[0-1]_800:400_um"
+        (shape
+          (circle F.Cu 8000 0 0)
+        )
+        (shape
+          (circle B.Cu 8000 0 0)
+        )
+        (attach off)
+      )
+    )
+    (network_out 
+      (net S0
+        (wire
+          (path F.Cu 2000
+            180000 30000
+            20000 30000
+          )
+        )
+      )
+      (net S1
+        (wire
+          (path F.Cu 2000
+            180000 70000
+            157684 92316
+            42316 92316
+            20000 70000
+          )
+        )
+      )
+      (net S2
+        (wire
+          (path F.Cu 2000
+            180000 110000
+            20000 110000
+          )
+        )
+      )
+      (net S3
+        (wire
+          (path F.Cu 2000
+            180000 150000
+            178303 148303
+            21697 148303
+            20000 150000
+          )
+        )
+      )
+      (net G
+        (wire
+          (path F.Cu 2000
+            83500 68271
+            68271 68271
+            63500 63500
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            83500 83500
+            88271 78729
+            88271 73042
+            83500 68271
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            83500 68271
+            83500 63500
+          )
+        )
+        (wire
+          (path F.Cu 2000
+            63500 83500
+            68237 88237
+            78763 88237
+            83500 83500
+          )
+        )
+      )
+    )
+  )
+)
