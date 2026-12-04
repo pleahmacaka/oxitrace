@@ -3,9 +3,10 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
+use oxitrace_board::drc::{ClearanceBaseline, ClearanceViolation, all_clearance_violations};
 use oxitrace_board::facade::BasicBoard;
 
-use super::batch_autorouter::{BatchAutorouter, JobBudget, StopReason, board_score};
+use super::batch_autorouter::{BatchAutorouter, JobBudget, StopReason, scored_board};
 use super::design_blocks::blocked_airline_count;
 use crate::net_incompletes::all_airlines;
 use crate::settings::RouterSettings;
@@ -114,34 +115,52 @@ fn residual(settings: &RouterSettings, open: i32) -> bool {
 pub struct Outcome {
     pub strategy: &'static str,
     pub unrouted: i32,
+    pub new_or_changed: i32,
+    pub violations: i32,
     pub design_blocked: i32,
     pub score: f32,
 }
 
 impl Outcome {
-    fn of(strategy: &'static str, board: &BasicBoard) -> Outcome {
-        let (score, unrouted) = board_score(board);
+    fn of(strategy: &'static str, board: &BasicBoard) -> (Outcome, Option<Rc<ClearanceBaseline>>) {
+        let scored = scored_board(board);
+        let unrouted = scored.incomplete;
+        let violations = scored.violations.len() as i32;
+        let new_or_changed = new_or_changed_count(
+            board,
+            &scored.violations,
+            board.clearance_baseline.as_deref(),
+        );
+        let baseline =
+            (violations > 0).then(|| Rc::new(ClearanceBaseline::new(board, &scored.violations)));
         let design_blocked = if unrouted > 0 {
             blocked_airline_count(board, &all_airlines(board))
         } else {
             0
         };
 
-        Outcome {
-            strategy,
-            unrouted,
-            design_blocked,
-            score,
-        }
+        (
+            Outcome {
+                strategy,
+                unrouted,
+                new_or_changed,
+                violations,
+                design_blocked,
+                score: scored.score,
+            },
+            baseline,
+        )
     }
 
     fn is_complete_and_clean(&self) -> bool {
-        self.unrouted - self.design_blocked == 0
+        self.unrouted - self.design_blocked == 0 && self.new_or_changed == 0
     }
 
     fn compare(&self, other: &Outcome) -> Ordering {
         self.unrouted
             .cmp(&other.unrouted)
+            .then_with(|| self.new_or_changed.cmp(&other.new_or_changed))
+            .then_with(|| self.violations.cmp(&other.violations))
             .then_with(|| other.score.total_cmp(&self.score))
     }
 }
@@ -149,12 +168,41 @@ impl Outcome {
 struct Attempt {
     id: usize,
     outcome: Outcome,
+    baseline: Option<Rc<ClearanceBaseline>>,
     board: BasicBoard,
     router: BatchAutorouter,
 }
 
+fn new_or_changed_count(
+    board: &BasicBoard,
+    violations: &[ClearanceViolation],
+    baseline: Option<&ClearanceBaseline>,
+) -> i32 {
+    if violations.is_empty() {
+        return 0;
+    }
+
+    baseline.map_or(violations.len() as i32, |b| {
+        b.count_new_or_changed(board, violations)
+    })
+}
+
 fn replaces(candidate: &Attempt, incumbent: &Attempt) -> bool {
-    candidate.outcome.compare(&incumbent.outcome) == Ordering::Less
+    let changed = if candidate.outcome.violations == 0 {
+        0
+    } else {
+        match &incumbent.baseline {
+            None => candidate.outcome.violations,
+            Some(baseline) => baseline.count_new_or_changed(
+                &candidate.board,
+                &all_clearance_violations(&candidate.board),
+            ),
+        }
+    };
+
+    changed == 0
+        && candidate.outcome.new_or_changed <= incumbent.outcome.new_or_changed
+        && candidate.outcome.compare(&incumbent.outcome) == Ordering::Less
 }
 
 fn stop_alternatives(best: &Outcome, reason: Option<StopReason>) -> bool {
@@ -187,9 +235,12 @@ impl FallbackRunner<'_> {
         router.run_batch_loop(&mut board);
         self.next_id += 1;
 
+        let (outcome, baseline) = Outcome::of(name, &board);
+
         Attempt {
             id: self.next_id,
-            outcome: Outcome::of(name, &board),
+            outcome,
+            baseline,
             board,
             router,
         }
@@ -227,7 +278,7 @@ impl FallbackRunner<'_> {
         strategies: &[Strategy],
         input: &BasicBoard,
     ) -> BatchAutorouter {
-        let best = Outcome::of("default", board);
+        let (best, best_baseline) = Outcome::of("default", board);
 
         if best.is_complete_and_clean() || !is_retryable(default.last_stop_reason) {
             return default;
@@ -247,6 +298,7 @@ impl FallbackRunner<'_> {
         let mut best_attempt = Attempt {
             id: 0,
             outcome: best,
+            baseline: best_baseline,
             board: board.clone(),
             router: default,
         };
@@ -311,6 +363,12 @@ pub struct RoutingSummary {
 
 pub fn route_board(board: &mut BasicBoard, settings: &RouterSettings) -> RoutingSummary {
     board.deterministic_limits = settings.deterministic;
+
+    if board.clearance_baseline.is_none() {
+        let violations = all_clearance_violations(board);
+        board.clearance_baseline = Some(Rc::new(ClearanceBaseline::new(board, &violations)));
+    }
+
     let job = Rc::new(JobBudget::new(settings));
     let router_enabled = settings.enabled && settings.max_passes >= 0;
     let mut router = BatchAutorouter::new(

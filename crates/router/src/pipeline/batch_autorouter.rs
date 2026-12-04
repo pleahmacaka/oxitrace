@@ -7,6 +7,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use oxitrace_board::datastructures::{TimeBudget, TimeLimit, WorkLimit};
+use oxitrace_board::drc::{ClearanceViolation, all_clearance_violations, board_unit_to_um};
 use oxitrace_board::facade::{BasicBoard, OptChangedAreaRequest};
 use oxitrace_board::items::{Item, ItemKind, ItemSet, StopConnectionOption};
 
@@ -65,7 +66,13 @@ impl JobBudget {
     }
 }
 
-pub fn router_score(maximum: i32, incomplete: i32) -> f32 {
+pub struct DrcPenalty {
+    pub difficulty: f64,
+    pub fixable_count: i32,
+    pub fixable_shortfall_um: f64,
+}
+
+pub fn router_score(maximum: i32, incomplete: i32, drc: &DrcPenalty) -> f32 {
     let connections = f64::from(maximum.max(0));
     let incomplete = f64::from(incomplete.max(0));
     let split = 0.5;
@@ -83,17 +90,61 @@ pub fn router_score(maximum: i32, incomplete: i32) -> f32 {
     };
     let unrouted_penalty =
         first_half_weight * first_half_open + second_half_weight * second_half_open;
+    let drc_penalty = 25.0 * f64::from(drc.fixable_count) / drc.difficulty
+        + 300.0 * drc.fixable_shortfall_um / 1000.0 / drc.difficulty;
 
-    (1000.0 - unrouted_penalty).max(0.0) as f32
+    (1000.0 - unrouted_penalty - drc_penalty).max(0.0) as f32
+}
+
+fn difficulty(board: &BasicBoard) -> f64 {
+    let pins = board.items().filter(|i| i.is_pin()).count() as i32;
+    let signal_layers = match board.layer_structure.signal_layer_count() as i32 {
+        0 => board.layer_count(),
+        n => n,
+    };
+    let complexity = (pins * signal_layers).max(1);
+
+    f64::from(complexity as f32).max(1.0)
+}
+
+pub struct BoardScore {
+    pub score: f32,
+    pub incomplete: i32,
+    pub violations: Vec<ClearanceViolation>,
+}
+
+pub fn scored_board(board: &BasicBoard) -> BoardScore {
+    let incomplete = incomplete_count(board);
+    let violations = all_clearance_violations(board);
+    let to_um = board_unit_to_um(board);
+    let fixable: Vec<&ClearanceViolation> =
+        violations.iter().filter(|v| !v.is_unfixable()).collect();
+    let fixable_shortfall_um = if fixable.is_empty() {
+        0.0
+    } else {
+        fixable
+            .iter()
+            .map(|v| (v.expected_clearance - v.actual_clearance).max(0.0) * to_um)
+            .sum::<f64>()
+            .max(0.0)
+    };
+    let drc = DrcPenalty {
+        difficulty: difficulty(board),
+        fixable_count: fixable.len() as i32,
+        fixable_shortfall_um,
+    };
+
+    BoardScore {
+        score: router_score(maximum_connections(board), incomplete, &drc),
+        incomplete,
+        violations,
+    }
 }
 
 pub fn board_score(board: &BasicBoard) -> (f32, i32) {
-    let incomplete = incomplete_count(board);
+    let scored = scored_board(board);
 
-    (
-        router_score(maximum_connections(board), incomplete),
-        incomplete,
-    )
+    (scored.score, scored.incomplete)
 }
 
 pub fn board_hash(board: &BasicBoard) -> u64 {
@@ -360,25 +411,36 @@ impl BatchAutorouter {
 struct NetPlanes {
     all: Vec<i32>,
     with_pins: Vec<i32>,
+    fractured_island_pins: Vec<Rc<Item>>,
 }
 
 impl NetPlanes {
     fn new(board: &BasicBoard, net: i32) -> NetPlanes {
         let mut all = Vec::new();
         let mut with_pins = Vec::new();
+        let mut fractured_island_pins = Vec::new();
 
         for area in board
             .items()
             .filter(|i| i.is_conduction_area() && i.contains_net(net))
         {
+            if area.is_fractured(board) {
+                area.collect_pins_on_fractured_islands(board, &mut fractured_island_pins);
+                continue;
+            }
+
             all.push(area.id);
 
-            if area.connected_set(board, net).values().any(|i| i.is_pin()) {
+            if area.reaches_pin_of_net(board, net) {
                 with_pins.push(area.id);
             }
         }
 
-        NetPlanes { all, with_pins }
+        NetPlanes {
+            all,
+            with_pins,
+            fractured_island_pins,
+        }
     }
 
     fn covers_all(&self, connected: &ItemSet) -> bool {
@@ -390,7 +452,15 @@ impl NetPlanes {
 
         let reached = self.with_pins.iter().filter(|id| contains(id)).count();
 
-        reached == 0 || reached >= self.with_pins.len()
+        if reached == 0 {
+            return true;
+        }
+
+        reached >= self.with_pins.len()
+            && self
+                .fractured_island_pins
+                .iter()
+                .all(|pin| connected.contains_key(&pin.key()))
     }
 }
 

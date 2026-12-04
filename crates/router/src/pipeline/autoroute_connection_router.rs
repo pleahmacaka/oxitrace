@@ -53,30 +53,32 @@ fn unconnected_set(board: &BasicBoard, item: &Rc<Item>, net_number: i32) -> Item
         .collect()
 }
 
-fn reaches_pin_of_net(board: &BasicBoard, area: &Rc<Item>, net_number: i32) -> bool {
-    area.connected_set(board, net_number)
-        .values()
-        .any(|item| item.is_pin())
-}
-
 fn covers_all_planes_of_net(
     board: &BasicBoard,
     connected: &ItemSet,
     unconnected: &ItemSet,
     net_number: i32,
 ) -> bool {
-    let on_plane = connected.values().any(|item| item.is_conduction_area());
+    let on_plane = connected
+        .values()
+        .any(|item| item.is_conduction_area() && !item.is_fractured(board));
     let has_pin = connected.values().any(|item| item.is_pin());
 
     if !on_plane {
         return false;
     }
 
-    !has_pin
-        || unconnected
-            .values()
-            .filter(|item| item.is_conduction_area())
-            .all(|area| !reaches_pin_of_net(board, area, net_number))
+    if !has_pin {
+        return true;
+    }
+
+    unconnected
+        .values()
+        .filter(|item| item.is_conduction_area())
+        .all(|area| area.is_floating_fragment(board, net_number))
+        && !connected.values().any(|item| {
+            item.is_conduction_area() && item.has_unreached_pin_island(board, connected)
+        })
 }
 
 fn power_layer_planes(board: &BasicBoard, items: &ItemSet) -> ItemSet {
@@ -86,11 +88,22 @@ fn power_layer_planes(board: &BasicBoard, items: &ItemSet) -> ItemSet {
             ItemKind::ConductionArea(area) => {
                 item.component_id <= 0
                     && !board.layer_structure.layers[area.area.layer as usize].is_signal
+                    && !item.is_fractured(board)
             }
             _ => false,
         })
         .map(|(key, item)| (*key, Rc::clone(item)))
         .collect()
+}
+
+fn without_fractured_areas(board: &BasicBoard, items: ItemSet) -> ItemSet {
+    let filtered: ItemSet = items
+        .iter()
+        .filter(|(_, item)| !item.is_fractured(board))
+        .map(|(key, item)| (*key, Rc::clone(item)))
+        .collect();
+
+    if filtered.is_empty() { items } else { filtered }
 }
 
 #[derive(Clone, Copy)]
@@ -295,6 +308,8 @@ impl ConnectionRouter {
         } else {
             (unconnected, connected)
         };
+        let start_set = without_fractured_areas(board, start_set);
+        let dest_set = without_fractured_areas(board, dest_set);
 
         self.air_line = calculate_airline(board, &start_set, &dest_set);
         let time_limit = connection_time_limit(attempt.pass_no, self.settings.deterministic);

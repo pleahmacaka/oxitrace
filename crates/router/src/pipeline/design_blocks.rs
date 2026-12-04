@@ -1,4 +1,4 @@
-// ported from: autoroute/DesignBlocks.java, board/model/items/Item.java
+// ported from: autoroute/DesignBlocks.java
 
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
@@ -44,55 +44,37 @@ fn covers_centre(board: &BasicBoard, pin: &Item, other: &Item, layer: i32, clear
     })
 }
 
-fn overlaps_on_layer(
-    board: &BasicBoard,
-    other: &Item,
-    layer: i32,
-    pin_shape: &oxitrace_geometry::TileShape,
-) -> bool {
-    (0..other.tile_shape_count(board)).any(|i| {
-        other.shape_layer(board, i) == layer
-            && other
-                .tile_shape(board, i)
-                .is_some_and(|s| s.intersects_tile(pin_shape))
-    })
-}
-
 pub fn is_blocked(board: &BasicBoard, pin: &Item) -> bool {
-    let mut pin_layers = BTreeSet::new();
-    let mut blocked_layers = BTreeSet::new();
+    let pin_layers: BTreeSet<i32> = (0..pin.tile_shape_count(board))
+        .map(|i| pin.shape_layer(board, i))
+        .collect();
 
-    for i in 0..pin.tile_shape_count(board) {
-        let layer = pin.shape_layer(board, i);
-        pin_layers.insert(layer);
-
-        let Some(shape) = pin.tile_shape(board, i) else {
-            continue;
-        };
-
-        for other in board.overlapping_objects(&shape, layer).values() {
-            if other.id == pin.id
-                || other.is_routable()
-                || !is_copper(other)
-                || other.shares_net(pin)
-                || !overlaps_on_layer(board, other, layer, &shape)
-            {
-                continue;
-            }
-
-            let clearance = f64::from(board.clearance_value(
-                pin.clearance_class as i32,
-                other.clearance_class as i32,
-                layer,
-            ));
-
-            if covers_centre(board, pin, other, layer, clearance) {
-                blocked_layers.insert(layer);
-            }
-        }
+    if pin_layers.is_empty() {
+        return false;
     }
 
-    !pin_layers.is_empty() && pin_layers.is_subset(&blocked_layers)
+    let mut blocked_layers = BTreeSet::new();
+
+    for v in pin.clearance_violations(board) {
+        let other = if v.first_item.id == pin.id {
+            &v.second_item
+        } else {
+            &v.first_item
+        };
+
+        if v.actual_clearance > 0.0
+            || other.is_routable()
+            || !is_copper(other)
+            || other.shares_net(pin)
+            || !covers_centre(board, pin, other, v.layer, v.expected_clearance)
+        {
+            continue;
+        }
+
+        blocked_layers.insert(v.layer);
+    }
+
+    pin_layers.is_subset(&blocked_layers)
 }
 
 fn is_blocked_set(board: &BasicBoard, set: &ItemSet) -> bool {
