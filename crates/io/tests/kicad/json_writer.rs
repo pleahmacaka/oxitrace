@@ -38,7 +38,7 @@ fn written_session_reloads_with_same_routing_items() {
 }
 
 #[test]
-fn written_values_use_two_decimals_and_kicad_axes() {
+fn written_geometry_keeps_board_resolution_and_kicad_axes() {
     let board = load(&fixture("Issue787-kicad-ipc/dev-board-ipc.json"));
     let json = write(&board, None);
     let outline = json.outline.expect("outline");
@@ -48,7 +48,7 @@ fn written_values_use_two_decimals_and_kicad_axes() {
     assert!(outline.corners.len() >= 4);
 
     for corner in &outline.corners {
-        assert_eq!(corner.x, (corner.x * 100.0).round() / 100.0);
+        assert_eq!(corner.x, (corner.x * 1e4).round() / 1e4);
         assert!(corner.y > 0.0, "KiCad y axis points down: {corner:?}");
     }
 

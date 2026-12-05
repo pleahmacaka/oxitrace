@@ -1,7 +1,8 @@
 // ported from: io/kicad/KiCadJsonReader.java
 
 use oxitrace_board::equals_ignore_case;
-use oxitrace_board::facade::BasicBoard;
+use oxitrace_board::facade::{BasicBoard, ObstacleKind};
+use oxitrace_board::items::ObstacleArea;
 use oxitrace_board::library::{ConvexShape, PackageParts, PackagePin, Packages, Padstacks};
 use oxitrace_board::rules::{BoardRules, ClearanceMatrix, ItemClass, ViaInfo, ViaRule};
 use oxitrace_board::state::Communication;
@@ -9,7 +10,7 @@ use oxitrace_board::structure::{FixedState, Layer, LayerStructure, Unit};
 use oxitrace_geometry::java::round_i32;
 use oxitrace_geometry::{
     Area, Circle, FloatPoint, IntBox, IntOctagon, IntPoint, Point, PolygonShape, Polyline,
-    PolylineShape, Shape, TileShape,
+    PolylineShape, Shape, TileShape, Vector,
 };
 
 use super::board_json::{KiCadBoardJson, NetClassJson, PadJson, Point2D};
@@ -229,6 +230,12 @@ fn build_board(json: &KiCadBoardJson) -> Result<(BasicBoard, bool), String> {
     board.library.padstacks = Some(Padstacks::new(layer_count));
     board.library.packages = Some(Packages::new());
 
+    if let Some(width) = json.min_track_width.filter(|w| *w > 0.0) {
+        board
+            .rules
+            .set_min_allowed_trace_half_width((width * sf / 2.0).ceil() as i32);
+    }
+
     board.rules.create_default_net_class();
     let default_class = board.rules.default_net_class();
     let mut class_index: Vec<(String, usize)> = Vec::new();
@@ -324,7 +331,7 @@ fn build_board(json: &KiCadBoardJson) -> Result<(BasicBoard, bool), String> {
                 pad.name.clone().unwrap_or_default(),
                 padstack_id,
                 location,
-                0.0,
+                pad.rotation,
             ));
         }
 
@@ -369,10 +376,29 @@ fn insert_routing_items(
     sf: f64,
     clip_via_layers: bool,
 ) -> Result<(), String> {
+    let edge_class = board
+        .rules
+        .clearance_matrix
+        .get_no(BOARD_EDGE_CLEARANCE_CLASS_NAME)
+        .unwrap_or(1);
+
     for zone in &json.conduction_areas {
         let nets = net_numbers(board, zone.net_name.as_deref());
         let points: Vec<Point> = zone.polygon.iter().map(|p| board_point(p, sf)).collect();
         let area = Area::Shape(Shape::Polygon(PolygonShape::from_corners(&points)));
+        if zone.is_obstacle && zone.net_name.is_none() {
+            let cutout = ObstacleArea::new(area, zone.layer_index, Vector::ZERO, 0.0, false, None);
+            board.insert_obstacle_area(
+                ObstacleKind::Obstacle,
+                cutout,
+                &[],
+                edge_class,
+                0,
+                FixedState::SystemFixed,
+            );
+            continue;
+        }
+
         board.insert_conduction_area(
             Some(area),
             zone.layer_index,
@@ -462,7 +488,7 @@ fn find_or_add_padstack(
         return existing.id;
     }
 
-    padstacks.add(name, shapes, None, drill_allowed, false).id
+    padstacks.add(name, shapes, None, drill_allowed, true).id
 }
 
 fn apply_net_class_parameters(

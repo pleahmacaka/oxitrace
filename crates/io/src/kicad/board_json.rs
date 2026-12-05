@@ -24,6 +24,8 @@ pub struct KiCadBoardJson {
     pub traces: Vec<TraceJson>,
     pub vias: Vec<ViaJson>,
     pub conduction_areas: Vec<ConductionAreaJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_track_width: Option<f64>,
 }
 
 impl Default for KiCadBoardJson {
@@ -43,6 +45,7 @@ impl Default for KiCadBoardJson {
             traces: Vec::new(),
             vias: Vec::new(),
             conduction_areas: Vec::new(),
+            min_track_width: None,
         }
     }
 }
@@ -117,6 +120,8 @@ pub struct PadJson {
     pub shape: Option<String>,
     pub size: Point2D,
     pub offset: Point2D,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub rotation: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<Point2D>,
     pub drill: f64,
@@ -176,4 +181,8 @@ impl Point2D {
     pub fn new(x: f64, y: f64) -> Point2D {
         Point2D { x, y }
     }
+}
+
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
 }

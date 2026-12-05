@@ -2,7 +2,10 @@ mod board_json;
 mod java_format;
 mod json_reader;
 mod json_writer;
+mod kicad_project;
 mod net_class_names;
+mod pcb_file;
+mod sexpr;
 
 pub use board_json::{
     ComponentJson, ConductionAreaJson, CustomClearanceRuleJson, KiCadBoardJson, LayerJson,
@@ -10,7 +13,10 @@ pub use board_json::{
 };
 pub use json_reader::{BOARD_EDGE_CLEARANCE_CLASS_NAME, import_session, read_board};
 pub use json_writer::{write, write_json};
+pub use kicad_project::{KiCadProject, ProjectNetClass};
 pub use net_class_names::{KICAD_DSN_DEFAULT, is_kicad_default_net_class_name};
+pub use pcb_file::{append_routing, is_kicad_pcb, pad_offset, pad_rotation, read_kicad_pcb};
+pub use sexpr::{Sexpr, SexprNode};
 
 pub fn is_json_payload(bytes: &[u8]) -> bool {
     bytes

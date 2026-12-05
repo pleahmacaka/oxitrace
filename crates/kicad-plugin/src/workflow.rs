@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use oxitrace_io::kicad::KiCadBoardJson;
+use oxitrace_io::kicad::{KiCadBoardJson, KiCadProject, append_routing, read_kicad_pcb};
 use oxitrace_protocol::transport::{Client, Endpoint};
 use oxitrace_protocol::{JobId, JobState, Request, Response, RouteOptions, SessionId, SessionOp};
 
@@ -48,36 +48,7 @@ pub fn run(options: &PluginOptions) -> Result<PluginReport, String> {
         .design_name
         .clone()
         .unwrap_or_else(|| "board".to_string());
-
-    if let Some(path) = &options.save_board {
-        let json = serde_json::to_vec_pretty(&board.json).map_err(|e| e.to_string())?;
-        std::fs::write(path, json).map_err(|e| format!("{}: {e}", path.display()))?;
-    }
-
-    ensure_daemon(&options.endpoint, options.oxt.as_deref())?;
-
-    let bytes = serde_json::to_vec(&board.json).map_err(|e| e.to_string())?;
-    let session = match daemon(
-        &options.endpoint,
-        &Request::SessionLoad {
-            file_name: format!("{design}.json"),
-            dsn: bytes,
-            options: options.route.clone(),
-        },
-    )? {
-        Response::Session { session, .. } => session,
-        other => return Err(format!("unexpected response {other:?}")),
-    };
-
-    let outcome = route_session(options, session, &design);
-    let _ = daemon(
-        &options.endpoint,
-        &Request::Session {
-            session,
-            op: SessionOp::Close,
-        },
-    );
-    let (job, state, unrouted, routed) = outcome?;
+    let (job, state, unrouted, routed) = route_json(options, &board.json, &design)?;
     let counts = write_routed_board(
         &mut kicad,
         &board,
@@ -93,6 +64,75 @@ pub fn run(options: &PluginOptions) -> Result<PluginReport, String> {
         unrouted,
         counts,
     })
+}
+
+pub fn run_file(
+    options: &PluginOptions,
+    input: &Path,
+    output: &Path,
+) -> Result<PluginReport, String> {
+    let text = std::fs::read_to_string(input).map_err(|e| format!("{}: {e}", input.display()))?;
+    let design = input
+        .file_stem()
+        .map_or_else(|| "board".to_string(), |s| s.to_string_lossy().into_owned());
+    let project = std::fs::read_to_string(input.with_extension("kicad_pro"))
+        .ok()
+        .map(|t| KiCadProject::parse(&t, &design))
+        .transpose()?;
+    let json = read_kicad_pcb(&text, project.as_ref(), &design)?;
+    let (job, state, unrouted, routed) = route_json(options, &json, &design)?;
+    let (written, created_tracks, created_vias) = append_routing(&text, &json, &routed)?;
+
+    std::fs::write(output, written).map_err(|e| format!("{}: {e}", output.display()))?;
+
+    Ok(PluginReport {
+        design,
+        job,
+        state,
+        unrouted,
+        counts: WriteCounts {
+            created_tracks,
+            created_vias,
+            ..WriteCounts::default()
+        },
+    })
+}
+
+fn route_json(
+    options: &PluginOptions,
+    json: &KiCadBoardJson,
+    design: &str,
+) -> Result<Routed, String> {
+    if let Some(path) = &options.save_board {
+        let bytes = serde_json::to_vec_pretty(json).map_err(|e| e.to_string())?;
+        std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+
+    ensure_daemon(&options.endpoint, options.oxt.as_deref())?;
+
+    let bytes = serde_json::to_vec(json).map_err(|e| e.to_string())?;
+    let session = match daemon(
+        &options.endpoint,
+        &Request::SessionLoad {
+            file_name: format!("{design}.json"),
+            dsn: bytes,
+            options: options.route.clone(),
+        },
+    )? {
+        Response::Session { session, .. } => session,
+        other => return Err(format!("unexpected response {other:?}")),
+    };
+
+    let outcome = route_session(options, session, design);
+    let _ = daemon(
+        &options.endpoint,
+        &Request::Session {
+            session,
+            op: SessionOp::Close,
+        },
+    );
+
+    outcome
 }
 
 type Routed = (JobId, JobState, Option<i32>, KiCadBoardJson);

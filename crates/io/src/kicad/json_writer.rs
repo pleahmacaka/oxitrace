@@ -18,7 +18,8 @@ pub fn write(board: &BasicBoard, design_name: Option<&str>) -> KiCadBoardJson {
         _ => (10000.0, "MM"),
     };
     let rules = &board.rules;
-    let point = |p: FloatPoint| Point2D::new(two_decimals(p.x / sf), two_decimals(-p.y / sf));
+    let exact = |v: f64| (v * 1e6).round() / 1e6;
+    let point = |p: FloatPoint| Point2D::new(exact(p.x / sf), exact(-p.y / sf));
     let net_name = |item: &Item| {
         item.net_numbers
             .first()
@@ -117,7 +118,7 @@ pub fn write(board: &BasicBoard, design_name: Option<&str>) -> KiCadBoardJson {
             ItemKind::PolylineTrace(trace) => json.traces.push(TraceJson {
                 id: json.traces.len() as i32 + 1,
                 net_name: net_name(item),
-                width: two_decimals(f64::from(2 * trace.half_width) / sf),
+                width: exact(f64::from(2 * trace.half_width) / sf),
                 layer_index: trace.layer,
                 points: trace
                     .polyline
@@ -146,8 +147,8 @@ pub fn write(board: &BasicBoard, design_name: Option<&str>) -> KiCadBoardJson {
                     id: json.vias.len() as i32 + 1,
                     net_name: net_name(item),
                     position: point(via.center.to_float()),
-                    diameter: two_decimals(diameter),
-                    drill: two_decimals(diameter * 0.5),
+                    diameter: exact(diameter),
+                    drill: exact(diameter * 0.5),
                     start_layer_index: first,
                     end_layer_index: last,
                 });

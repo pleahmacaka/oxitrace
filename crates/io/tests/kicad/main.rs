@@ -1,5 +1,6 @@
 mod json_reader;
 mod json_writer;
+mod pcb_file;
 
 use std::path::{Path, PathBuf};
 

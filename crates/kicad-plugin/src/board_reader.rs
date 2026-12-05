@@ -4,8 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use oxitrace_io::kicad::{
-    ComponentJson, ConductionAreaJson, KiCadBoardJson, LayerJson, NetClassJson, NetJson,
-    OutlineJson, PadJson, Point2D, TraceJson, ViaJson,
+    ComponentJson, ConductionAreaJson, KiCadBoardJson, KiCadProject, LayerJson, NetClassJson,
+    NetJson, OutlineJson, PadJson, Point2D, TraceJson, ViaJson, pad_offset, pad_rotation,
+    read_kicad_pcb,
 };
 use prost::Name;
 use prost_types::Any;
@@ -21,7 +22,8 @@ use crate::proto::kiapi::board::types::{
 };
 use crate::proto::kiapi::common::commands::{
     GetItems, GetItemsResponse, GetNetClasses, GetOpenDocuments, GetOpenDocumentsResponse,
-    GetVersion, GetVersionResponse, NetClassesResponse,
+    GetVersion, GetVersionResponse, NetClassesResponse, SaveDocumentToString,
+    SavedDocumentResponse,
 };
 use crate::proto::kiapi::common::types::graphic_shape::Geometry;
 use crate::proto::kiapi::common::types::{
@@ -71,7 +73,28 @@ pub fn read_open_board(client: &mut KiCadClient) -> Result<OpenBoard, String> {
         document: document.clone(),
         layers: Vec::new(),
     };
-    let json = reader.read(version)?;
+    let ipc_json = reader.read(version)?;
+    let project = reader.project();
+    let saved: Result<SavedDocumentResponse, String> = reader.client.call(&SaveDocumentToString {
+        document: Some(document.clone()),
+    });
+    let json = match saved.and_then(|s| {
+        read_kicad_pcb(
+            &s.contents,
+            Some(&project),
+            ipc_json.design_name.as_deref().unwrap_or("board"),
+        )
+    }) {
+        Ok(mut json) => {
+            json.host_version = ipc_json.host_version;
+            json
+        }
+        Err(_) => {
+            let mut json = ipc_json;
+            project.apply(&mut json);
+            json
+        }
+    };
 
     Ok(OpenBoard {
         document,
@@ -263,7 +286,7 @@ impl Reader<'_> {
     }
 
     fn collect_outline(&mut self, json: &mut KiCadBoardJson) -> Result<(), String> {
-        let clearance = self.edge_clearance();
+        let clearance = DEFAULT_EDGE_CLEARANCE_MM;
         let mut corners = Vec::new();
         let mut cutouts = Vec::new();
 
@@ -323,22 +346,16 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn edge_clearance(&self) -> f64 {
+    fn project(&self) -> KiCadProject {
         let Some(project) = &self.document.project else {
-            return DEFAULT_EDGE_CLEARANCE_MM;
+            return KiCadProject::default();
         };
         let path = Path::new(&project.path).join(format!("{}.kicad_pro", project.name));
-        let value = std::fs::read(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .and_then(|pro| {
-                pro.pointer("/board/design_settings/rules/min_copper_edge_clearance")?
-                    .as_f64()
-            });
 
-        value
-            .filter(|v| *v > 0.0)
-            .unwrap_or(DEFAULT_EDGE_CLEARANCE_MM)
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| KiCadProject::parse(&text, &project.name).ok())
+            .unwrap_or_default()
     }
 
     fn collect_components(&mut self, json: &mut KiCadBoardJson) -> Result<(), String> {
@@ -566,20 +583,24 @@ fn serialize_pad(
     }
 
     let position = pad.position.unwrap_or_default();
-    let dx = (position.x_nm - footprint.x_nm) as f64;
-    let dy = (footprint.y_nm - position.y_nm) as f64;
-    let angle = -rotation.to_radians();
-    // un-rotate in the y-up frame the reader places pins in; the reference plugin mirrors 90 degree and back-side pads
-    let local_x = dx * angle.cos() - dy * angle.sin();
-    let local_y = dx * angle.sin() + dy * angle.cos();
-    let local_x = if back { -local_x } else { local_x };
+    let pad_angle = pad
+        .pad_stack
+        .as_ref()
+        .and_then(|s| s.angle.as_ref())
+        .map_or(rotation, |a| a.value_degrees);
 
     PadJson {
         name: Some(pad.number.clone()),
         net_name: Some(pad.net.as_ref().map(|n| n.name.clone()).unwrap_or_default()),
         shape: Some(shape.to_string()),
         size,
-        offset: Point2D::new(round6(local_x / 1e6), round6(-local_y / 1e6)),
+        offset: pad_offset(
+            point(Some(&position)),
+            point(Some(footprint)),
+            rotation,
+            back,
+        ),
+        rotation: pad_rotation(pad_angle, rotation, back),
         position: Some(point(Some(&position))),
         drill,
         layers,

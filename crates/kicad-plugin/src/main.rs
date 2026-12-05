@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use clap::Parser;
 use oxitrace_kicad_plugin::ipc::{socket_from_env, token_from_env};
-use oxitrace_kicad_plugin::workflow::{PluginOptions, run};
+use oxitrace_kicad_plugin::workflow::{PluginOptions, run, run_file};
 use oxitrace_protocol::RouteOptions;
 use oxitrace_protocol::transport::Endpoint;
 
@@ -43,6 +43,12 @@ struct Args {
 
     #[arg(long = "kicad-timeout-ms", value_name = "MS", default_value_t = 5000)]
     kicad_timeout_ms: u64,
+
+    #[arg(long, value_name = "PATH", requires = "output")]
+    pcb: Option<PathBuf>,
+
+    #[arg(long, value_name = "PATH", requires = "pcb")]
+    output: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -63,10 +69,15 @@ fn main() -> ExitCode {
         save_board: args.save_board,
     };
 
-    match run(&options) {
+    let result = match (&args.pcb, &args.output) {
+        (Some(input), Some(output)) => run_file(&options, input, output),
+        _ => run(&options),
+    };
+
+    match result {
         Ok(report) => {
             println!(
-                "{}: job {} {:?}, {} tracks and {} vias committed, {} tracks and {} vias replaced, unrouted {}",
+                "{}: job {} {:?}, {} tracks and {} vias written, {} tracks and {} vias replaced, unrouted {}",
                 report.design,
                 report.job,
                 report.state,
