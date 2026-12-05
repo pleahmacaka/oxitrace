@@ -24,6 +24,7 @@ pub struct PluginOptions {
     pub view: bool,
     pub route: RouteOptions,
     pub replace_unfixed: bool,
+    pub save_board: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +48,11 @@ pub fn run(options: &PluginOptions) -> Result<PluginReport, String> {
         .design_name
         .clone()
         .unwrap_or_else(|| "board".to_string());
+
+    if let Some(path) = &options.save_board {
+        let json = serde_json::to_vec_pretty(&board.json).map_err(|e| e.to_string())?;
+        std::fs::write(path, json).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
 
     ensure_daemon(&options.endpoint, options.oxt.as_deref())?;
 

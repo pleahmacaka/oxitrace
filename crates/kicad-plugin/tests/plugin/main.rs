@@ -106,6 +106,7 @@ fn plugin_routes_and_commits_tracks_and_vias_in_one_commit() {
             ..RouteOptions::default()
         },
         replace_unfixed: true,
+        save_board: None,
     };
 
     let report = run(&options).expect("plugin run");

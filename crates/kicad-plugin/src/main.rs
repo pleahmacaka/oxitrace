@@ -32,6 +32,9 @@ struct Args {
     #[arg(long = "keep-existing")]
     keep_existing: bool,
 
+    #[arg(long = "save-board", value_name = "PATH")]
+    save_board: Option<PathBuf>,
+
     #[arg(long = "max-passes", value_name = "N")]
     max_passes: Option<i32>,
 
@@ -57,6 +60,7 @@ fn main() -> ExitCode {
             ..RouteOptions::default()
         },
         replace_unfixed: !args.keep_existing,
+        save_board: args.save_board,
     };
 
     match run(&options) {

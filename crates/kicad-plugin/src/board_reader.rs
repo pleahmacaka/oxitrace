@@ -265,6 +265,7 @@ impl Reader<'_> {
     fn collect_outline(&mut self, json: &mut KiCadBoardJson) -> Result<(), String> {
         let clearance = self.edge_clearance();
         let mut corners = Vec::new();
+        let mut cutouts = Vec::new();
 
         for shape in self.items::<BoardGraphicShape>(KiCadObjectType::KotPcbShape)? {
             if shape.layer != BoardLayer::BlEdgeCuts as i32 {
@@ -291,7 +292,29 @@ impl Reader<'_> {
                         corners.extend(polyline_points(polygon.outline.as_ref()));
                     }
                 }
+                Some(Geometry::Circle(c)) => {
+                    cutouts.push(circle_points(
+                        point(c.center.as_ref()),
+                        point(c.radius_point.as_ref()),
+                    ));
+                }
                 _ => {}
+            }
+        }
+
+        if corners.is_empty() && cutouts.len() == 1 {
+            corners = cutouts.remove(0);
+        }
+
+        for polygon in cutouts {
+            for layer_index in 0..self.layers.len() as i32 {
+                json.conduction_areas.push(ConductionAreaJson {
+                    id: json.conduction_areas.len() as i32 + 1,
+                    net_name: None,
+                    layer_index,
+                    is_obstacle: true,
+                    polygon: polygon.clone(),
+                });
             }
         }
 
@@ -337,6 +360,7 @@ impl Reader<'_> {
             let layer = BoardLayer::try_from(footprint.layer)
                 .map_or_else(|_| "F.Cu".to_string(), layer_name);
             let pads: Vec<Pad> = decode_all(&definition.items);
+            let back = footprint.layer == BoardLayer::BlBCu as i32;
 
             json.components.push(ComponentJson {
                 reference: Some(field_text(footprint.reference_field.as_ref())),
@@ -347,7 +371,7 @@ impl Reader<'_> {
                 layer: Some(layer),
                 pads: pads
                     .iter()
-                    .map(|pad| serialize_pad(pad, &position, rotation, &copper_names))
+                    .map(|pad| serialize_pad(pad, &position, rotation, back, &copper_names))
                     .collect(),
             });
         }
@@ -451,6 +475,22 @@ fn polyline_points(
         .collect()
 }
 
+fn circle_points(center: Point2D, rim: Point2D) -> Vec<Point2D> {
+    const SIDES: usize = 32;
+    let radius = (rim.x - center.x).hypot(rim.y - center.y);
+
+    (0..SIDES)
+        .map(|i| {
+            let angle = std::f64::consts::TAU * i as f64 / SIDES as f64;
+
+            Point2D::new(
+                round6(center.x + radius * angle.cos()),
+                round6(center.y + radius * angle.sin()),
+            )
+        })
+        .collect()
+}
+
 fn field_text(field: Option<&Field>) -> String {
     field
         .and_then(|f| f.text.as_ref())
@@ -477,7 +517,13 @@ fn drill_nm(stack: &PadStack) -> Option<i64> {
         .filter(|d| *d != 0)
 }
 
-fn serialize_pad(pad: &Pad, footprint: &Vector2, rotation: f64, copper: &[String]) -> PadJson {
+fn serialize_pad(
+    pad: &Pad,
+    footprint: &Vector2,
+    rotation: f64,
+    back: bool,
+    copper: &[String],
+) -> PadJson {
     let mut shape = "rect";
     let mut size = Point2D::new(1.0, 1.0);
     let mut drill = 0.0;
@@ -521,18 +567,19 @@ fn serialize_pad(pad: &Pad, footprint: &Vector2, rotation: f64, copper: &[String
 
     let position = pad.position.unwrap_or_default();
     let dx = (position.x_nm - footprint.x_nm) as f64;
-    let dy = (position.y_nm - footprint.y_nm) as f64;
+    let dy = (footprint.y_nm - position.y_nm) as f64;
     let angle = -rotation.to_radians();
+    // un-rotate in the y-up frame the reader places pins in; the reference plugin mirrors 90 degree and back-side pads
+    let local_x = dx * angle.cos() - dy * angle.sin();
+    let local_y = dx * angle.sin() + dy * angle.cos();
+    let local_x = if back { -local_x } else { local_x };
 
     PadJson {
         name: Some(pad.number.clone()),
         net_name: Some(pad.net.as_ref().map(|n| n.name.clone()).unwrap_or_default()),
         shape: Some(shape.to_string()),
         size,
-        offset: Point2D::new(
-            round6((dx * angle.cos() - dy * angle.sin()) / 1e6),
-            round6((dx * angle.sin() + dy * angle.cos()) / 1e6),
-        ),
+        offset: Point2D::new(round6(local_x / 1e6), round6(-local_y / 1e6)),
         position: Some(point(Some(&position))),
         drill,
         layers,
