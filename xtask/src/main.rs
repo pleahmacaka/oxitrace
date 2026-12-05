@@ -25,7 +25,7 @@ const USAGE: &str =
        cargo xtask board-oracle
        cargo xtask ses-oracle
        cargo xtask compare [--jobs N] [path-filter]
-       cargo xtask quality [--jobs N] [path-filter]
+       cargo xtask quality [--java] [--calibrate] [--force] [--lanes N] [--mem-budget MB] [path-filter]
        cargo xtask route-trace [--optimizer|--fanout|--full] BOARD
        cargo xtask package-kicad-plugin";
 const BOARD_DIRS: [&str; 2] = ["fixtures", "examples"];
@@ -33,6 +33,8 @@ const JOB_TIMEOUT: &str = "00:30:00";
 const KILL_AFTER: Duration = Duration::from_secs(31 * 60);
 const HEAP: &str = "-Xmx4g";
 const DEFAULT_JOBS: usize = 6;
+const MAX_LANES: usize = 7;
+const DEFAULT_MEM_BUDGET_MB: u64 = 12_000;
 const AUTOROUTE_ONLY: &[&str] = &[
     "--router.optimizer.enabled=false",
     "--router.fanout.enabled=false",
@@ -55,6 +57,9 @@ struct Options {
     mode: Mode,
     jobs: usize,
     filter: String,
+    java: bool,
+    calibrate: bool,
+    mem_budget_mb: u64,
 }
 
 struct Paths {
@@ -135,6 +140,9 @@ fn parse_options(args: &[String]) -> Result<Options> {
         mode: Mode::Full,
         jobs: DEFAULT_JOBS,
         filter: String::new(),
+        java: false,
+        calibrate: false,
+        mem_budget_mb: DEFAULT_MEM_BUDGET_MB,
     };
 
     let mut args = args.iter();
@@ -158,6 +166,22 @@ fn parse_options(args: &[String]) -> Result<Options> {
                     .filter(|&n| n > 0)
                     .ok_or("--jobs needs a positive number")?;
             }
+            "--lanes" => {
+                options.jobs = args
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .filter(|n| (1..=MAX_LANES).contains(n))
+                    .ok_or(format!("--lanes needs a number from 1 to {MAX_LANES}"))?;
+            }
+            "--mem-budget" => {
+                options.mem_budget_mb = args
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .filter(|&n| n > 0)
+                    .ok_or("--mem-budget needs a positive number of MB")?;
+            }
+            "--java" => options.java = true,
+            "--calibrate" => options.calibrate = true,
             _ if arg.starts_with("--") => return Err(USAGE.into()),
             _ => options.filter = arg.replace('\\', "/"),
         }
@@ -379,26 +403,7 @@ fn route(paths: &Paths, board: &Path) -> Result<Option<ExitStatus>> {
     let log = File::create(&log_path)?;
 
     let started = Instant::now();
-    let child = Command::new(&paths.java)
-        .arg(HEAP)
-        .arg("-jar")
-        .arg(&paths.jar)
-        .arg("-de")
-        .arg(paths.vendor.join(board))
-        .arg("-do")
-        .arg(&ses)
-        .args([
-            "--gui.enabled=false",
-            "--api_server.enabled=false",
-            "--usage_and_diagnostic_data.disable_analytics=true",
-            "--router.max_threads=1",
-        ])
-        .args(paths.extra_args)
-        .arg(format!("--router.job_timeout={JOB_TIMEOUT}"))
-        .arg(prefixed("--router.result_json=", &manifest))
-        // keeps the user's own freerouting.json settings out of the oracle runs
-        .arg(prefixed("--user_data_path=", &work))
-        .stdin(Stdio::null())
+    let child = java_command(paths, board)
         .stdout(log.try_clone()?)
         .stderr(log)
         .spawn()?;
@@ -413,6 +418,32 @@ fn route(paths: &Paths, board: &Path) -> Result<Option<ExitStatus>> {
     }
 
     Ok(status)
+}
+
+fn java_command(paths: &Paths, board: &Path) -> Command {
+    let mut command = Command::new(&paths.java);
+    command
+        .arg(HEAP)
+        .arg("-jar")
+        .arg(&paths.jar)
+        .arg("-de")
+        .arg(paths.vendor.join(board))
+        .arg("-do")
+        .arg(paths.ses(board))
+        .args([
+            "--gui.enabled=false",
+            "--api_server.enabled=false",
+            "--usage_and_diagnostic_data.disable_analytics=true",
+            "--router.max_threads=1",
+        ])
+        .args(paths.extra_args)
+        .arg(format!("--router.job_timeout={JOB_TIMEOUT}"))
+        .arg(prefixed("--router.result_json=", &paths.manifest(board)))
+        // keeps the user's own freerouting.json settings out of the oracle runs
+        .arg(prefixed("--user_data_path=", &paths.work(board)))
+        .stdin(Stdio::null());
+
+    command
 }
 
 fn quick_autoroute(manifest: &Path) -> bool {
