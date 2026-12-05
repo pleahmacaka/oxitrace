@@ -1,7 +1,10 @@
 use std::rc::Rc;
 
 use oxitrace_board::facade::BasicBoard;
-use oxitrace_io::{AutorouteSettings, BoardReadResult, ParserInfo, kicad, read_board, write_ses};
+use oxitrace_io::{
+    AutorouteSettings, BoardReadResult, ParserInfo, kicad, read_board, read_rules,
+    read_rules_router_settings, write_ses,
+};
 use oxitrace_protocol::RouteOptions;
 use oxitrace_router::pipeline::{JobControl, RoutingSummary, route_board_with};
 use oxitrace_router::post_load::{prepare_loaded_board, prepare_loaded_kicad_board};
@@ -19,6 +22,15 @@ impl LoadedBoard {
     pub fn load(
         bytes: &[u8],
         file_name: &str,
+        options: &RouteOptions,
+    ) -> Result<LoadedBoard, String> {
+        LoadedBoard::load_with_rules(bytes, file_name, None, options)
+    }
+
+    pub fn load_with_rules(
+        bytes: &[u8],
+        file_name: &str,
+        rules: Option<&[u8]>,
         options: &RouteOptions,
     ) -> Result<LoadedBoard, String> {
         let design_name = match file_name.rfind('.') {
@@ -48,7 +60,14 @@ impl LoadedBoard {
             }
         };
 
-        let mut settings = router_settings(options, &board, dsn.as_ref());
+        let rules = rules.filter(|_| !kicad_input);
+
+        if let Some(rules) = rules {
+            read_rules(rules, &mut board, &parser).map_err(|e| format!("{file_name}: {e}"))?;
+        }
+
+        let rules_settings = rules.and_then(read_rules_router_settings);
+        let mut settings = router_settings(options, &board, dsn.as_ref(), rules_settings.as_ref());
 
         if kicad_input {
             prepare_loaded_kicad_board(&mut board, &mut settings);
@@ -110,6 +129,7 @@ fn router_settings(
     options: &RouteOptions,
     board: &BasicBoard,
     dsn: Option<&AutorouteSettings>,
+    rules: Option<&AutorouteSettings>,
 ) -> RouterSettings {
     let mut settings = RouterSettings::default();
     settings.set_layer_count(board.layer_count().max(0) as usize);
@@ -118,6 +138,10 @@ fn router_settings(
 
     if let Some(dsn) = dsn {
         apply_dsn_settings(&mut settings, dsn);
+    }
+
+    if let Some(rules) = rules {
+        apply_dsn_settings(&mut settings, rules);
     }
 
     apply_route_options(&mut settings, options);

@@ -396,7 +396,7 @@ fn read_control_scope(p: &mut ReadScopeParameter) -> Result<bool, DsnError> {
     Ok(true)
 }
 
-fn read_snap_angle(lexer: &mut Lexer) -> Result<Option<AngleRestriction>, DsnError> {
+pub(crate) fn read_snap_angle(lexer: &mut Lexer) -> Result<Option<AngleRestriction>, DsnError> {
     let snap_angle = match lexer.next_token()? {
         Token::Keyword(Keyword::NinetyDegree) => AngleRestriction::NinetyDegree,
         Token::Keyword(Keyword::FortyfiveDegree) => AngleRestriction::FortyfiveDegree,
@@ -917,7 +917,7 @@ fn update_board_rules(
     }
 }
 
-fn set_clearance_rule(
+pub(crate) fn set_clearance_rule(
     value: f64,
     class_pairs: &[String],
     layer: i32,

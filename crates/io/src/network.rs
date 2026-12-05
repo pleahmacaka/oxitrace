@@ -373,7 +373,10 @@ fn read_name(lexer: &mut Lexer) -> Result<Option<String>, DsnError> {
     }
 }
 
-fn read_via_info(lexer: &mut Lexer, board: &mut BasicBoard) -> Result<Option<ViaInfo>, DsnError> {
+pub(crate) fn read_via_info(
+    lexer: &mut Lexer,
+    board: &mut BasicBoard,
+) -> Result<Option<ViaInfo>, DsnError> {
     let Some(name) = read_name(lexer)? else {
         return Ok(None);
     };
@@ -440,7 +443,7 @@ fn read_via_info(lexer: &mut Lexer, board: &mut BasicBoard) -> Result<Option<Via
     )))
 }
 
-fn read_via_rule(lexer: &mut Lexer) -> Result<Option<Vec<String>>, DsnError> {
+pub(crate) fn read_via_rule(lexer: &mut Lexer) -> Result<Option<Vec<String>>, DsnError> {
     let mut result = Vec::new();
 
     loop {
@@ -523,7 +526,7 @@ fn insert_via_rules(via_rules: &[Vec<String>], board: &mut BasicBoard) {
     }
 }
 
-fn add_via_rule(name_list: &[String], rules: &mut BoardRules) -> bool {
+pub(crate) fn add_via_rule(name_list: &[String], rules: &mut BoardRules) -> bool {
     let rule_name = &name_list[0];
     let existing_rule = rules.via_rule_by_name(rule_name);
     let mut current_rule = ViaRule::new(rule_name.clone());
@@ -560,7 +563,7 @@ fn resolve_net_class(rules: &mut BoardRules, name: &str) -> Option<usize> {
     rules.net_classes.find_by_name(name)
 }
 
-fn insert_net_class(
+pub(crate) fn insert_net_class(
     net_class: &NetClass,
     layer_structure: &LayerStructure,
     board: &mut BasicBoard,

@@ -187,7 +187,7 @@ fn board_keepouts(
     Ok(result)
 }
 
-fn read_padstack_scope(
+pub(crate) fn read_padstack_scope(
     lexer: &mut Lexer,
     layer_structure: &LayerStructure,
     transform: &CoordinateTransform,

@@ -276,7 +276,13 @@ fn freerouting_flags(args: impl Iterator<Item = String>) -> impl Iterator<Item =
 
 fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
     let bytes = std::fs::read(input).map_err(|e| format!("{}: {e}", input.display()))?;
-    let mut loaded = LoadedBoard::load(&bytes, &file_name(input), &cli.route.options())?;
+    let rules = std::fs::read(input.with_extension("rules")).ok();
+    let mut loaded = LoadedBoard::load_with_rules(
+        &bytes,
+        &file_name(input),
+        rules.as_deref(),
+        &cli.route.options(),
+    )?;
     let (events, received) = mpsc::channel();
 
     if cli.trace_events.is_some() {

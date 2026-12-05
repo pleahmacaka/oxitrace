@@ -47,12 +47,16 @@ public class RouteTraceOracle {
 
     RoutingJob job = new RoutingJob(UUID.randomUUID());
     job.setInput(dsn);
+    String baseName = dsn.getName().replaceFirst("[.][^.]*$", "");
+    File rules = new File(dsn.getAbsoluteFile().getParentFile(), baseName + ".rules");
     HeadlessRoutingSession session =
         HeadlessRoutingSession.builder()
             .routingJob(job)
             .baseSettingsMerger(new SettingsMerger(new DefaultSettings(), new CliSettings(cli)))
             .designBytes(Files.readAllBytes(dsn.toPath()))
             .designName(dsn.getName())
+            .rulesBytes(rules.exists() ? Files.readAllBytes(rules.toPath()) : null)
+            .rulesName(rules.exists() ? rules.getName() : null)
             .prepare();
 
     session.board().communication.observers = new Recorder();
