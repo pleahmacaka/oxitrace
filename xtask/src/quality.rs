@@ -661,13 +661,21 @@ fn build_oxt(root: &Path) -> Result<PathBuf> {
 
 fn collect_boards(root: &Path, filter: &str) -> Result<Vec<String>> {
     let oracle_root = root.join("oracle");
+    let (include, exclude) = match filter.strip_prefix('!') {
+        Some(excluded) => ("", Some(excluded)),
+        None => (filter, None),
+    };
     let mut boards: Vec<PathBuf> = Vec::new();
 
     for dir in BOARD_DIRS {
-        collect_manifests(&oracle_root.join(dir), &oracle_root, filter, &mut boards)?;
+        collect_manifests(&oracle_root.join(dir), &oracle_root, include, &mut boards)?;
     }
 
-    Ok(boards.iter().map(|b| slash_path(b)).collect())
+    Ok(boards
+        .iter()
+        .map(|b| slash_path(b))
+        .filter(|b| exclude.is_none_or(|e| !b.contains(e)))
+        .collect())
 }
 
 pub fn quality(options: &Options) -> Result<()> {

@@ -25,7 +25,7 @@ const USAGE: &str =
        cargo xtask board-oracle
        cargo xtask ses-oracle
        cargo xtask compare [--jobs N] [path-filter]
-       cargo xtask quality [--java] [--calibrate] [--force] [--lanes N] [--mem-budget MB] [path-filter]
+       cargo xtask quality [--java] [--calibrate] [--force] [--lanes N] [--mem-budget MB] [path-filter|!path-filter]
        cargo xtask route-trace [--optimizer|--fanout|--full] BOARD
        cargo xtask package-kicad-plugin";
 const BOARD_DIRS: [&str; 2] = ["fixtures", "examples"];
