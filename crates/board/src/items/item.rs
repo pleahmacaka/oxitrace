@@ -529,7 +529,7 @@ impl Item {
             return cycle;
         }
 
-        for current_contact in self.normal_contacts(board).values() {
+        for current_contact in board.cached_normal_contacts(self).values() {
             if current_contact.id == come_from_item {
                 continue;
             }
@@ -581,7 +581,7 @@ impl Item {
             return;
         }
 
-        for current_contact in self.normal_contacts(board).values() {
+        for current_contact in board.cached_normal_contacts(self).values() {
             if net_number > 0 && !current_contact.contains_net(net_number) {
                 continue;
             }

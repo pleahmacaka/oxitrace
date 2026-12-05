@@ -81,11 +81,45 @@ pub fn net_incomplete_count(board: &BasicBoard, net: i32, items: &[Rc<Item>]) ->
 }
 
 pub fn incomplete_counts(board: &BasicBoard) -> BTreeMap<i32, i32> {
+    let area_nets: BTreeSet<i32> = board
+        .items()
+        .filter(|i| i.is_conduction_area())
+        .flat_map(|i| i.net_numbers.iter().copied())
+        .collect();
+
     items_by_net(board)
         .iter()
-        .map(|(&net, items)| (net, net_incomplete_count(board, net, items)))
+        .map(|(&net, items)| {
+            let count = if area_nets.contains(&net) {
+                net_incomplete_count(board, net, items)
+            } else {
+                cached_net_incomplete_count(board, net, items)
+            };
+
+            (net, count)
+        })
         .filter(|&(_, count)| count > 0)
         .collect()
+}
+
+fn cached_net_incomplete_count(board: &BasicBoard, net: i32, items: &[Rc<Item>]) -> i32 {
+    if let Some((cached_items, count)) = board.net_incomplete_cache.borrow().get(&net)
+        && cached_items.len() == items.len()
+        && cached_items
+            .iter()
+            .zip(items)
+            .all(|(a, b)| Rc::ptr_eq(a, b))
+    {
+        return *count;
+    }
+
+    let count = net_incomplete_count(board, net, items);
+    board
+        .net_incomplete_cache
+        .borrow_mut()
+        .insert(net, (items.to_vec(), count));
+
+    count
 }
 
 pub fn incomplete_count(board: &BasicBoard) -> i32 {

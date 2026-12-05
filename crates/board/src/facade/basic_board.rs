@@ -27,6 +27,8 @@ use crate::trace::PolylineTrace;
 
 pub(crate) const MAX_NORMALIZE_ITERATIONS: u32 = 2000;
 
+pub type NetIncompleteCache = HashMap<i32, (Vec<Rc<Item>>, i32)>;
+
 #[derive(Clone, Debug)]
 pub struct BasicBoard {
     pub layer_structure: LayerStructure,
@@ -48,6 +50,8 @@ pub struct BasicBoard {
     min_trace_half_width: i32,
     pub clearance_baseline: Option<Rc<ClearanceBaseline>>,
     fracture_cache: RefCell<HashMap<i32, (u64, Rc<PlaneFractureResult>)>>,
+    normal_contact_cache: RefCell<(u64, HashMap<i32, Rc<ItemSet>>)>,
+    pub net_incomplete_cache: RefCell<NetIncompleteCache>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +91,8 @@ impl BasicBoard {
             min_trace_half_width: 10000,
             clearance_baseline: None,
             fracture_cache: RefCell::new(HashMap::new()),
+            normal_contact_cache: RefCell::new((u64::MAX, HashMap::new())),
+            net_incomplete_cache: RefCell::new(HashMap::new()),
         };
         board.insert_outline(outline_shapes, outline_clearance_class);
 
@@ -339,6 +345,8 @@ impl BasicBoard {
         copy.shove_failing_layer = -1;
         copy.autoroute_hook = None;
         copy.normalize_suppressed_net_nos.clear();
+        copy.normal_contact_cache = RefCell::new((u64::MAX, HashMap::new()));
+        copy.net_incomplete_cache = RefCell::new(HashMap::new());
         // the original rebuilds the search tree from the item list on every copy; query order follows it
         copy.search_tree_manager = SearchTreeManager::default();
         copy.insert_all_into_tree(0);
@@ -349,6 +357,8 @@ impl BasicBoard {
     pub fn snapshot_without_search_trees(&self) -> BasicBoard {
         let mut copy = self.clone();
         copy.search_tree_manager = SearchTreeManager::default();
+        copy.normal_contact_cache = RefCell::new((u64::MAX, HashMap::new()));
+        copy.net_incomplete_cache = RefCell::new(HashMap::new());
 
         copy
     }
@@ -1007,6 +1017,38 @@ impl BasicBoard {
 }
 
 impl BasicBoard {
+    pub fn cached_normal_contacts(&self, item: &Item) -> Rc<ItemSet> {
+        let on_board = self
+            .item(item.id)
+            .is_some_and(|i| std::ptr::eq(Rc::as_ptr(i), item));
+
+        if !on_board {
+            return Rc::new(item.normal_contacts(self));
+        }
+
+        let version = self.item_list.content_version();
+
+        {
+            let mut cache = self.normal_contact_cache.borrow_mut();
+
+            if cache.0 != version {
+                *cache = (version, HashMap::new());
+            }
+
+            if let Some(contacts) = cache.1.get(&item.id) {
+                return Rc::clone(contacts);
+            }
+        }
+
+        let contacts = Rc::new(item.normal_contacts(self));
+        self.normal_contact_cache
+            .borrow_mut()
+            .1
+            .insert(item.id, Rc::clone(&contacts));
+
+        contacts
+    }
+
     pub fn fracture_result(&self, area: &Item) -> Rc<PlaneFractureResult> {
         let version = self.item_list.content_version();
 
