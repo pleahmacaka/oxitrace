@@ -346,6 +346,13 @@ impl BasicBoard {
         copy
     }
 
+    pub fn snapshot_without_search_trees(&self) -> BasicBoard {
+        let mut copy = self.clone();
+        copy.search_tree_manager = SearchTreeManager::default();
+
+        copy
+    }
+
     pub fn autoroute_tree(&mut self, clearance_class: i32) -> usize {
         if let Some(index) = self
             .search_tree_manager

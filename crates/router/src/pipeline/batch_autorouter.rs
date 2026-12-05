@@ -255,7 +255,7 @@ impl BoardHistory {
         }
 
         self.boards.push(HistoryEntry {
-            board: board.clone(),
+            board: board.snapshot_without_search_trees(),
             hash,
             score,
             restore_count: 0,
