@@ -6,6 +6,7 @@ pub mod ball_grid;
 pub mod batch_autorouter;
 pub mod batch_fanout;
 pub mod batch_optimizer;
+pub mod bga_escape;
 pub mod dangling_copper;
 pub mod design_blocks;
 pub mod direct_pin_routing;

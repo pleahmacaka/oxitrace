@@ -1,6 +1,6 @@
 // ported from: autoroute/pipeline/BatchFanout.java, board/facade/RoutingBoard.java
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use oxitrace_board::datastructures::TimeBudget;
@@ -14,7 +14,7 @@ use oxitrace_geometry::{FloatPoint, IntPoint, Point};
 
 use super::autoroute_connection_router::{time_budget, unconnected_set};
 use super::batch_autorouter::{BatchAutorouter, board_hash, has_ignored_nets};
-use super::direct_pin_routing;
+use super::{bga_escape, direct_pin_routing};
 use crate::autoroute_attempt_result::{AutorouteAttemptResult, AutorouteAttemptState};
 use crate::failure_reason::{FailureReason, FailureType};
 use crate::maze::{AutorouteControl, AutorouteDatabase, AutorouteEngine, ConnectionRequest};
@@ -47,7 +47,7 @@ fn pin_float_center(board: &BasicBoard, pin: &Item) -> FloatPoint {
     pin_center(board, pin).map_or(FloatPoint::new(0.0, 0.0), |c| c.to_float())
 }
 
-fn pin_index(pin: &Item) -> usize {
+pub fn pin_index(pin: &Item) -> usize {
     match &pin.kind {
         ItemKind::Pin(p) => p.pin_index,
         _ => 0,
@@ -264,9 +264,16 @@ pub fn fanout_board(router: &mut BatchAutorouter, board: &mut BasicBoard) -> Fan
     }
 
     let settings = router.settings.clone();
+    let escaped = if settings.fanout_bga_escape_enabled {
+        bga_escape::escape(board, &settings)
+    } else {
+        HashSet::new()
+    };
     let pins_with_nets: Vec<Rc<Item>> = smd_pins(board)
         .into_iter()
-        .filter(|pin| pin.net_count() > 0 && !has_ignored_nets(board, pin))
+        .filter(|pin| {
+            pin.net_count() > 0 && !has_ignored_nets(board, pin) && !escaped.contains(&pin.id)
+        })
         .collect();
     let mut fanout = BatchFanout {
         components: sorted_components(board, &pins_with_nets, &settings.fanout_pin_sorting_order),
