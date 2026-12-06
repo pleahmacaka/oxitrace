@@ -253,6 +253,8 @@ impl BatchAutorouter {
 
         if pass_no > 1 {
             self.reorder_single_thread_items(board, &mut items, pass_no);
+        } else if self.settings.shuffle_seed != 0 {
+            fastrand::Rng::with_seed(self.settings.shuffle_seed).shuffle(&mut items);
         }
 
         priority_items_first(board, &mut items);

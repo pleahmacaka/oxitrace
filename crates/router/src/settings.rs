@@ -147,6 +147,8 @@ pub struct RouterSettings {
     pub fallback_strategies: String,
     pub residual_repair_max_open: i32,
     pub min_passes: i32,
+    pub shuffle_seed: u64,
+    pub multi_start: usize,
 }
 
 impl Default for RouterSettings {
@@ -210,6 +212,8 @@ impl Default for RouterSettings {
                     .to_string(),
             residual_repair_max_open: 4,
             min_passes: 0,
+            shuffle_seed: 0,
+            multi_start: 4,
         }
     }
 }

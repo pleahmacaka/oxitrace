@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+fastrand = "2.5.0"
 oxitrace-board = { version = "0.1.0", path = "../board" }
 oxitrace-geometry = { version = "0.1.0", path = "../geometry" }
 rustc-hash = "2.1.3"

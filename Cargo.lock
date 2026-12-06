@@ -4261,6 +4261,7 @@ dependencies = [
 name = "oxitrace-router"
 version = "0.1.0"
 dependencies = [
+ "fastrand",
  "oxitrace-board",
  "oxitrace-geometry",
  "oxitrace-io",

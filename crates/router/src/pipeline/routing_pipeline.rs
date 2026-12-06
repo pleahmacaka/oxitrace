@@ -638,6 +638,13 @@ fn race_variants(settings: &RouterSettings, board: &BasicBoard) -> Vec<(RouterSe
         }
     }
 
+    for seed in 1..settings.multi_start {
+        let mut variant = settings.clone();
+        variant.autoroute_max_threads = 1;
+        variant.shuffle_seed = seed as u64;
+        variants.push((variant, false));
+    }
+
     variants
 }
 

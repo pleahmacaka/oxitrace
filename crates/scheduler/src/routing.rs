@@ -269,6 +269,7 @@ pub fn apply_settings(
             "max_passes" | "autorouter.max_passes" => settings.max_passes = parse(key, value)?,
             "autorouter.min_passes" => settings.min_passes = parse(key, value)?,
             "autorouter.max_threads" => settings.autoroute_max_threads = parse(key, value)?,
+            "autorouter.multi_start" | "multi_start" => settings.multi_start = parse(key, value)?,
             "autorouter.stagnation_pass_limit" => {
                 settings.stagnation_pass_limit = parse(key, value)?;
             }
@@ -297,7 +298,9 @@ pub fn apply_settings(
                 let um: f64 = parse(key, value)?;
                 let half = (um / board_unit_to_um(board) / 2.0).ceil() as i32;
                 let current = board.rules.min_allowed_trace_half_width();
-                board.rules.set_min_allowed_trace_half_width(current.max(half));
+                board
+                    .rules
+                    .set_min_allowed_trace_half_width(current.max(half));
             }
             "copper_to_edge_clearance_um" => {
                 settings.copper_to_edge_clearance_um = Some(parse(key, value)?);
@@ -340,7 +343,12 @@ fn ignore_net_classes(board: &mut BasicBoard, list: &str) -> Result<(), String> 
         }
 
         let Some(id) = found else {
-            let known: Vec<&str> = board.rules.net_classes.iter().map(|(_, c)| c.name()).collect();
+            let known: Vec<&str> = board
+                .rules
+                .net_classes
+                .iter()
+                .map(|(_, c)| c.name())
+                .collect();
 
             return Err(format!(
                 "unknown net class {}; known: {}",

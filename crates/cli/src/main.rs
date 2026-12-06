@@ -13,9 +13,9 @@ use oxitrace_board::state::{BoardEvent, BoardObservers};
 use std::sync::Arc;
 
 use oxitrace_analytics::{AnalyticsSink, JsonlSink, NullSink, default_data_dir};
+use oxitrace_board::drc::all_clearance_violations;
 use oxitrace_daemon::{Client, Endpoint, serve_with_analytics};
 use oxitrace_geometry::Point;
-use oxitrace_board::drc::all_clearance_violations;
 use oxitrace_protocol::{
     JobId, JobInfo, JobState, Request, Response, RouteOptions, SessionId, ViolationSummary,
 };
@@ -31,7 +31,12 @@ use oxitrace_viewer::Target;
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[derive(Parser)]
-#[command(name = "oxt", about = "PCB autorouter", version, subcommand_negates_reqs = true)]
+#[command(
+    name = "oxt",
+    about = "PCB autorouter",
+    version,
+    subcommand_negates_reqs = true
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -318,10 +323,12 @@ fn freerouting_flags(args: impl Iterator<Item = String>) -> Vec<String> {
     let mut result = Vec::new();
 
     while let Some(a) = args.next() {
-        let setting = |key: &str, value: Option<String>| [
-            "--set".to_string(),
-            format!("{key}={}", value.unwrap_or_default()),
-        ];
+        let setting = |key: &str, value: Option<String>| {
+            [
+                "--set".to_string(),
+                format!("{key}={}", value.unwrap_or_default()),
+            ]
+        };
 
         match a.as_str() {
             "-de" => result.push("--input".to_string()),
@@ -329,6 +336,13 @@ fn freerouting_flags(args: impl Iterator<Item = String>) -> Vec<String> {
             "-mp" => result.push("--router.max_passes".to_string()),
             "-mt" => result.push("--router.optimizer.max_threads".to_string()),
             "-inc" => result.extend(setting("autorouter.ignore_net_classes", args.next())),
+            "--multi-start" => result.extend(setting("multi_start", args.next())),
+            _ if a.starts_with("--multi-start=") => {
+                result.extend(setting(
+                    "multi_start",
+                    a.split_once('=').map(|(_, v)| v.to_string()),
+                ));
+            }
             _ => match a.strip_prefix("--router.") {
                 Some(rest) => {
                     let (key, value) = match rest.split_once('=') {
@@ -377,7 +391,9 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
     let progress = Arc::new(Progress {
         started,
         stop: interrupt_flag(),
-        deadline: cli.max_time.map(|s| started + Duration::from_secs_f64(s.max(0.0))),
+        deadline: cli
+            .max_time
+            .map(|s| started + Duration::from_secs_f64(s.max(0.0))),
         writer: loaded.session_writer(has_json_extension(&file_name(output))),
         output: output.to_path_buf(),
         best: Mutex::new(i32::MAX),
