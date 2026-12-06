@@ -68,6 +68,8 @@ impl LoadedBoard {
 
         let rules_settings = rules.and_then(read_rules_router_settings);
         let mut settings = router_settings(options, &board, dsn.as_ref(), rules_settings.as_ref());
+        apply_settings(&mut settings, &mut board, &options.settings)
+            .map_err(|e| format!("{file_name}: {e}"))?;
 
         if kicad_input {
             prepare_loaded_kicad_board(&mut board, &mut settings);
@@ -239,4 +241,115 @@ impl SessionWriter {
             write_ses(board, &self.parser, &self.design_name).map_err(|e| e.to_string())
         }
     }
+}
+
+pub fn apply_settings(
+    settings: &mut RouterSettings,
+    board: &mut BasicBoard,
+    entries: &[String],
+) -> Result<(), String> {
+    for entry in entries {
+        let (key, value) = entry
+            .split_once('=')
+            .ok_or_else(|| format!("{entry}: expected KEY=VALUE"))?;
+        let key = key.trim();
+        let key = key.strip_prefix("router.").unwrap_or(key);
+        let value = value.trim();
+
+        match key {
+            "max_passes" | "autorouter.max_passes" => settings.max_passes = parse(key, value)?,
+            "autorouter.min_passes" => settings.min_passes = parse(key, value)?,
+            "autorouter.max_threads" => settings.autoroute_max_threads = parse(key, value)?,
+            "autorouter.stagnation_pass_limit" => {
+                settings.stagnation_pass_limit = parse(key, value)?;
+            }
+            "autorouter.fallback_strategies" => settings.fallback_strategies = value.to_string(),
+            "autorouter.ignore_net_classes" => ignore_net_classes(board, value)?,
+            "enabled" | "autorouter.enabled" => settings.enabled = parse(key, value)?,
+            "optimizer.enabled" => settings.optimizer_enabled = parse(key, value)?,
+            "optimizer.max_threads" => settings.optimizer.max_threads = parse(key, value)?,
+            "optimizer.max_passes" => settings.optimizer.max_passes = parse(key, value)?,
+            "optimizer.optimization_improvement_threshold" => {
+                settings.optimizer.improvement_threshold = Some(parse(key, value)?);
+            }
+            "fanout.enabled" => settings.fanout_enabled = parse(key, value)?,
+            "fanout.max_passes" => settings.fanout_max_passes = parse(key, value)?,
+            "scoring.via_costs" | "via_costs" => settings.set_via_costs(parse(key, value)?),
+            "scoring.plane_via_costs" | "plane_via_costs" => {
+                settings.plane_via_costs = parse(key, value)?;
+            }
+            "scoring.start_ripup_costs" | "start_ripup_costs" => {
+                settings.start_ripup_costs = parse(key, value)?;
+            }
+            "vias_allowed" => settings.vias_allowed = parse(key, value)?,
+            "automatic_neckdown" => settings.automatic_neckdown = parse(key, value)?,
+            "neck_width_um" => settings.neck_width_um = parse(key, value)?,
+            "copper_to_edge_clearance_um" => {
+                settings.copper_to_edge_clearance_um = Some(parse(key, value)?);
+            }
+            "hole_clearance_um" => settings.hole_clearance_um = Some(parse(key, value)?),
+            "hole_to_hole_um" => settings.hole_to_hole_um = Some(parse(key, value)?),
+            "clearance_tolerance_um" => settings.clearance_tolerance_um = Some(parse(key, value)?),
+            "strict_drc" => settings.strict_drc = parse(key, value)?,
+            "deterministic" => settings.deterministic = parse(key, value)?,
+            _ => return Err(format!("unknown setting {key}")),
+        }
+    }
+
+    Ok(())
+}
+
+fn parse<T: std::str::FromStr>(key: &str, value: &str) -> Result<T, String> {
+    value
+        .parse()
+        .map_err(|_| format!("{key}: invalid value {value}"))
+}
+
+fn ignore_net_classes(board: &mut BasicBoard, list: &str) -> Result<(), String> {
+    let names: Vec<&str> = list
+        .split(',')
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .collect();
+    let mut i = 0;
+
+    while i < names.len() {
+        let mut joined = names[i].to_string();
+        let mut found = find_net_class(board, &joined);
+        let mut end = i;
+
+        while found.is_none() && end + 1 < names.len() {
+            end += 1;
+            joined = format!("{joined},{}", names[end]);
+            found = find_net_class(board, &joined);
+        }
+
+        let Some(id) = found else {
+            let known: Vec<&str> = board.rules.net_classes.iter().map(|(_, c)| c.name()).collect();
+
+            return Err(format!(
+                "unknown net class {}; known: {}",
+                names[i],
+                known.join(", ")
+            ));
+        };
+
+        board.rules.net_classes.get_mut(id).is_ignored_by_autorouter = true;
+        i = end + 1;
+    }
+
+    Ok(())
+}
+
+fn find_net_class(board: &mut BasicBoard, name: &str) -> Option<usize> {
+    if kicad::is_kicad_default_net_class_name(Some(name)) {
+        return Some(board.rules.default_net_class());
+    }
+
+    board
+        .rules
+        .net_classes
+        .iter()
+        .find(|(_, c)| c.name().eq_ignore_ascii_case(name))
+        .map(|(id, _)| id)
 }

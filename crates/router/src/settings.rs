@@ -146,6 +146,7 @@ pub struct RouterSettings {
     pub autoroute_max_threads: usize,
     pub fallback_strategies: String,
     pub residual_repair_max_open: i32,
+    pub min_passes: i32,
 }
 
 impl Default for RouterSettings {
@@ -208,6 +209,7 @@ impl Default for RouterSettings {
                 "direct-first,fanout-retry,short-escape,open-escape,no-fanout,continue-auto-neck"
                     .to_string(),
             residual_repair_max_open: 4,
+            min_passes: 0,
         }
     }
 }

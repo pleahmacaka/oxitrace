@@ -20,7 +20,7 @@ use super::batch_optimizer::{BatchOptimizer, OptimizerSummary};
 use super::dangling_copper::remove_dangling_copper;
 use super::design_blocks::blocked_airline_count;
 use super::exit_stubs;
-use crate::net_incompletes::{all_airlines, incomplete_count};
+use crate::net_incompletes::all_airlines;
 use crate::settings::RouterSettings;
 
 const AUTO_NECK_WIDTH_UM: f64 = 150.0;
@@ -531,7 +531,7 @@ pub fn route_board_with(
         Arc::clone(&job),
     );
     let stop = Arc::new(AtomicBool::new(false));
-    let racers = race_variants(settings)
+    let racers = race_variants(settings, board)
         .into_iter()
         .map(|(variant, forward)| {
             let control = RaceControl {
@@ -541,7 +541,9 @@ pub fn route_board_with(
             };
             let budget = Arc::new(JobBudget::new(&variant, Some(Arc::new(control))));
 
-            BatchAutorouter::new(board, variant, remove_unconnected_vias, budget)
+            let remove = !variant.fanout_enabled;
+
+            BatchAutorouter::new(board, variant, remove, budget)
         })
         .collect::<Vec<_>>();
     let exit_stub_items = exit_stubs::apply(settings, board);
@@ -549,7 +551,7 @@ pub fn route_board_with(
     if router_enabled && !job.is_timed_out() && racers.len() > 1 {
         router = race(board, racers, &stop);
     } else if router_enabled && !job.is_timed_out() {
-        router = autoroute(board, router);
+        router = autoroute(board, router, true);
     } else if settings.fanout_enabled && !job.is_timed_out() {
         router.settings.max_passes = 0;
         router.run_batch_loop(board);
@@ -607,14 +609,14 @@ impl JobControl for RaceControl {
     }
 }
 
-fn race_variants(settings: &RouterSettings) -> Vec<(RouterSettings, bool)> {
+fn race_variants(settings: &RouterSettings, board: &BasicBoard) -> Vec<(RouterSettings, bool)> {
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
 
     if settings.deterministic || settings.autoroute_max_threads != 0 || threads < 2 {
         return Vec::new();
     }
 
-    [1, threads]
+    let mut variants = [1, threads]
         .into_iter()
         .enumerate()
         .map(|(i, n)| {
@@ -623,13 +625,35 @@ fn race_variants(settings: &RouterSettings) -> Vec<(RouterSettings, bool)> {
 
             (variant, i == 0)
         })
-        .collect()
+        .collect::<Vec<_>>();
+    let fanout_runs = settings.fanout_enabled && !smd_pins(board).is_empty();
+    let strategies = parse_strategies(&settings.fallback_strategies);
+
+    for strategy in applicable(&strategies, settings, fanout_runs) {
+        if !strategy.continue_best {
+            let mut variant = settings.clone();
+            strategy.apply(&mut variant);
+            variant.autoroute_max_threads = 1;
+            variants.push((variant, false));
+        }
+    }
+
+    variants
 }
 
-fn autoroute(board: &mut BasicBoard, mut router: BatchAutorouter) -> BatchAutorouter {
+fn autoroute(
+    board: &mut BasicBoard,
+    mut router: BatchAutorouter,
+    alternatives: bool,
+) -> BatchAutorouter {
     let settings = router.settings.clone();
-    let strategies = parse_strategies(&settings.fallback_strategies);
-    let input = (!strategies.is_empty()).then(|| board.clone());
+    let mut strategies = parse_strategies(&settings.fallback_strategies);
+
+    if !alternatives {
+        strategies.retain(|s| s.continue_best);
+    }
+
+    let input = (!parse_strategies(&settings.fallback_strategies).is_empty()).then(|| board.clone());
     router.run_batch_loop(board);
 
     if let Some(input) = input {
@@ -660,14 +684,17 @@ fn race(
                 let winner = &winner;
 
                 scope.spawn(move || {
-                    let racer = autoroute(&mut copy, racer);
-                    let open = incomplete_count(&copy);
+                    let racer = autoroute(&mut copy, racer, false);
+                    let (outcome, _) = Outcome::of("race", &copy);
 
-                    if open == 0 && winner.set(i).is_ok() {
+                    if outcome.unrouted == 0
+                        && outcome.new_or_changed == 0
+                        && winner.set(i).is_ok()
+                    {
                         stop.store(true, AtomicOrdering::Relaxed);
                     }
 
-                    (open, copy, racer)
+                    (outcome, copy, racer)
                 })
             })
             .collect::<Vec<_>>();
@@ -680,7 +707,7 @@ fn race(
 
     let pick = winner.get().copied().unwrap_or_else(|| {
         (0..finished.len())
-            .min_by_key(|&i| finished[i].0)
+            .min_by(|&a, &b| finished[a].0.compare(&finished[b].0))
             .unwrap_or_default()
     });
     let (_, copy, racer) = finished.swap_remove(pick);

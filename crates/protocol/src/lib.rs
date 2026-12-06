@@ -20,6 +20,8 @@ pub struct RouteOptions {
     pub optimizer_threads: Option<usize>,
     #[serde(default)]
     pub autoroute_threads: Option<usize>,
+    #[serde(default)]
+    pub settings: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

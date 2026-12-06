@@ -71,6 +71,9 @@ struct RouteArgs {
 
     #[arg(long = "router.autorouter.max_threads", value_name = "N")]
     autoroute_threads: Option<usize>,
+
+    #[arg(long = "set", value_name = "KEY=VALUE")]
+    settings: Vec<String>,
 }
 
 impl RouteArgs {
@@ -83,6 +86,7 @@ impl RouteArgs {
             deterministic: self.deterministic,
             optimizer_threads: self.optimizer_threads,
             autoroute_threads: self.autoroute_threads,
+            settings: self.settings.clone(),
         }
     }
 }
@@ -278,14 +282,52 @@ fn parse_duration(text: &str) -> Result<u64, String> {
     Ok(number(hours)? * 3600 + number(minutes)? * 60 + number(seconds)?)
 }
 
-fn freerouting_flags(args: impl Iterator<Item = String>) -> impl Iterator<Item = String> {
-    args.map(|a| match a.as_str() {
-        "-de" => "--input".to_string(),
-        "-do" => "--output".to_string(),
-        "-mp" => "--router.max_passes".to_string(),
-        "-mt" => "--router.optimizer.max_threads".to_string(),
-        _ => a,
-    })
+const CLAP_ROUTER_FLAGS: [&str; 7] = [
+    "optimizer.enabled",
+    "fanout.enabled",
+    "max_passes",
+    "job_timeout",
+    "optimizer.max_threads",
+    "autorouter.max_threads",
+    "result_json",
+];
+
+fn freerouting_flags(args: impl Iterator<Item = String>) -> Vec<String> {
+    let mut args = args.peekable();
+    let mut result = Vec::new();
+
+    while let Some(a) = args.next() {
+        let setting = |key: &str, value: Option<String>| [
+            "--set".to_string(),
+            format!("{key}={}", value.unwrap_or_default()),
+        ];
+
+        match a.as_str() {
+            "-de" => result.push("--input".to_string()),
+            "-do" => result.push("--output".to_string()),
+            "-mp" => result.push("--router.max_passes".to_string()),
+            "-mt" => result.push("--router.optimizer.max_threads".to_string()),
+            "-inc" => result.extend(setting("autorouter.ignore_net_classes", args.next())),
+            _ => match a.strip_prefix("--router.") {
+                Some(rest) => {
+                    let (key, value) = match rest.split_once('=') {
+                        Some((key, value)) => (key, Some(value.to_string())),
+                        None => (rest, None),
+                    };
+
+                    if CLAP_ROUTER_FLAGS.contains(&key) {
+                        result.push(a.clone());
+                    } else {
+                        let value = value.or_else(|| args.next());
+                        result.extend(setting(key, value));
+                    }
+                }
+                None => result.push(a),
+            },
+        }
+    }
+
+    result
 }
 
 fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
@@ -313,6 +355,12 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
         best: Mutex::new(i32::MAX),
     });
     let summary = loaded.route(Some(progress.clone()));
+    eprintln!(
+        "{:9.2}s done: {} unrouted, strategy {}",
+        started.elapsed().as_secs_f64(),
+        incomplete_count(&loaded.board),
+        summary.strategy.as_deref().unwrap_or("default"),
+    );
     loaded.board.communication.observers = BoardObservers::default();
 
     if let Some(path) = &cli.trace_events {

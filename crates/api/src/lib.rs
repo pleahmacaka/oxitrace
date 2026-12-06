@@ -83,6 +83,7 @@ async fn submit(
             deterministic: query.deterministic.unwrap_or(false),
             optimizer_threads: None,
             autoroute_threads: None,
+            settings: Vec::new(),
         },
     };
 

@@ -77,6 +77,7 @@ impl BatchAutorouter {
             self.passes = current_pass;
             let (mut score_after, mut incomplete_after) = board_score(board);
             let stop_requested = self.is_stop_requested();
+            let may_stop = current_pass >= self.settings.min_passes;
 
             if (history.size() >= STOP_AT_PASS_MINIMUM || stop_requested)
                 && ((current_pass % STOP_AT_PASS_MODULO == 0
@@ -86,11 +87,16 @@ impl BatchAutorouter {
             {
                 let Some((restored, rank)) = history.restore_board(MAXIMUM_TRIES_ON_THE_SAME_BOARD)
                 else {
-                    self.stop_for(StopReason::NoImprovement);
-                    break;
+                    if may_stop {
+                        self.stop_for(StopReason::NoImprovement);
+                        break;
+                    }
+
+                    current_pass += 1;
+                    continue;
                 };
 
-                if stagnation_pass_limit > 0 && rank > MAX_HISTORY_SIZE {
+                if may_stop && stagnation_pass_limit > 0 && rank > MAX_HISTORY_SIZE {
                     self.stop_for(StopReason::Stagnation);
                     break;
                 }
@@ -138,7 +144,8 @@ impl BatchAutorouter {
                         }
                     }
 
-                    if stagnation_pass_limit > 0
+                    if may_stop
+                        && stagnation_pass_limit > 0
                         && consecutive_no_improvement_passes >= stagnation_pass_limit
                     {
                         self.stop_for(StopReason::Stagnation);
@@ -149,7 +156,8 @@ impl BatchAutorouter {
                 if score_after > global_best_score + STAGNATION_SCORE_THRESHOLD {
                     global_best_score = score_after;
                     pass_of_best_score = current_pass;
-                } else if stagnation_pass_limit > 0
+                } else if may_stop
+                    && stagnation_pass_limit > 0
                     && current_pass - pass_of_best_score >= stagnation_pass_limit
                 {
                     self.stop_for(StopReason::Stagnation);

@@ -43,6 +43,10 @@ pub struct RouteParams {
     pub fanout: Option<bool>,
     pub max_passes: Option<i32>,
     pub timeout_seconds: Option<u64>,
+    #[schemars(
+        description = "Router settings as key=value, e.g. autorouter.min_passes=20 or autorouter.ignore_net_classes=PWR"
+    )]
+    pub settings: Option<Vec<String>>,
 }
 
 impl RouteParams {
@@ -55,6 +59,7 @@ impl RouteParams {
             deterministic: self.deterministic.unwrap_or(false),
             optimizer_threads: None,
             autoroute_threads: None,
+            settings: self.settings.clone().unwrap_or_default(),
         }
     }
 }
