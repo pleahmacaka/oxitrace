@@ -112,6 +112,14 @@ impl LoadedBoard {
         }
     }
 
+    pub fn session_writer(&self, json: bool) -> SessionWriter {
+        SessionWriter {
+            parser: self.parser.clone(),
+            design_name: self.design_name.clone(),
+            json,
+        }
+    }
+
     pub fn result_file_name(&self) -> String {
         let extension = if self.kicad_input { "json" } else { "ses" };
 
@@ -213,6 +221,22 @@ fn apply_dsn_settings(settings: &mut RouterSettings, dsn: &AutorouteSettings) {
 
         if let Some(costs) = layer.against_preferred_direction_trace_costs {
             settings.set_against_preferred_direction_trace_costs(i, costs);
+        }
+    }
+}
+
+pub struct SessionWriter {
+    parser: ParserInfo,
+    design_name: String,
+    json: bool,
+}
+
+impl SessionWriter {
+    pub fn write(&self, board: &BasicBoard) -> Result<Vec<u8>, String> {
+        if self.json {
+            Ok(kicad::write_json(board, Some(&self.design_name)).into_bytes())
+        } else {
+            write_ses(board, &self.parser, &self.design_name).map_err(|e| e.to_string())
         }
     }
 }

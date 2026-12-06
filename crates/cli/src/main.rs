@@ -2,7 +2,8 @@ use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
@@ -16,15 +17,15 @@ use oxitrace_daemon::{Client, Endpoint, serve_with_analytics};
 use oxitrace_geometry::Point;
 use oxitrace_protocol::{JobId, JobInfo, JobState, Request, Response, RouteOptions, SessionId};
 use oxitrace_router::net_incompletes::{incomplete_count, maximum_connections};
-use oxitrace_router::pipeline::{RoutingSummary, StopReason};
-use oxitrace_scheduler::{LoadedBoard, SchedulerConfig, has_json_extension};
+use oxitrace_router::pipeline::{JobControl, RoutePhase, RoutingSummary, StopReason};
+use oxitrace_scheduler::{LoadedBoard, SchedulerConfig, SessionWriter, has_json_extension};
 use oxitrace_viewer::Target;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[derive(Parser)]
-#[command(name = "oxt", about = "PCB autorouter", subcommand_negates_reqs = true)]
+#[command(name = "oxt", about = "PCB autorouter", version, subcommand_negates_reqs = true)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -37,6 +38,9 @@ struct Cli {
 
     #[command(flatten)]
     route: RouteArgs,
+
+    #[arg(long = "max-time", value_name = "SECONDS")]
+    max_time: Option<f64>,
 
     #[arg(long = "router.result_json", value_name = "JSON")]
     result_json: Option<PathBuf>,
@@ -278,6 +282,8 @@ fn freerouting_flags(args: impl Iterator<Item = String>) -> impl Iterator<Item =
     args.map(|a| match a.as_str() {
         "-de" => "--input".to_string(),
         "-do" => "--output".to_string(),
+        "-mp" => "--router.max_passes".to_string(),
+        "-mt" => "--router.optimizer.max_threads".to_string(),
         _ => a,
     })
 }
@@ -298,7 +304,15 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
     }
 
     let started = Instant::now();
-    let summary = loaded.route(None);
+    let progress = Arc::new(Progress {
+        started,
+        stop: interrupt_flag(),
+        deadline: cli.max_time.map(|s| started + Duration::from_secs_f64(s.max(0.0))),
+        writer: loaded.session_writer(has_json_extension(&file_name(output))),
+        output: output.to_path_buf(),
+        best: Mutex::new(i32::MAX),
+    });
+    let summary = loaded.route(Some(progress.clone()));
     loaded.board.communication.observers = BoardObservers::default();
 
     if let Some(path) = &cli.trace_events {
@@ -310,11 +324,7 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
     }
     let seconds = started.elapsed().as_secs_f64();
 
-    let result = if has_json_extension(&file_name(output)) {
-        loaded.kicad_session()
-    } else {
-        loaded.ses()?
-    };
+    let result = progress.writer.write(&loaded.board)?;
     std::fs::write(output, result).map_err(|e| format!("{}: {e}", output.display()))?;
 
     match &cli.result_json {
@@ -790,4 +800,58 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+struct Progress {
+    started: Instant,
+    stop: Arc<AtomicBool>,
+    deadline: Option<Instant>,
+    writer: SessionWriter,
+    output: PathBuf,
+    best: Mutex<i32>,
+}
+
+impl JobControl for Progress {
+    fn cancel_requested(&self) -> bool {
+        self.stop.load(Ordering::Relaxed) || self.deadline.is_some_and(|d| Instant::now() >= d)
+    }
+
+    fn checkpoint(&self, board: &BasicBoard, phase: RoutePhase, pass: i32) {
+        let phase = match phase {
+            RoutePhase::Autoroute => "autoroute",
+            RoutePhase::Optimize => "optimize",
+            RoutePhase::Done => return,
+        };
+        let unrouted = incomplete_count(board);
+        let seconds = self.started.elapsed().as_secs_f64();
+        eprintln!("{seconds:9.2}s {phase} pass {pass}: {unrouted} unrouted");
+
+        let mut best = self.best.lock().unwrap_or_else(PoisonError::into_inner);
+
+        if unrouted <= *best {
+            *best = unrouted;
+
+            if let Ok(bytes) = self.writer.write(board) {
+                let _ = std::fs::write(&self.output, bytes);
+            }
+        }
+    }
+}
+
+fn interrupt_flag() -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(false));
+    let handler = Arc::clone(&flag);
+    let installed = ctrlc::set_handler(move || {
+        if handler.swap(true, Ordering::SeqCst) {
+            std::process::exit(130);
+        }
+
+        eprintln!("oxt: stopping, writing the best result so far");
+    });
+
+    if let Err(e) = installed {
+        eprintln!("oxt: Ctrl+C handler unavailable: {e}");
+    }
+
+    flag
 }

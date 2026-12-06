@@ -17,7 +17,7 @@ use oxitrace_protocol::{Event, EventKind, JobId, JobInfo, JobState, Phase, Route
 use oxitrace_router::net_incompletes::incomplete_count;
 use oxitrace_router::pipeline::{JobControl, RoutePhase};
 
-pub use routing::{LoadedBoard, apply_route_options, has_json_extension};
+pub use routing::{LoadedBoard, SessionWriter, apply_route_options, has_json_extension};
 pub use session::{Session, SessionHandle, Sessions, session_request};
 pub use views::{board_view, diff_view, item_view, metrics};
 
