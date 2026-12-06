@@ -1,6 +1,6 @@
 // ported from: board/model/items/Pin.java
 
-use std::cell::OnceCell;
+use std::sync::OnceLock;
 
 use oxitrace_geometry::{
     Direction, FloatPoint, IntBox, IntPoint, Line, Point, Polyline, PolylineShapeOps, Shape,
@@ -16,8 +16,8 @@ use crate::structure::Component;
 pub struct Pin {
     pub pin_index: usize,
     pub net_tie_cluster_id: i32,
-    center: OnceCell<Option<IntPoint>>,
-    shapes: OnceCell<Vec<Option<Shape>>>,
+    center: OnceLock<Option<IntPoint>>,
+    shapes: OnceLock<Vec<Option<Shape>>>,
 }
 
 impl Pin {
@@ -25,8 +25,8 @@ impl Pin {
         Pin {
             pin_index,
             net_tie_cluster_id: 0,
-            center: OnceCell::new(),
-            shapes: OnceCell::new(),
+            center: OnceLock::new(),
+            shapes: OnceLock::new(),
         }
     }
 
@@ -35,8 +35,8 @@ impl Pin {
     }
 
     pub fn clear_derived_data(&mut self) {
-        self.center = OnceCell::new();
-        self.shapes = OnceCell::new();
+        self.center = OnceLock::new();
+        self.shapes = OnceLock::new();
     }
 
     fn component<'a>(item: &Item, board: &'a BasicBoard) -> Option<&'a Component> {

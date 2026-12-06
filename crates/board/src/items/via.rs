@@ -1,6 +1,6 @@
 // ported from: board/model/items/Via.java
 
-use std::cell::OnceCell;
+use std::sync::OnceLock;
 
 use oxitrace_geometry::{IntPoint, Point, Shape};
 
@@ -12,7 +12,7 @@ pub struct Via {
     pub padstack_id: i32,
     pub center: IntPoint,
     pub attach_allowed: bool,
-    shapes: OnceCell<Vec<Option<Shape>>>,
+    shapes: OnceLock<Vec<Option<Shape>>>,
 }
 
 impl Via {
@@ -21,12 +21,12 @@ impl Via {
             padstack_id,
             center,
             attach_allowed,
-            shapes: OnceCell::new(),
+            shapes: OnceLock::new(),
         }
     }
 
     pub fn clear_derived_data(&mut self) {
-        self.shapes = OnceCell::new();
+        self.shapes = OnceLock::new();
     }
 
     pub fn shapes(&self, item: &Item, board: &BasicBoard) -> &[Option<Shape>] {

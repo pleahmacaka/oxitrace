@@ -1,6 +1,6 @@
 // ported from: io/specctra/parser/Wiring.java
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::Item;
@@ -70,7 +70,7 @@ fn connect_wire_ends_inside_pads(board: &mut BasicBoard) {
     }
 }
 
-fn connect_end_to_enclosing_pad(board: &mut BasicBoard, wire: &Rc<Item>, end: &Point) {
+fn connect_end_to_enclosing_pad(board: &mut BasicBoard, wire: &Arc<Item>, end: &Point) {
     let Some(pad) = enclosing_pad(board, wire, end) else {
         return;
     };
@@ -108,13 +108,13 @@ fn connect_end_to_enclosing_pad(board: &mut BasicBoard, wire: &Rc<Item>, end: &P
     );
 }
 
-fn is_connected(board: &BasicBoard, wire: &Rc<Item>, pad: &Rc<Item>) -> bool {
+fn is_connected(board: &BasicBoard, wire: &Arc<Item>, pad: &Arc<Item>) -> bool {
     wire.net_numbers.iter().any(|&net| {
         pad.contains_net(net) && wire.connected_set(board, net).contains_key(&pad.key())
     })
 }
 
-fn enclosing_pad(board: &BasicBoard, wire: &Item, end: &Point) -> Option<Rc<Item>> {
+fn enclosing_pad(board: &BasicBoard, wire: &Item, end: &Point) -> Option<Arc<Item>> {
     let layer = wire.trace()?.layer;
 
     board.pick_items(end, layer).into_values().find(|item| {

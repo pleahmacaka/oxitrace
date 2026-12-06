@@ -1,6 +1,6 @@
 // ported from: io/specctra/SesWriter.java
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::item::{Item, ItemKind};
@@ -233,10 +233,10 @@ impl Writer<'_> {
         self.file.end_scope();
     }
 
-    fn dsn_layer(&self, layer_no: i32) -> Rc<Layer> {
+    fn dsn_layer(&self, layer_no: i32) -> Arc<Layer> {
         let layer = &self.board.layer_structure.layers[layer_no as usize];
 
-        Rc::new(Layer::new(&layer.name, layer_no, layer.is_signal))
+        Arc::new(Layer::new(&layer.name, layer_no, layer.is_signal))
     }
 
     fn write_network(&mut self) -> Result<(), SesError> {

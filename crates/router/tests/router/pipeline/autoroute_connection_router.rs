@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemSet};
@@ -28,7 +28,7 @@ fn load_prepared_board(path: &str) -> (BasicBoard, RouterSettings) {
     (board, settings)
 }
 
-fn unconnected_count(board: &BasicBoard, item: &Rc<Item>, net: i32) -> usize {
+fn unconnected_count(board: &BasicBoard, item: &Arc<Item>, net: i32) -> usize {
     let connected = item.connected_set(board, net);
 
     connectable_items(board, net)
@@ -37,14 +37,14 @@ fn unconnected_count(board: &BasicBoard, item: &Rc<Item>, net: i32) -> usize {
         .count()
 }
 
-fn first_unrouted_item(board: &BasicBoard) -> Option<(Rc<Item>, i32)> {
+fn first_unrouted_item(board: &BasicBoard) -> Option<(Arc<Item>, i32)> {
     board
         .items()
         .filter(|item| is_connectable(item))
         .find_map(|item| {
             let net = *item.net_numbers.first()?;
 
-            (unconnected_count(board, item, net) > 0).then(|| (Rc::clone(item), net))
+            (unconnected_count(board, item, net) > 0).then(|| (Arc::clone(item), net))
         })
 }
 

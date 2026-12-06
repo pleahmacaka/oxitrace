@@ -1,9 +1,9 @@
 // ported from: datastructures/TimeLimit.java
 
-use std::cell::Cell;
+use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
 use std::time::Instant;
 
-pub trait TimeBudget {
+pub trait TimeBudget: Send + Sync {
     fn limit_exceeded(&self) -> bool;
 
     fn multiply(&self, factor: f64);
@@ -12,21 +12,22 @@ pub trait TimeBudget {
 #[derive(Debug)]
 pub struct TimeLimit {
     time_stamp: Instant,
-    time_limit: Cell<i32>,
+    time_limit: AtomicI32,
 }
 
 impl TimeLimit {
     pub fn new(milli_seconds: i32) -> TimeLimit {
         TimeLimit {
             time_stamp: Instant::now(),
-            time_limit: Cell::new(milli_seconds),
+            time_limit: AtomicI32::new(milli_seconds),
         }
     }
 }
 
 impl TimeBudget for TimeLimit {
     fn limit_exceeded(&self) -> bool {
-        self.time_stamp.elapsed().as_millis() > self.time_limit.get().max(0) as u128
+        self.time_stamp.elapsed().as_millis()
+            > self.time_limit.load(Ordering::Relaxed).max(0) as u128
     }
 
     fn multiply(&self, factor: f64) {
@@ -36,25 +37,24 @@ impl TimeBudget for TimeLimit {
 
 #[derive(Debug)]
 pub struct WorkLimit {
-    work_done: Cell<i64>,
-    work_limit: Cell<i32>,
+    work_done: AtomicI64,
+    work_limit: AtomicI32,
 }
 
 impl WorkLimit {
     pub fn new(work_units: i32) -> WorkLimit {
         WorkLimit {
-            work_done: Cell::new(0),
-            work_limit: Cell::new(work_units),
+            work_done: AtomicI64::new(0),
+            work_limit: AtomicI32::new(work_units),
         }
     }
 }
 
 impl TimeBudget for WorkLimit {
     fn limit_exceeded(&self) -> bool {
-        let done = self.work_done.get() + 1;
-        self.work_done.set(done);
+        let done = self.work_done.fetch_add(1, Ordering::Relaxed) + 1;
 
-        done > i64::from(self.work_limit.get())
+        done > i64::from(self.work_limit.load(Ordering::Relaxed))
     }
 
     fn multiply(&self, factor: f64) {
@@ -62,10 +62,14 @@ impl TimeBudget for WorkLimit {
     }
 }
 
-fn multiply_limit(limit: &Cell<i32>, factor: f64) {
+fn multiply_limit(limit: &AtomicI32, factor: f64) {
     if factor <= 0.0 {
         return;
     }
 
-    limit.set((factor * f64::from(limit.get())).min(f64::from(i32::MAX)) as i32);
+    let current = f64::from(limit.load(Ordering::Relaxed));
+    limit.store(
+        (factor * current).min(f64::from(i32::MAX)) as i32,
+        Ordering::Relaxed,
+    );
 }

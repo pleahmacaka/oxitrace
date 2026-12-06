@@ -61,6 +61,9 @@ struct RouteArgs {
 
     #[arg(long = "deterministic")]
     deterministic: bool,
+
+    #[arg(long = "router.optimizer.max_threads", value_name = "N")]
+    optimizer_threads: Option<usize>,
 }
 
 impl RouteArgs {
@@ -71,6 +74,7 @@ impl RouteArgs {
             max_passes: self.max_passes,
             job_timeout_seconds: self.job_timeout,
             deterministic: self.deterministic,
+            optimizer_threads: self.optimizer_threads,
         }
     }
 }

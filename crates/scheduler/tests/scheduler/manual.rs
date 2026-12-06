@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::command::{Command, CommandError, ItemSnapshot};
 use oxitrace_board::drc::all_clearance_violations;
@@ -199,7 +199,7 @@ fn manual_route_shoves_an_obstacle_trace() {
             let new = board.item(*id);
 
             match (old, new) {
-                (Some(old), Some(new)) => !Rc::ptr_eq(old, new),
+                (Some(old), Some(new)) => !Arc::ptr_eq(old, new),
                 _ => true,
             }
         });

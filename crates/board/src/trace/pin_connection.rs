@@ -1,6 +1,6 @@
 // ported from: board/trace/PolylineTrace.java
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{
     Direction, Line, Point, Polyline, PolylineShapeOps, Shape, Signum, TileShape,
@@ -10,7 +10,7 @@ use crate::facade::BasicBoard;
 use crate::items::{Item, ItemKind, nearest_exit};
 use crate::structure::{AngleRestriction, FixedState};
 
-fn end_contacts(board: &BasicBoard, item: &Item, at_start: bool) -> Vec<Rc<Item>> {
+fn end_contacts(board: &BasicBoard, item: &Item, at_start: bool) -> Vec<Arc<Item>> {
     let contacts = if at_start {
         item.trace_start_contacts(board)
     } else {
@@ -20,7 +20,7 @@ fn end_contacts(board: &BasicBoard, item: &Item, at_start: bool) -> Vec<Rc<Item>
     contacts.into_values().collect()
 }
 
-fn first_pin(contacts: &[Rc<Item>]) -> Option<&Rc<Item>> {
+fn first_pin(contacts: &[Arc<Item>]) -> Option<&Arc<Item>> {
     contacts.iter().find(|c| c.is_pin())
 }
 

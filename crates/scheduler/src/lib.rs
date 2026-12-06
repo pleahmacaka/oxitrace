@@ -3,12 +3,10 @@ mod routing;
 mod session;
 mod views;
 
-use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -74,11 +72,11 @@ pub struct JobOutput {
 pub struct JobHandle(Arc<Job>);
 
 impl JobHandle {
-    pub fn control(&self) -> Rc<dyn JobControl> {
-        Rc::new(Control {
+    pub fn control(&self) -> Arc<dyn JobControl> {
+        Arc::new(Control {
             job: Arc::clone(&self.0),
-            base: RefCell::new(None),
-            checkpoints: Cell::new(0),
+            base: Mutex::new(None),
+            checkpoints: AtomicU32::new(0),
         })
     }
 
@@ -444,8 +442,8 @@ fn fail(status: &mut JobStatus, message: String) {
 
 struct Control {
     job: Arc<Job>,
-    base: RefCell<Option<ItemSnapshot>>,
-    checkpoints: Cell<u32>,
+    base: Mutex<Option<ItemSnapshot>>,
+    checkpoints: AtomicU32,
 }
 
 impl Control {
@@ -470,15 +468,22 @@ impl Control {
 
     fn board_event(&self, board: &BasicBoard) -> Option<EventKind> {
         if self.job.subscribers.load(Ordering::SeqCst) == 0 {
-            self.base.replace(None);
+            self.base
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
 
             return None;
         }
 
         let snapshot = ItemSnapshot::of(board);
-        let count = self.checkpoints.get();
+        let count = self.checkpoints.load(Ordering::SeqCst);
         let requested = self.job.snapshot_requested.swap(false, Ordering::SeqCst);
-        let previous = self.base.replace(Some(snapshot.clone()));
+        let previous = self
+            .base
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(snapshot.clone());
 
         match previous {
             Some(base) if !requested && !count.is_multiple_of(self.job.snapshot_interval) => {
@@ -511,7 +516,7 @@ impl JobControl for Control {
         let unrouted = incomplete_count(board);
         let board_event = self.board_event(board);
         let metrics = metrics(board);
-        self.checkpoints.set(self.checkpoints.get() + 1);
+        self.checkpoints.fetch_add(1, Ordering::SeqCst);
 
         self.job.update(|s| {
             s.info.phase = Some(phase);
@@ -534,7 +539,14 @@ impl JobControl for Control {
                 Some(event) => {
                     s.push(event);
                 }
-                None if self.base.borrow().is_none() => s.chain_start = None,
+                None if self
+                    .base
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_none() =>
+                {
+                    s.chain_start = None
+                }
                 None => {}
             }
 

@@ -1,6 +1,6 @@
 // ported from: io/CoordinateTransform.java
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{FloatPoint, IntBox, Shape as BoardShape, TileShape};
 
@@ -46,15 +46,15 @@ impl CoordinateTransform {
         ]
     }
 
-    pub fn board_to_dsn_shape(&self, shape: &BoardShape, layer: Rc<Layer>) -> Shape {
+    pub fn board_to_dsn_shape(&self, shape: &BoardShape, layer: Arc<Layer>) -> Shape {
         self.shape_to_dsn(shape, layer, false)
     }
 
-    pub fn board_to_dsn_shape_rel(&self, shape: &BoardShape, layer: Rc<Layer>) -> Shape {
+    pub fn board_to_dsn_shape_rel(&self, shape: &BoardShape, layer: Arc<Layer>) -> Shape {
         self.shape_to_dsn(shape, layer, true)
     }
 
-    fn shape_to_dsn(&self, shape: &BoardShape, layer: Rc<Layer>, relative: bool) -> Shape {
+    fn shape_to_dsn(&self, shape: &BoardShape, layer: Arc<Layer>, relative: bool) -> Shape {
         let (base_x, base_y) = if relative {
             (0.0, 0.0)
         } else {

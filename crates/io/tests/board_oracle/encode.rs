@@ -128,7 +128,7 @@ pub fn encode(result: &BoardReadResult) -> Value {
         return json!({ "result": name, "board": Value::Null });
     };
     let tree = board.search_tree_manager.default_tree();
-    let items: Vec<&std::rc::Rc<Item>> = board.items().collect();
+    let items: Vec<&std::sync::Arc<Item>> = board.items().collect();
     let mut o = Map::new();
     o.insert("result".into(), json!(name));
     o.insert("board".into(), json!("RoutingBoard"));

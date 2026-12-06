@@ -1,7 +1,7 @@
 // ported from: autoroute/fanout/BgaFootprintDetector.java, autoroute/fanout/BgaEscapeDescriptor.java, autoroute/fanout/BgaEscapeSolver.java, autoroute/fanout/BgaEscapeCommitter.java
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::facade::{BasicBoard, TraceSegmentCheck};
 use oxitrace_board::items::{Item, ItemKind};
@@ -33,7 +33,7 @@ enum Disposition {
 }
 
 struct BgaPin {
-    pin: Rc<Item>,
+    pin: Arc<Item>,
     local_u: f64,
     local_v: f64,
     ring: i32,
@@ -147,7 +147,7 @@ fn base_pin_name(board: &BasicBoard, pin: &Item) -> String {
 fn detect(board: &mut BasicBoard, settings: &RouterSettings) -> Vec<Bga> {
     let default_class = board.rules.default_net_class();
     let board = &*board;
-    let mut by_component: HashMap<i32, Vec<Rc<Item>>> = HashMap::new();
+    let mut by_component: HashMap<i32, Vec<Arc<Item>>> = HashMap::new();
 
     for pin in smd_pins(board) {
         if pin.component_id > 0 {
@@ -180,8 +180,8 @@ fn detect(board: &mut BasicBoard, settings: &RouterSettings) -> Vec<Bga> {
     result
 }
 
-fn one_pad_per_pin(board: &BasicBoard, pads: Option<&Vec<Rc<Item>>>) -> Vec<Rc<Item>> {
-    let mut kept: Vec<Rc<Item>> = Vec::new();
+fn one_pad_per_pin(board: &BasicBoard, pads: Option<&Vec<Arc<Item>>>) -> Vec<Arc<Item>> {
+    let mut kept: Vec<Arc<Item>> = Vec::new();
     let mut slot: HashMap<String, usize> = HashMap::new();
 
     for pad in pads.into_iter().flatten() {
@@ -190,12 +190,12 @@ fn one_pad_per_pin(board: &BasicBoard, pads: Option<&Vec<Rc<Item>>>) -> Vec<Rc<I
         match slot.get(&name) {
             Some(&i) => {
                 if pin_index(pad) < pin_index(&kept[i]) {
-                    kept[i] = Rc::clone(pad);
+                    kept[i] = Arc::clone(pad);
                 }
             }
             None => {
                 slot.insert(name, kept.len());
-                kept.push(Rc::clone(pad));
+                kept.push(Arc::clone(pad));
             }
         }
     }
@@ -203,8 +203,8 @@ fn one_pad_per_pin(board: &BasicBoard, pads: Option<&Vec<Rc<Item>>>) -> Vec<Rc<I
     kept
 }
 
-fn has_uniform_ball_pads(board: &BasicBoard, pins: &[Rc<Item>]) -> bool {
-    let mut groups: Vec<(&Padstack, usize, &Rc<Item>)> = Vec::new();
+fn has_uniform_ball_pads(board: &BasicBoard, pins: &[Arc<Item>]) -> bool {
+    let mut groups: Vec<(&Padstack, usize, &Arc<Item>)> = Vec::new();
 
     for pin in pins {
         let Some(padstack) = padstack_of(board, pin) else {
@@ -267,7 +267,7 @@ fn count_distinct(values: &[f64], tolerance: f64) -> usize {
 fn analyze_component(
     board: &BasicBoard,
     component_id: i32,
-    pins: &[Rc<Item>],
+    pins: &[Arc<Item>],
     settings: &RouterSettings,
     default_class: usize,
 ) -> Option<Bga> {
@@ -282,7 +282,7 @@ fn analyze_component(
     let rad = (-rotation_deg).to_radians();
     let (cos, sin) = (rad.cos(), rad.sin());
 
-    let mut local: Vec<(Rc<Item>, f64, f64)> = Vec::with_capacity(pins.len());
+    let mut local: Vec<(Arc<Item>, f64, f64)> = Vec::with_capacity(pins.len());
     let (mut min_u, mut max_u) = (f64::MAX, -f64::MAX);
     let (mut min_v, mut max_v) = (f64::MAX, -f64::MAX);
 
@@ -295,7 +295,7 @@ fn analyze_component(
         max_u = max_u.max(u);
         min_v = min_v.min(v);
         max_v = max_v.max(v);
-        local.push((Rc::clone(pin), u, v));
+        local.push((Arc::clone(pin), u, v));
     }
 
     let mut min_pitch = f64::MAX;
@@ -403,7 +403,7 @@ fn analyze_component(
     let clearance = board.rules.clearance_matrix.value(0, 0, pin_layer, false);
     let surface_channels_fit = pad_gap >= f64::from(trace_width + 2 * clearance);
 
-    let mut areas_by_net: HashMap<i32, Vec<Rc<Item>>> = HashMap::new();
+    let mut areas_by_net: HashMap<i32, Vec<Arc<Item>>> = HashMap::new();
 
     for area_item in &conduction_areas {
         let has_area = area_item
@@ -419,7 +419,7 @@ fn analyze_component(
                 areas_by_net
                     .entry(net)
                     .or_default()
-                    .push(Rc::clone(area_item));
+                    .push(Arc::clone(area_item));
             }
         }
     }
@@ -533,7 +533,7 @@ fn analyze_component(
     })
 }
 
-fn pin_box(board: &BasicBoard, pins: &[Rc<Item>]) -> IntBox {
+fn pin_box(board: &BasicBoard, pins: &[Arc<Item>]) -> IntBox {
     let (mut min_x, mut max_x) = (i32::MAX, i32::MIN);
     let (mut min_y, mut max_y) = (i32::MAX, i32::MIN);
 

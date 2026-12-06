@@ -1,6 +1,6 @@
 // ported from: board/model/items/DrillItem.java
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{IntBox, IntPoint, Point, Shape, TileShape};
 
@@ -146,7 +146,7 @@ impl Item {
         &self,
         board: &BasicBoard,
         accept: impl Fn(&Item) -> bool,
-    ) -> Vec<Rc<Item>> {
+    ) -> Vec<Arc<Item>> {
         let bounds = self.bounding_box(board);
         let candidates = board
             .search_tree_manager
@@ -181,7 +181,7 @@ impl Item {
             });
 
             if overlaps {
-                result.push(Rc::clone(other));
+                result.push(Arc::clone(other));
             }
         }
 

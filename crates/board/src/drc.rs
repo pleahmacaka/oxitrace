@@ -1,7 +1,7 @@
 // ported from: drc/ClearanceViolation.java, drc/DesignRulesChecker.java, drc/ClearanceBaseline.java, board/model/items/Item.java, board/model/items/Pin.java, board/model/items/Via.java, board/model/items/Trace.java, board/model/items/ObstacleArea.java, board/model/items/ViaObstacleArea.java, board/model/items/WireObstacleArea.java, board/model/items/ComponentObstacleArea.java, board/model/items/ConductionArea.java, board/model/structure/BoardOutline.java
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{Circle, IntBox, IntPoint, Point, PolylineShapeOps, Shape, TileShape};
 
@@ -14,8 +14,8 @@ use crate::structure::Unit;
 
 #[derive(Clone, Debug)]
 pub struct ClearanceViolation {
-    pub first_item: Rc<Item>,
-    pub second_item: Rc<Item>,
+    pub first_item: Arc<Item>,
+    pub second_item: Arc<Item>,
     pub shape: TileShape,
     pub layer: i32,
     pub expected_clearance: f64,
@@ -307,8 +307,8 @@ impl Item {
                         first_item: board
                             .item(self.id)
                             .cloned()
-                            .unwrap_or_else(|| Rc::new(self.clone())),
-                        second_item: Rc::clone(current),
+                            .unwrap_or_else(|| Arc::new(self.clone())),
+                        second_item: Arc::clone(current),
                         shape: intersection,
                         layer,
                         expected_clearance: minimum_clearance,
@@ -463,7 +463,7 @@ impl Item {
                 first_item: board
                     .item(self.id)
                     .cloned()
-                    .unwrap_or_else(|| Rc::new(self.clone())),
+                    .unwrap_or_else(|| Arc::new(self.clone())),
                 layer: first_layer.max(other.first_layer(board)),
                 second_item: other,
                 shape: TileShape::Box(IntBox::new(c.x - r, c.y - r, c.x + r, c.y + r)),

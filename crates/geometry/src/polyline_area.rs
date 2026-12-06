@@ -1,7 +1,7 @@
 // ported from: geometry/planar/PolylineArea.java
 
-use std::cell::OnceCell;
 use std::mem::discriminant;
+use std::sync::OnceLock;
 
 use crate::GeometryError;
 use crate::float_point::FloatPoint;
@@ -16,7 +16,7 @@ use crate::vector::Vector;
 pub struct PolylineArea {
     pub border: PolylineShape,
     pub holes: Vec<PolylineShape>,
-    convex_pieces: OnceCell<Option<Vec<TileShape>>>,
+    convex_pieces: OnceLock<Option<Vec<TileShape>>>,
 }
 
 impl PolylineArea {
@@ -24,7 +24,7 @@ impl PolylineArea {
         PolylineArea {
             border,
             holes,
-            convex_pieces: OnceCell::new(),
+            convex_pieces: OnceLock::new(),
         }
     }
 

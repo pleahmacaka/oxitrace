@@ -1,7 +1,7 @@
 // ported from: autoroute/pipeline/AutorouteConnectionRouter.java, autoroute/pipeline/BatchAutorouter.java, board/model/items/Item.java, board/model/items/ConductionArea.java, board/facade/BasicBoard.java
 
 use std::collections::{BTreeSet, HashMap};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::datastructures::{TimeBudget, TimeLimit, WorkLimit};
 use oxitrace_board::facade::{BasicBoard, OptChangedAreaRequest};
@@ -18,7 +18,7 @@ use crate::maze::{
 use crate::settings::RouterSettings;
 
 pub struct ConnectionAttempt<'a> {
-    pub item: &'a Rc<Item>,
+    pub item: &'a Arc<Item>,
     pub net_number: i32,
     pub ripped_items: &'a mut ItemSet,
     pub ripup_costs: Option<&'a mut HashMap<i32, i32>>,
@@ -37,11 +37,11 @@ pub struct ConnectionRouter {
     pub necked_route_nets: BTreeSet<i32>,
     pub air_line: Option<FloatLine>,
     pub database: AutorouteDatabase,
-    pub job: Option<Rc<JobBudget>>,
+    pub job: Option<Arc<JobBudget>>,
     aimed_at_plane_only: bool,
 }
 
-pub(crate) fn unconnected_set(board: &BasicBoard, item: &Rc<Item>, net_number: i32) -> ItemSet {
+pub(crate) fn unconnected_set(board: &BasicBoard, item: &Arc<Item>, net_number: i32) -> ItemSet {
     if !item.contains_net(net_number) {
         return ItemSet::new();
     }
@@ -94,7 +94,7 @@ fn power_layer_planes(board: &BasicBoard, items: &ItemSet) -> ItemSet {
             }
             _ => false,
         })
-        .map(|(key, item)| (*key, Rc::clone(item)))
+        .map(|(key, item)| (*key, Arc::clone(item)))
         .collect()
 }
 
@@ -102,7 +102,7 @@ fn without_fractured_areas(board: &BasicBoard, items: ItemSet) -> ItemSet {
     let filtered: ItemSet = items
         .iter()
         .filter(|(_, item)| !item.is_fractured(board))
-        .map(|(key, item)| (*key, Rc::clone(item)))
+        .map(|(key, item)| (*key, Arc::clone(item)))
         .collect();
 
     if filtered.is_empty() { items } else { filtered }

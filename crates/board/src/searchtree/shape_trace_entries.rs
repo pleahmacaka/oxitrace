@@ -1,6 +1,6 @@
 // ported from: board/searchtree/ShapeTraceEntries.java
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{FloatPoint, Line, Polyline, PolylineShapeOps, TileShape};
 
@@ -12,7 +12,7 @@ const C_OFFSET_ADD: f64 = 1.0;
 
 #[derive(Clone, Debug)]
 struct EntryPoint {
-    trace: Rc<Item>,
+    trace: Arc<Item>,
     trace_line_no: usize,
     entry_approx: FloatPoint,
     edge_index: usize,
@@ -22,7 +22,7 @@ struct EntryPoint {
 
 #[derive(Clone, Debug)]
 pub struct ShapeTraceEntries {
-    pub shove_via_list: Vec<Rc<Item>>,
+    pub shove_via_list: Vec<Arc<Item>>,
     shape: TileShape,
     layer: i32,
     own_net_nos: Vec<i32>,
@@ -33,7 +33,7 @@ pub struct ShapeTraceEntries {
     trace_piece_count: i32,
     max_stack_level: i32,
     shape_contains_trace_tails: bool,
-    found_obstacle: Option<Rc<Item>>,
+    found_obstacle: Option<Arc<Item>>,
 }
 
 fn net_nos_equal(net_nos1: &[i32], net_nos2: &[i32]) -> bool {
@@ -138,7 +138,7 @@ impl ShapeTraceEntries {
 
     fn fast_cutout_trace(
         board: &mut BasicBoard,
-        trace_item: &Rc<Item>,
+        trace_item: &Arc<Item>,
         start_piece: Polyline,
         end_piece: Polyline,
     ) {
@@ -155,7 +155,7 @@ impl ShapeTraceEntries {
             FixedState::Unfixed,
         );
         let start_id = start_trace.id;
-        board.item_list.insert(Rc::new(start_trace));
+        board.item_list.insert(Arc::new(start_trace));
 
         let end_trace = board.new_trace_item(
             end_piece,
@@ -166,7 +166,7 @@ impl ShapeTraceEntries {
             FixedState::Unfixed,
         );
         let end_id = end_trace.id;
-        board.item_list.insert(Rc::new(end_trace));
+        board.item_list.insert(Arc::new(end_trace));
 
         board.reuse_entries_after_cutout(trace_item.id, start_id, end_id);
         board.remove_item(trace_item.id);
@@ -181,7 +181,7 @@ impl ShapeTraceEntries {
     pub fn store_items(
         &mut self,
         board: &BasicBoard,
-        items: &[Rc<Item>],
+        items: &[Arc<Item>],
         is_pad_check: bool,
         copper_sharing_allowed: bool,
         hole_only: bool,
@@ -226,14 +226,14 @@ impl ShapeTraceEntries {
             }
 
             if current_item.is_shove_fixed() && !contains_own_net {
-                self.found_obstacle = Some(Rc::clone(current_item));
+                self.found_obstacle = Some(Arc::clone(current_item));
                 return false;
             }
 
             match &current_item.kind {
                 ItemKind::Via(_) => {
                     if !contains_own_net {
-                        self.shove_via_list.push(Rc::clone(current_item));
+                        self.shove_via_list.push(Arc::clone(current_item));
                     }
                 }
                 ItemKind::Pin(pin) if is_pad_check && contains_own_net => {
@@ -242,7 +242,7 @@ impl ShapeTraceEntries {
                             && (copper_sharing_allowed || pin.via_may_attach()));
 
                     if !may_overlap && self.overlaps_copper(board, current_item) {
-                        self.found_obstacle = Some(Rc::clone(current_item));
+                        self.found_obstacle = Some(Arc::clone(current_item));
                         return false;
                     }
                 }
@@ -254,7 +254,7 @@ impl ShapeTraceEntries {
                 _ => {
                     if contains_own_net {
                         if !copper_sharing_allowed {
-                            self.found_obstacle = Some(Rc::clone(current_item));
+                            self.found_obstacle = Some(Arc::clone(current_item));
                             return false;
                         }
 
@@ -262,11 +262,11 @@ impl ShapeTraceEntries {
                             && !(current_item.is_pin()
                                 && crate::items::Pin::drill_allowed(current_item, board))
                         {
-                            self.found_obstacle = Some(Rc::clone(current_item));
+                            self.found_obstacle = Some(Arc::clone(current_item));
                             return false;
                         }
                     } else {
-                        self.found_obstacle = Some(Rc::clone(current_item));
+                        self.found_obstacle = Some(Arc::clone(current_item));
                         return false;
                     }
                 }
@@ -290,7 +290,7 @@ impl ShapeTraceEntries {
 
     pub fn next_substitute_trace_piece(&mut self, board: &mut BasicBoard) -> Option<Item> {
         let (first, last) = self.pop_piece()?;
-        let current_trace = Rc::clone(&self.entries[first].trace);
+        let current_trace = Arc::clone(&self.entries[first].trace);
         let offset_shape = trace_offset_shape(
             board,
             &self.shape,
@@ -358,7 +358,7 @@ impl ShapeTraceEntries {
         self.shape_contains_trace_tails
     }
 
-    pub fn cutout_traces(&self, board: &mut BasicBoard, items: &[Rc<Item>]) {
+    pub fn cutout_traces(&self, board: &mut BasicBoard, items: &[Arc<Item>]) {
         for current_item in items {
             if current_item.trace().is_some() && !current_item.shares_net_no(&self.own_net_nos) {
                 Self::cutout_trace(board, current_item.id, &self.shape, self.clearance_class);
@@ -366,11 +366,11 @@ impl ShapeTraceEntries {
         }
     }
 
-    pub fn found_obstacle(&self) -> Option<&Rc<Item>> {
+    pub fn found_obstacle(&self) -> Option<&Arc<Item>> {
         self.found_obstacle.as_ref()
     }
 
-    fn store_trace(&mut self, board: &BasicBoard, trace_item: &Rc<Item>) -> bool {
+    fn store_trace(&mut self, board: &BasicBoard, trace_item: &Arc<Item>) -> bool {
         let search_tree = board.search_tree_manager.default_tree();
         let trace = trace_item.trace().expect("trace item");
         let offset_shape = trace_offset_shape(
@@ -420,7 +420,7 @@ impl ShapeTraceEntries {
 
                 for contact_item in contact_list.values() {
                     if !contact_item.is_routable() {
-                        self.found_obstacle = Some(Rc::clone(contact_item));
+                        self.found_obstacle = Some(Arc::clone(contact_item));
                         return false;
                     }
 
@@ -429,7 +429,7 @@ impl ShapeTraceEntries {
                             || contact_trace.half_width != trace.half_width)
                             && offset_shape.contains_inside(&end_corner)
                         {
-                            self.found_obstacle = Some(Rc::clone(contact_item));
+                            self.found_obstacle = Some(Arc::clone(contact_item));
                             return false;
                         }
                     } else if contact_item.is_via() {
@@ -458,7 +458,7 @@ impl ShapeTraceEntries {
                         }
 
                         if via_trace_diff < 0.0 {
-                            self.found_obstacle = Some(Rc::clone(contact_item));
+                            self.found_obstacle = Some(Arc::clone(contact_item));
                             return false;
                         }
 
@@ -489,13 +489,13 @@ impl ShapeTraceEntries {
                     }
                 } else if contact_count != 1 && offset_shape.contains_inside(&end_corner) {
                     self.shape_contains_trace_tails = contact_count == 0;
-                    self.found_obstacle = Some(Rc::clone(trace_item));
+                    self.found_obstacle = Some(Arc::clone(trace_item));
                     return false;
                 }
             }
         }
 
-        self.found_obstacle = Some(Rc::clone(trace_item));
+        self.found_obstacle = Some(Arc::clone(trace_item));
 
         true
     }
@@ -675,7 +675,7 @@ impl ShapeTraceEntries {
 
                 if current_level > self.max_stack_level {
                     if self.max_stack_level > 1 {
-                        self.found_obstacle = Some(Rc::clone(&self.entries[current].trace));
+                        self.found_obstacle = Some(Arc::clone(&self.entries[current].trace));
                     }
 
                     self.max_stack_level = current_level;
@@ -792,7 +792,7 @@ impl ShapeTraceEntries {
 
     fn insert_entry_point(
         &mut self,
-        trace: &Rc<Item>,
+        trace: &Arc<Item>,
         trace_line_no: usize,
         edge_index: usize,
         entry_approx: FloatPoint,
@@ -828,7 +828,7 @@ impl ShapeTraceEntries {
 
         let new_entry = self.entries.len();
         self.entries.push(EntryPoint {
-            trace: Rc::clone(trace),
+            trace: Arc::clone(trace),
             trace_line_no,
             entry_approx,
             edge_index,

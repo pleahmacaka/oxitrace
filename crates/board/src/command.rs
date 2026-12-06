@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{IntPoint, IntVector, Point, Polyline, Vector};
 
@@ -87,17 +87,17 @@ impl std::error::Error for CommandError {}
 
 #[derive(Clone, Default)]
 pub struct ItemSnapshot {
-    items: BTreeMap<i32, Rc<Item>>,
+    items: BTreeMap<i32, Arc<Item>>,
 }
 
 impl ItemSnapshot {
     pub fn of(board: &BasicBoard) -> ItemSnapshot {
         ItemSnapshot {
-            items: board.items().map(|i| (i.id, Rc::clone(i))).collect(),
+            items: board.items().map(|i| (i.id, Arc::clone(i))).collect(),
         }
     }
 
-    pub fn items(&self) -> impl Iterator<Item = &Rc<Item>> {
+    pub fn items(&self) -> impl Iterator<Item = &Arc<Item>> {
         self.items.values()
     }
 
@@ -112,9 +112,9 @@ impl ItemSnapshot {
 
 #[derive(Clone, Debug, Default)]
 pub struct BoardDiff {
-    pub added: Vec<Rc<Item>>,
+    pub added: Vec<Arc<Item>>,
     pub removed: Vec<i32>,
-    pub changed: Vec<Rc<Item>>,
+    pub changed: Vec<Arc<Item>>,
 }
 
 impl BoardDiff {
@@ -123,9 +123,9 @@ impl BoardDiff {
 
         for (id, item) in &after.items {
             match before.items.get(id) {
-                None => diff.added.push(Rc::clone(item)),
-                Some(old) if !Rc::ptr_eq(old, item) => {
-                    diff.changed.push(Rc::clone(item));
+                None => diff.added.push(Arc::clone(item)),
+                Some(old) if !Arc::ptr_eq(old, item) => {
+                    diff.changed.push(Arc::clone(item));
                 }
                 Some(_) => {}
             }
@@ -500,7 +500,7 @@ fn transform_board_item(
     let mut result = Ok(());
 
     if let Some(item) = board.item_list.get_mut(&Reverse(id)) {
-        let item = Rc::make_mut(item);
+        let item = Arc::make_mut(item);
         result = transform_item(item, transform, layer_count, flip_style, &signal);
 
         if let (Some(padstack), ItemKind::Via(via)) = (mirrored_via, &mut item.kind) {

@@ -1,7 +1,7 @@
 // ported from: board/optimize/StepSlider.java
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::drc::all_clearance_violations;
 use oxitrace_board::facade::{BasicBoard, ForcedTraceRequest};
@@ -39,7 +39,7 @@ pub fn clear_transient_autoroute_state(board: &mut BasicBoard) {
 }
 
 pub fn slide_steps(board: &mut BasicBoard, pull_tight_accuracy: i32) -> StepSlideResult {
-    let zones: Vec<Rc<Item>> = board.conduction_areas();
+    let zones: Vec<Arc<Item>> = board.conduction_areas();
     let violations_allowed = all_clearance_violations(board).len();
     let mut result = StepSlideResult::default();
 
@@ -312,7 +312,7 @@ fn insert(
     let clearance_class = trace_item.clearance_class as i32;
     let net_numbers = trace_item.net_numbers.clone();
     let mut removed = ItemSet::new();
-    removed.insert(trace_item.key(), Rc::clone(&trace_item));
+    removed.insert(trace_item.key(), Arc::clone(&trace_item));
 
     if !board.remove_items(&removed) {
         return false;
@@ -340,11 +340,11 @@ fn insert(
         .is_some_and(|end| end.point(&first, &last) == last)
 }
 
-fn trace_by_id(board: &BasicBoard, id: i32) -> Option<Rc<Item>> {
+fn trace_by_id(board: &BasicBoard, id: i32) -> Option<Arc<Item>> {
     board.item(id).filter(|i| i.trace().is_some()).cloned()
 }
 
-fn trace_enters_zone(board: &BasicBoard, zones: &[Rc<Item>], trace_item: &Item) -> bool {
+fn trace_enters_zone(board: &BasicBoard, zones: &[Arc<Item>], trace_item: &Item) -> bool {
     let Some(trace) = trace_item.trace() else {
         return false;
     };
@@ -389,7 +389,7 @@ fn trace_enters_zone(board: &BasicBoard, zones: &[Rc<Item>], trace_item: &Item) 
     false
 }
 
-fn trace_signatures(board: &BasicBoard, zones: &[Rc<Item>]) -> HashMap<i32, i32> {
+fn trace_signatures(board: &BasicBoard, zones: &[Arc<Item>]) -> HashMap<i32, i32> {
     if zones.is_empty() {
         return HashMap::new();
     }
@@ -423,7 +423,7 @@ fn signature(trace_item: &Item) -> i32 {
 
 fn changed_trace_enters_zone(
     board: &BasicBoard,
-    zones: &[Rc<Item>],
+    zones: &[Arc<Item>],
     traces_before: &HashMap<i32, i32>,
 ) -> bool {
     if zones.is_empty() {

@@ -1,7 +1,7 @@
 // ported from: autoroute/path/FoundConnectionInserter.java
 
 use std::collections::{BTreeSet, VecDeque};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::actions::forced_via_inserter::{self, ViaRequest};
 use oxitrace_board::facade::{BasicBoard, ForcedTraceEnd, ForcedTraceRequest, TraceSegmentCheck};
@@ -23,7 +23,7 @@ struct TerminalAnchor {
 }
 
 struct PinRef {
-    item: Rc<Item>,
+    item: Arc<Item>,
 }
 
 impl PinRef {
@@ -461,10 +461,10 @@ impl<'a> FoundConnectionInserter<'a> {
         starts.is_subset(&reached) && targets.is_subset(&reached)
     }
 
-    fn terminal_component(&self, start: &Rc<Item>) -> BTreeSet<i32> {
+    fn terminal_component(&self, start: &Arc<Item>) -> BTreeSet<i32> {
         let net = self.ctrl.net_number;
         let mut visited = BTreeSet::from([start.id]);
-        let mut pending = VecDeque::from([Rc::clone(start)]);
+        let mut pending = VecDeque::from([Arc::clone(start)]);
 
         while let Some(item) = pending.pop_front() {
             for contact in item.normal_contacts(self.board).into_values() {

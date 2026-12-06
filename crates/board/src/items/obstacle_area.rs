@@ -1,6 +1,6 @@
 // ported from: board/model/items/ObstacleArea.java
 
-use std::cell::OnceCell;
+use std::sync::OnceLock;
 
 use oxitrace_geometry::{Area, FloatPoint, IntPoint, TileShape, Vector};
 
@@ -15,7 +15,7 @@ pub struct ObstacleArea {
     pub translation: Vector,
     pub rotation_in_degree: f64,
     pub side_changed: bool,
-    absolute_area: OnceCell<Option<Area>>,
+    absolute_area: OnceLock<Option<Area>>,
 }
 
 impl ObstacleArea {
@@ -34,12 +34,12 @@ impl ObstacleArea {
             translation,
             rotation_in_degree,
             side_changed,
-            absolute_area: OnceCell::new(),
+            absolute_area: OnceLock::new(),
         }
     }
 
     pub fn clear_derived_data(&mut self) {
-        self.absolute_area = OnceCell::new();
+        self.absolute_area = OnceLock::new();
     }
 
     pub fn area(&self, item: &Item, board: &BasicBoard) -> Option<&Area> {

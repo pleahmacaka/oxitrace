@@ -53,6 +53,7 @@ impl RouteParams {
             max_passes: self.max_passes,
             job_timeout_seconds: self.timeout_seconds,
             deterministic: self.deterministic.unwrap_or(false),
+            optimizer_threads: None,
         }
     }
 }

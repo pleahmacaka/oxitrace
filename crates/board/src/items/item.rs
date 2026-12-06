@@ -2,7 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{IntBox, Point};
 
@@ -15,7 +15,7 @@ use crate::trace::PolylineTrace;
 
 pub type ItemKey = Reverse<i32>;
 
-pub type ItemSet = BTreeMap<ItemKey, Rc<Item>>;
+pub type ItemSet = BTreeMap<ItemKey, Arc<Item>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StopConnectionOption {
@@ -48,7 +48,7 @@ pub enum ItemKind {
     BoardOutline(BoardOutline),
 }
 
-impl Storable for Rc<Item> {
+impl Storable for Arc<Item> {
     type Key = ItemKey;
 
     fn key(&self) -> ItemKey {
@@ -60,8 +60,8 @@ impl Storable for Rc<Item> {
     }
 }
 
-pub fn insert_into(set: &mut ItemSet, item: &Rc<Item>) {
-    set.insert(item.key(), Rc::clone(item));
+pub fn insert_into(set: &mut ItemSet, item: &Arc<Item>) {
+    set.insert(item.key(), Arc::clone(item));
 }
 
 impl Item {
@@ -344,7 +344,7 @@ impl Item {
     }
 
     pub fn connection_items(
-        self: &Rc<Self>,
+        self: &Arc<Self>,
         board: &BasicBoard,
         stop_option: StopConnectionOption,
     ) -> ItemSet {
@@ -375,8 +375,8 @@ impl Item {
                 continue;
             }
 
-            let mut current_item = Rc::clone(start_contact);
-            let mut ring_item = Rc::clone(&current_item);
+            let mut current_item = Arc::clone(start_contact);
+            let mut ring_item = Arc::clone(&current_item);
             let mut ring_point = prev_contact_point.clone();
             let mut ring_layer = prev_contact_layer;
             let mut ring_steps: u64 = 0;
@@ -394,7 +394,7 @@ impl Item {
                 }
 
                 if ring_steps == ring_mark {
-                    ring_item = Rc::clone(&current_item);
+                    ring_item = Arc::clone(&current_item);
                     ring_point = prev_contact_point.clone();
                     ring_layer = prev_contact_layer;
                     ring_mark *= 2;
@@ -422,7 +422,7 @@ impl Item {
                 insert_into(&mut result, &current_item);
 
                 let current_contacts = current_item.normal_contacts(board);
-                let mut next: Option<(Rc<Item>, Point, i32)> = None;
+                let mut next: Option<(Arc<Item>, Point, i32)> = None;
                 let mut fork_found = false;
 
                 for tmp_contact in current_contacts.values() {
@@ -447,7 +447,11 @@ impl Item {
                             break;
                         }
 
-                        next = Some((Rc::clone(tmp_contact), tmp_contact_point, tmp_contact_layer));
+                        next = Some((
+                            Arc::clone(tmp_contact),
+                            tmp_contact_point,
+                            tmp_contact_layer,
+                        ));
                     }
                 }
 
@@ -543,7 +547,7 @@ impl Item {
             }
 
             if visited_items
-                .insert(current_contact.key(), Rc::clone(current_contact))
+                .insert(current_contact.key(), Arc::clone(current_contact))
                 .is_none()
                 && current_contact.is_cycle_recu(
                     board,
@@ -560,7 +564,7 @@ impl Item {
         false
     }
 
-    pub fn connected_set(self: &Rc<Self>, board: &BasicBoard, net_number: i32) -> ItemSet {
+    pub fn connected_set(self: &Arc<Self>, board: &BasicBoard, net_number: i32) -> ItemSet {
         let mut result = ItemSet::new();
 
         if net_number > 0 && !self.contains_net(net_number) {
@@ -591,7 +595,7 @@ impl Item {
             }
 
             if result
-                .insert(current_contact.key(), Rc::clone(current_contact))
+                .insert(current_contact.key(), Arc::clone(current_contact))
                 .is_none()
                 || current_contact.is_fractured(board)
             {

@@ -1,7 +1,7 @@
 // ported from: board/optimize/ViaOptimizer.java
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{FloatLine, FloatPoint, IntPoint, Point, Side, Vector};
 
@@ -89,7 +89,7 @@ fn via_center(board: &BasicBoard, via: &Item) -> Option<Point> {
     via.drill_center(board).map(Point::Int)
 }
 
-fn check_move(board: &mut BasicBoard, via: &Rc<Item>, delta: Vector) -> bool {
+fn check_move(board: &mut BasicBoard, via: &Arc<Item>, delta: Vector) -> bool {
     let Vector::Int(delta) = delta else {
         return false;
     };
@@ -105,7 +105,7 @@ fn check_move(board: &mut BasicBoard, via: &Rc<Item>, delta: Vector) -> bool {
     )
 }
 
-fn insert_move(board: &mut BasicBoard, via: &Rc<Item>, delta: Vector) -> bool {
+fn insert_move(board: &mut BasicBoard, via: &Arc<Item>, delta: Vector) -> bool {
     let Vector::Int(delta) = delta else {
         return false;
     };
@@ -114,7 +114,7 @@ fn insert_move(board: &mut BasicBoard, via: &Rc<Item>, delta: Vector) -> bool {
 }
 
 fn pull_tight_traces_at(board: &mut BasicBoard, location: &Point, layer: i32, accuracy: i32) {
-    let picked: Vec<Rc<Item>> = board
+    let picked: Vec<Arc<Item>> = board
         .pick_items(location, layer)
         .into_values()
         .filter(|i| i.trace().is_some())
@@ -161,9 +161,9 @@ pub fn opt_via_location(
         return false;
     }
 
-    let contacts: Vec<Rc<Item>> = via.normal_contacts(board).into_values().collect();
+    let contacts: Vec<Arc<Item>> = via.normal_contacts(board).into_values().collect();
     let mut is_plane_or_fanout_via = contacts.len() == 1;
-    let mut traces: Vec<Rc<Item>> = Vec::new();
+    let mut traces: Vec<Arc<Item>> = Vec::new();
 
     if !is_plane_or_fanout_via {
         if contacts.len() != 2 {
@@ -178,7 +178,7 @@ pub fn opt_via_location(
                     return false;
                 }
             } else {
-                traces.push(Rc::clone(contact));
+                traces.push(Arc::clone(contact));
             }
         }
     }
@@ -279,7 +279,7 @@ pub fn opt_via_location(
 
 fn opt_plane_or_fanout_via(
     board: &mut BasicBoard,
-    via: &Rc<Item>,
+    via: &Arc<Item>,
     trace_pull_tight_accuracy: i32,
     max_recursion_depth: i32,
 ) -> bool {
@@ -293,8 +293,8 @@ fn opt_plane_or_fanout_via(
         return false;
     }
 
-    let mut contact_plane: Option<Rc<Item>> = None;
-    let mut contact_trace: Option<Rc<Item>> = None;
+    let mut contact_plane: Option<Arc<Item>> = None;
+    let mut contact_trace: Option<Arc<Item>> = None;
 
     for contact in contacts.values() {
         if is_unfractured_plane(board, contact) {
@@ -302,13 +302,13 @@ fn opt_plane_or_fanout_via(
                 return false;
             }
 
-            contact_plane = Some(Rc::clone(contact));
+            contact_plane = Some(Arc::clone(contact));
         } else if contact.trace().is_some() {
             if contact.is_shove_fixed() || contact_trace.is_some() {
                 return false;
             }
 
-            contact_trace = Some(Rc::clone(contact));
+            contact_trace = Some(Arc::clone(contact));
         } else {
             return false;
         }
@@ -425,7 +425,7 @@ fn opt_plane_or_fanout_via(
 
 fn reposition_via(
     board: &mut BasicBoard,
-    via: &Rc<Item>,
+    via: &Arc<Item>,
     to_location: IntPoint,
     end: TraceEnd,
 ) -> Option<Point> {
@@ -486,7 +486,7 @@ fn reposition_via(
 
 fn reposition_via_connecting(
     board: &mut BasicBoard,
-    via: &Rc<Item>,
+    via: &Arc<Item>,
     to_location: IntPoint,
     to_end: TraceEnd,
     connect_location: IntPoint,
@@ -531,7 +531,7 @@ fn reposition_via_connecting(
 
 fn reposition_via_between(
     board: &mut BasicBoard,
-    via: &Rc<Item>,
+    via: &Arc<Item>,
     first: (TraceEnd, &Point),
     second: (TraceEnd, &Point),
 ) -> Option<Point> {

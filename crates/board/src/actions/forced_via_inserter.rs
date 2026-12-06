@@ -563,7 +563,7 @@ fn pins_overlapping_circle(
     board: &BasicBoard,
     circle: &Circle,
     layer: i32,
-) -> Vec<std::rc::Rc<crate::items::Item>> {
+) -> Vec<std::sync::Arc<crate::items::Item>> {
     let query = TileShape::Octagon(circle.bounding_octagon());
 
     board

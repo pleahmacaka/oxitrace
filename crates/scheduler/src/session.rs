@@ -310,7 +310,7 @@ impl Session {
     ) -> Result<Response, String> {
         let board = self.board();
         let nets = net.map(|n| self.net_numbers(n)).transpose()?;
-        let matches: Vec<&std::rc::Rc<Item>> = board
+        let matches: Vec<&std::sync::Arc<Item>> = board
             .items()
             .filter(|i| {
                 nets.as_ref()

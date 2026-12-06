@@ -1,7 +1,7 @@
 // ported from: autoroute/pipeline/BatchFanout.java, board/facade/RoutingBoard.java
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::datastructures::TimeBudget;
 use oxitrace_board::facade::{BasicBoard, OptChangedAreaRequest};
@@ -28,7 +28,7 @@ pub struct FanoutRunSummary {
     pub timed_out: bool,
 }
 
-pub fn smd_pins(board: &BasicBoard) -> Vec<Rc<Item>> {
+pub fn smd_pins(board: &BasicBoard) -> Vec<Arc<Item>> {
     board
         .items()
         .filter(|item| item.is_pin() && item.first_layer(board) == item.last_layer(board))
@@ -55,7 +55,7 @@ pub fn pin_index(pin: &Item) -> usize {
 }
 
 struct FanoutPin {
-    pin: Rc<Item>,
+    pin: Arc<Item>,
     distance_to_component_center: f64,
     distance_to_closest_on_net: f64,
     surroundings_density: i32,
@@ -98,7 +98,7 @@ fn compare_pins(order: &str, a: &FanoutPin, b: &FanoutPin) -> std::cmp::Ordering
 
 fn sorted_components(
     board: &BasicBoard,
-    pins_with_nets: &[Rc<Item>],
+    pins_with_nets: &[Arc<Item>],
     order: &str,
 ) -> Vec<FanoutComponent> {
     let resolution_um = Unit::scale(
@@ -111,7 +111,7 @@ fn sorted_components(
     let mut result = Vec::new();
 
     for component_id in 1..=board.components.count() as i32 {
-        let pins: Vec<&Rc<Item>> = pins_with_nets
+        let pins: Vec<&Arc<Item>> = pins_with_nets
             .iter()
             .filter(|p| p.component_id == component_id)
             .collect();
@@ -160,7 +160,7 @@ fn sorted_components(
                 };
 
                 FanoutPin {
-                    pin: Rc::clone(pin),
+                    pin: Arc::clone(pin),
                     distance_to_component_center: location.distance(gravity_center),
                     distance_to_closest_on_net: closest,
                     surroundings_density: density,
@@ -223,7 +223,7 @@ pub(crate) fn enforce_strict_drc(
             continue;
         }
 
-        new_items.insert(item.key(), Rc::clone(item));
+        new_items.insert(item.key(), Arc::clone(item));
 
         if !has_violation && !item.clearance_violations(board).is_empty() {
             has_violation = true;
@@ -269,7 +269,7 @@ pub fn fanout_board(router: &mut BatchAutorouter, board: &mut BasicBoard) -> Fan
     } else {
         HashSet::new()
     };
-    let pins_with_nets: Vec<Rc<Item>> = smd_pins(board)
+    let pins_with_nets: Vec<Arc<Item>> = smd_pins(board)
         .into_iter()
         .filter(|pin| {
             pin.net_count() > 0 && !has_ignored_nets(board, pin) && !escaped.contains(&pin.id)
@@ -363,10 +363,15 @@ impl BatchFanout {
         let max_items = settings.fanout_max_items;
         let max_milliseconds = settings.fanout_max_milliseconds_per_pin * i64::from(pass_no + 1);
         let max_milliseconds = i32::try_from(max_milliseconds).unwrap_or(i32::MAX);
-        let components: Vec<(i32, Vec<Rc<Item>>)> = self
+        let components: Vec<(i32, Vec<Arc<Item>>)> = self
             .components
             .iter()
-            .map(|c| (c.id, c.smd_pins.iter().map(|p| Rc::clone(&p.pin)).collect()))
+            .map(|c| {
+                (
+                    c.id,
+                    c.smd_pins.iter().map(|p| Arc::clone(&p.pin)).collect(),
+                )
+            })
             .collect();
 
         for (component_id, pins) in components {
@@ -382,7 +387,7 @@ impl BatchFanout {
                     continue;
                 }
 
-                let pin = Rc::clone(board.item(pin.id).expect("pin on board"));
+                let pin = Arc::clone(board.item(pin.id).expect("pin on board"));
 
                 if has_ignored_nets(board, &pin) {
                     continue;
@@ -564,7 +569,7 @@ fn release_fallback_via_rule(board: &mut BasicBoard, fallback: Option<FallbackVi
 pub fn fanout_pin(
     board: &mut BasicBoard,
     database: &mut AutorouteDatabase,
-    pin: &Rc<Item>,
+    pin: &Arc<Item>,
     settings: &RouterSettings,
     ripup_costs: i32,
     time_limit: &dyn TimeBudget,
@@ -608,7 +613,7 @@ pub fn fanout_pin(
     }
 
     let center = pin_float_center(board, pin);
-    let mut sorted: Vec<Rc<Item>> = unconnected.values().cloned().collect();
+    let mut sorted: Vec<Arc<Item>> = unconnected.values().cloned().collect();
     sorted.sort_by(|a, b| {
         box_center_distance_sq(board, a, &center)
             .total_cmp(&box_center_distance_sq(board, b, &center))
@@ -682,7 +687,7 @@ pub fn fanout_pin(
     };
 
     let mut result = if sorted.len() <= 4 {
-        let closest: ItemSet = [(sorted[0].key(), Rc::clone(&sorted[0]))]
+        let closest: ItemSet = [(sorted[0].key(), Arc::clone(&sorted[0]))]
             .into_iter()
             .collect();
         let mut result = route(board, &ctrl, &closest);

@@ -1,6 +1,6 @@
 // ported from: board/optimize/ShoveCheckCache.java
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{Direction, TileShape};
 use rustc_hash::FxHashMap;
@@ -56,7 +56,7 @@ pub struct ShoveEntry {
 pub struct ShoveCheckCache {
     entries: FxHashMap<ShoveKey, ShoveEntry>,
     stamp: Option<u64>,
-    obstacles: Vec<Rc<Item>>,
+    obstacles: Vec<Arc<Item>>,
 }
 
 impl Clone for ShoveCheckCache {
@@ -180,18 +180,18 @@ impl ShoveCheckCache {
         self.entries.insert(key, entry);
     }
 
-    pub fn obstacle(&self, index: usize) -> Option<Rc<Item>> {
+    pub fn obstacle(&self, index: usize) -> Option<Arc<Item>> {
         self.obstacles.get(index).cloned()
     }
 
-    pub fn obstacle_index(&mut self, obstacle: &Rc<Item>) -> usize {
+    pub fn obstacle_index(&mut self, obstacle: &Arc<Item>) -> usize {
         if let Some(last) = self.obstacles.last()
-            && Rc::ptr_eq(last, obstacle)
+            && Arc::ptr_eq(last, obstacle)
         {
             return self.obstacles.len() - 1;
         }
 
-        self.obstacles.push(Rc::clone(obstacle));
+        self.obstacles.push(Arc::clone(obstacle));
 
         self.obstacles.len() - 1
     }

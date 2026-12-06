@@ -1,7 +1,7 @@
 // ported from: board/state/BoardObservers.java
 
 use std::fmt;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use crate::items::Item;
@@ -35,11 +35,11 @@ impl BoardObservers {
         }
     }
 
-    pub fn notify_new(&self, item: &Rc<Item>) {
+    pub fn notify_new(&self, item: &Arc<Item>) {
         self.notify(|| BoardEvent::New(Item::clone(item)));
     }
 
-    pub fn notify_changed(&self, item: &Rc<Item>) {
+    pub fn notify_changed(&self, item: &Arc<Item>) {
         self.notify(|| BoardEvent::Changed(Item::clone(item)));
     }
 

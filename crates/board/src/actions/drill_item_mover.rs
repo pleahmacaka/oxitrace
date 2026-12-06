@@ -1,6 +1,6 @@
 // ported from: board/actions/DrillItemMover.java
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{
     FloatPoint, IntOctagon, IntPoint, IntVector, Point, PolylineShapeOps, Shape, TileShape, Vector,
@@ -61,7 +61,7 @@ fn attach_allowed(drill_item: &Item) -> bool {
 
 pub fn check(
     board: &mut BasicBoard,
-    drill_item: &Rc<Item>,
+    drill_item: &Arc<Item>,
     vector: IntVector,
     depths: ShoveDepths,
     ignore_items: &mut Vec<i32>,
@@ -139,7 +139,7 @@ pub fn check(
 
 pub fn insert(
     board: &mut BasicBoard,
-    drill_item: &Rc<Item>,
+    drill_item: &Arc<Item>,
     vector: IntVector,
     depths: ShoveDepths,
     tidy_region: Option<&mut IntOctagon>,
@@ -257,7 +257,7 @@ pub fn shove_vias(
         target.clearance_class,
         from_side,
     );
-    let obstacles: Vec<Rc<Item>> = board
+    let obstacles: Vec<Arc<Item>> = board
         .overlapping_items_with_clearance_exact(
             obstacle_shape,
             target.layer,
@@ -356,7 +356,7 @@ fn max_via_shove_dist(board: &BasicBoard, via: &Item, layer: i32, shape_radius: 
 
 pub(crate) fn try_shove_via_somewhere(
     board: &mut BasicBoard,
-    via: &Rc<Item>,
+    via: &Arc<Item>,
     trace_shape: &TileShape,
     target: ShoveTarget,
     shape_radius: f64,

@@ -7,11 +7,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod bench;
 mod compare;
 mod package_kicad;
 mod quality;
 mod route_trace;
 
+use bench::bench;
 use compare::compare;
 use package_kicad::package_kicad;
 use quality::quality;
@@ -26,6 +28,7 @@ const USAGE: &str =
        cargo xtask ses-oracle
        cargo xtask compare [--jobs N] [path-filter]
        cargo xtask quality [--java] [--calibrate] [--force] [--lanes N] [--mem-budget MB] [path-filter|!path-filter]
+       cargo xtask bench --fastroute PATH [path-filter]
        cargo xtask route-trace [--optimizer|--fanout|--full] BOARD
        cargo xtask package-kicad-plugin";
 const BOARD_DIRS: [&str; 2] = ["fixtures", "examples"];
@@ -112,6 +115,7 @@ fn main() -> ExitCode {
         Some((command, rest)) if command == "compare" => {
             parse_options(rest).and_then(|o| compare(&o))
         }
+        Some((command, rest)) if command == "bench" => bench(rest),
         Some((command, rest)) if command == "quality" => {
             parse_options(rest).and_then(|o| quality(&o))
         }

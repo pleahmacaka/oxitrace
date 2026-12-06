@@ -1,6 +1,6 @@
 // ported from: board/optimize/TraceShover.java
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{Direction, IntBox, LineSegment, Polyline, PolylineShapeOps, TileShape};
 
@@ -131,7 +131,7 @@ pub fn check_shove_trace_line(
         target.clearance_class,
         Some(from_side),
     );
-    let obstacles: Vec<Rc<Item>> =
+    let obstacles: Vec<Arc<Item>> =
         obstacle_list(board, &trace_shape, target.layer, target.clearance_class)
             .into_values()
             .collect();
@@ -374,7 +374,7 @@ pub fn check(
     };
     let obstacle_gone = obstacle
         .as_ref()
-        .is_some_and(|o| !board.item(o.id).is_some_and(|on| Rc::ptr_eq(on, o)));
+        .is_some_and(|o| !board.item(o.id).is_some_and(|on| Arc::ptr_eq(on, o)));
 
     if board.item_list.content_version() != stamp || ids_used < 0 || obstacle_gone {
         return result;
@@ -541,7 +541,7 @@ fn shove_obstacles(
     board: &BasicBoard,
     trace_shape: &TileShape,
     target: ShoveTarget,
-) -> Vec<Rc<Item>> {
+) -> Vec<Arc<Item>> {
     let mut obstacles = obstacle_list(board, trace_shape, target.layer, target.clearance_class);
 
     for key in ignore_items_at_tie_pins(board, trace_shape, target.layer, target.net_numbers).keys()
@@ -617,7 +617,7 @@ pub fn insert(
     let obstacles_shovable = shape_entries.store_items(board, &obstacles, false, true, false);
 
     if let Some(first_via) = shape_entries.shove_via_list.first() {
-        board.set_shove_failing_obstacle(Some(Rc::clone(first_via)));
+        board.set_shove_failing_obstacle(Some(Arc::clone(first_via)));
         return false;
     }
 
@@ -808,13 +808,13 @@ fn find_spring_over_obstacle(
     board: &BasicBoard,
     polyline: &Polyline,
     input: SpringOverInput,
-) -> Result<Option<Rc<Item>>, ()> {
+) -> Result<Option<Arc<Item>>, ()> {
     let check_net_no_arr: &[i32] = if input.contact_pins.is_none() {
         input.net_numbers
     } else {
         &[]
     };
-    let mut found_obstacle: Option<Rc<Item>> = None;
+    let mut found_obstacle: Option<Arc<Item>> = None;
     let mut found_obstacle_bounding_box = IntBox::EMPTY;
 
     for i in 0..polyline.lines.len().saturating_sub(2) {
@@ -835,7 +835,7 @@ fn find_spring_over_obstacle(
 
             match &found_obstacle {
                 None => {
-                    found_obstacle = Some(Rc::clone(current_item));
+                    found_obstacle = Some(Arc::clone(current_item));
                     found_obstacle_bounding_box = current_item.bounding_box(board);
                 }
                 Some(found) if found.id != current_item.id => {
@@ -843,7 +843,7 @@ fn find_spring_over_obstacle(
 
                     if found_obstacle_bounding_box.intersects(&current_item_bounding_box) {
                         if box_contains(&current_item_bounding_box, &found_obstacle_bounding_box) {
-                            found_obstacle = Some(Rc::clone(current_item));
+                            found_obstacle = Some(Arc::clone(current_item));
                             found_obstacle_bounding_box = current_item_bounding_box;
                         } else if !box_contains(
                             &found_obstacle_bounding_box,

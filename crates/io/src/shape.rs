@@ -2,7 +2,7 @@
 
 use oxitrace_board::library::PadOval;
 use oxitrace_geometry::java::round_i32;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{
     Area, Circle as BoardCircle, FloatPoint, IntBox, IntPoint, Point, Polygon as BoardPolygon,
@@ -39,12 +39,12 @@ impl Layer {
         }
     }
 
-    pub fn pcb() -> Rc<Layer> {
-        Rc::new(Layer::new("pcb", -1, false))
+    pub fn pcb() -> Arc<Layer> {
+        Arc::new(Layer::new("pcb", -1, false))
     }
 
-    pub fn signal() -> Rc<Layer> {
-        Rc::new(Layer::new("signal", -1, true))
+    pub fn signal() -> Arc<Layer> {
+        Arc::new(Layer::new("signal", -1, true))
     }
 
     pub fn is_pcb_layer(&self) -> bool {
@@ -58,11 +58,11 @@ impl Layer {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LayerStructure {
-    pub layers: Vec<Rc<Layer>>,
+    pub layers: Vec<Arc<Layer>>,
 }
 
 impl LayerStructure {
-    pub fn new(layers: Vec<Rc<Layer>>) -> LayerStructure {
+    pub fn new(layers: Vec<Arc<Layer>>) -> LayerStructure {
         LayerStructure { layers }
     }
 
@@ -92,7 +92,7 @@ impl LayerStructure {
             .any(|l| !l.is_signal && l.net_names.iter().any(|n| n == net_name))
     }
 
-    fn layer(&self, index: i32) -> Option<Rc<Layer>> {
+    fn layer(&self, index: i32) -> Option<Arc<Layer>> {
         usize::try_from(index)
             .ok()
             .and_then(|i| self.layers.get(i))
@@ -102,32 +102,32 @@ impl LayerStructure {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rectangle {
-    pub layer: Rc<Layer>,
+    pub layer: Arc<Layer>,
     pub coor: [f64; 4],
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Polygon {
-    pub layer: Rc<Layer>,
+    pub layer: Arc<Layer>,
     pub coor: Vec<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Circle {
-    pub layer: Rc<Layer>,
+    pub layer: Arc<Layer>,
     pub coor: [f64; 3],
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PolygonPath {
-    pub layer: Rc<Layer>,
+    pub layer: Arc<Layer>,
     pub width: f64,
     pub coordinate_arr: Vec<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PolylinePath {
-    pub layer: Option<Rc<Layer>>,
+    pub layer: Option<Arc<Layer>>,
     pub width: f64,
     pub coordinate_arr: Vec<f64>,
 }
@@ -148,7 +148,7 @@ pub struct ReadAreaScopeResult {
     pub clearance_class_name: Option<String>,
 }
 
-fn get_layer(layer_structure: Option<&LayerStructure>, layer_name: &str) -> Option<Rc<Layer>> {
+fn get_layer(layer_structure: Option<&LayerStructure>, layer_name: &str) -> Option<Arc<Layer>> {
     if layer_name == Keyword::PcbScope.name() {
         return Some(Layer::pcb());
     }
@@ -165,7 +165,7 @@ fn get_layer(layer_structure: Option<&LayerStructure>, layer_name: &str) -> Opti
 fn find_layer_by_exact_name(
     layer_structure: Option<&LayerStructure>,
     layer_name: &str,
-) -> Option<Rc<Layer>> {
+) -> Option<Arc<Layer>> {
     layer_structure?
         .layers
         .iter()
@@ -205,7 +205,7 @@ fn read_until_closed_bracket(
 }
 
 impl Shape {
-    pub fn layer(&self) -> Option<&Rc<Layer>> {
+    pub fn layer(&self) -> Option<&Arc<Layer>> {
         match self {
             Shape::Rectangle(s) => Some(&s.layer),
             Shape::Polygon(s) => Some(&s.layer),

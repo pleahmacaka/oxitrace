@@ -2,7 +2,7 @@
 
 use rustc_hash::FxHashMap;
 use std::cmp::Ordering;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{
     BoundingDirections, Circle, FloatPoint, IntOctagon, Point, Polyline, PolylineShapeOps,
@@ -80,7 +80,7 @@ struct RoomEntry {
 
 #[derive(Clone, Debug)]
 pub struct TreeEntry {
-    pub item: Rc<Item>,
+    pub item: Arc<Item>,
     pub shape_index: usize,
 }
 
@@ -642,7 +642,7 @@ impl ShapeSearchTree {
         for hit in self.overlapping_hits(board, shape, layer, ignore_net_nos, in_leaf_order) {
             if let Some(item) = hit.object.item_id().and_then(|id| board.item(id)) {
                 result.push(TreeEntry {
-                    item: Rc::clone(item),
+                    item: Arc::clone(item),
                     shape_index: hit.shape_index,
                 });
             }
@@ -1155,7 +1155,7 @@ impl ShapeSearchTree {
                     ))
             {
                 result.push(TreeEntry {
-                    item: Rc::clone(item),
+                    item: Arc::clone(item),
                     shape_index,
                 });
             }

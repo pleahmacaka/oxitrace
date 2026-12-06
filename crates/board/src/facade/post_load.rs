@@ -2,7 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{IntBox, Point};
 
@@ -60,7 +60,7 @@ impl BasicBoard {
         }
 
         if let Some(item) = self.item_list.get_mut(&Reverse(id)) {
-            change(Rc::make_mut(item));
+            change(Arc::make_mut(item));
             self.item_list.note_content_change();
         }
     }
@@ -134,8 +134,8 @@ impl BasicBoard {
         }
     }
 
-    fn reduce_via_nets(&mut self, item: &Rc<Item>) -> bool {
-        let contacts: Vec<Rc<Item>> = item.normal_contacts(self).into_values().collect();
+    fn reduce_via_nets(&mut self, item: &Arc<Item>) -> bool {
+        let contacts: Vec<Arc<Item>> = item.normal_contacts(self).into_values().collect();
 
         for &net in &item.net_numbers {
             if contacts.iter().any(|c| !c.contains_net(net)) {
@@ -148,9 +148,9 @@ impl BasicBoard {
         false
     }
 
-    fn reduce_trace_nets(&mut self, item: &Rc<Item>) -> bool {
+    fn reduce_trace_nets(&mut self, item: &Arc<Item>) -> bool {
         let mut something_changed = false;
-        let mut contacts: Vec<Rc<Item>> = item.trace_start_contacts(self).into_values().collect();
+        let mut contacts: Vec<Arc<Item>> = item.trace_start_contacts(self).into_values().collect();
 
         for i in 0..2 {
             for &net in &item.net_numbers {
@@ -192,7 +192,7 @@ impl BasicBoard {
 
         while something_changed {
             something_changed = false;
-            let items: Vec<Rc<Item>> = self.items().cloned().collect();
+            let items: Vec<Arc<Item>> = self.items().cloned().collect();
 
             for item in items {
                 if item.net_numbers.len() <= 1 || item.fixed_state.is_fix() {
@@ -257,7 +257,7 @@ impl BasicBoard {
     }
 
     pub fn cluster_net_ties(&mut self) -> usize {
-        let mut pins_by_component: HashMap<i32, Vec<Rc<Item>>> = HashMap::new();
+        let mut pins_by_component: HashMap<i32, Vec<Arc<Item>>> = HashMap::new();
         let mut component_order = Vec::new();
 
         for pin in self.pins() {
@@ -351,7 +351,7 @@ impl BasicBoard {
 
         for &id in &ids {
             if let Some(item) = self.item_list.get_mut(&Reverse(id)) {
-                Rc::make_mut(item).clear_derived_data();
+                Arc::make_mut(item).clear_derived_data();
             }
         }
 

@@ -1,7 +1,7 @@
 // ported from: autoroute/plane/FastPlaneConnectivityGrid.java
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::java::round;
 use oxitrace_geometry::{Area, IntBox, IntPoint, Point, PolylineShapeOps, TileShape};
@@ -17,12 +17,12 @@ const SEED_NONE: i32 = -1;
 
 #[derive(Debug, Default)]
 pub struct PlaneFractureResult {
-    pub island_items: Vec<Vec<Rc<Item>>>,
+    pub island_items: Vec<Vec<Arc<Item>>>,
     pub trace_end_islands: HashMap<i32, [Vec<i32>; 2]>,
 }
 
 impl PlaneFractureResult {
-    fn single(items: Vec<Rc<Item>>, trace_end_islands: HashMap<i32, [Vec<i32>; 2]>) -> Self {
+    fn single(items: Vec<Arc<Item>>, trace_end_islands: HashMap<i32, [Vec<i32>; 2]>) -> Self {
         PlaneFractureResult {
             island_items: vec![items],
             trace_end_islands,
@@ -89,7 +89,7 @@ fn box_contains(b: &IntBox, p: IntPoint) -> bool {
 }
 
 pub fn evaluate_fracture(board: &BasicBoard, ca: &Item, contacts: &ItemSet) -> PlaneFractureResult {
-    let items: Vec<Rc<Item>> = contacts.values().cloned().collect();
+    let items: Vec<Arc<Item>> = contacts.values().cloned().collect();
 
     if items.is_empty() {
         return PlaneFractureResult::default();
@@ -248,7 +248,7 @@ fn item_location(board: &BasicBoard, item: &Item, area: Option<&Area>) -> Option
 fn drill_item_at<'a>(
     board: &BasicBoard,
     point: &Point,
-    islands_of_item: &'a HashMap<i32, (Rc<Item>, Vec<i32>)>,
+    islands_of_item: &'a HashMap<i32, (Arc<Item>, Vec<i32>)>,
 ) -> Option<&'a Vec<i32>> {
     let mut centred: Option<i32> = None;
     let mut containing: Option<i32> = None;
@@ -726,8 +726,8 @@ impl Grid {
         &mut self,
         board: &BasicBoard,
         area: Option<&Area>,
-        traces: &[Rc<Item>],
-        islands: &mut Vec<Vec<Rc<Item>>>,
+        traces: &[Arc<Item>],
+        islands: &mut Vec<Vec<Arc<Item>>>,
     ) -> HashMap<i32, [Vec<i32>; 2]> {
         let mut result = HashMap::new();
 
@@ -735,13 +735,13 @@ impl Grid {
             return result;
         }
 
-        let mut islands_of_item: HashMap<i32, (Rc<Item>, Vec<i32>)> = HashMap::new();
+        let mut islands_of_item: HashMap<i32, (Arc<Item>, Vec<i32>)> = HashMap::new();
 
         for (island, items) in islands.iter().enumerate() {
             for item in items {
                 islands_of_item
                     .entry(item.id)
-                    .or_insert_with(|| (Rc::clone(item), Vec::new()))
+                    .or_insert_with(|| (Arc::clone(item), Vec::new()))
                     .1
                     .push(island as i32);
             }
@@ -783,7 +783,7 @@ impl Grid {
             }
 
             for island in all {
-                islands[island as usize].push(Rc::clone(trace_item));
+                islands[island as usize].push(Arc::clone(trace_item));
             }
 
             result.insert(trace_item.id, ends);
@@ -796,7 +796,7 @@ impl Grid {
         &mut self,
         board: &BasicBoard,
         area: Option<&Area>,
-        items: Vec<Rc<Item>>,
+        items: Vec<Arc<Item>>,
     ) -> PlaneFractureResult {
         let locations: Vec<Option<IntPoint>> = items
             .iter()
@@ -808,16 +808,16 @@ impl Grid {
                 }
             })
             .collect();
-        let mut islands: Vec<Vec<Rc<Item>>> = Vec::new();
+        let mut islands: Vec<Vec<Arc<Item>>> = Vec::new();
         let mut island_of_item: HashMap<i32, usize> = HashMap::new();
         let mut unseeded: Vec<usize> = Vec::new();
         let mut unseeded_set: HashSet<i32> = HashSet::new();
         let mut seeds = vec![SEED_UNKNOWN; items.len()];
-        let mut traces: Vec<Rc<Item>> = Vec::new();
+        let mut traces: Vec<Arc<Item>> = Vec::new();
 
         for (i, item) in items.iter().enumerate() {
             if item.trace().is_some() {
-                traces.push(Rc::clone(item));
+                traces.push(Arc::clone(item));
                 continue;
             }
 
@@ -839,13 +839,13 @@ impl Grid {
             let existing = self.island_of_cell[seed as usize];
 
             if existing >= 0 {
-                islands[existing as usize].push(Rc::clone(item));
+                islands[existing as usize].push(Arc::clone(item));
                 island_of_item.insert(item.id, existing as usize);
                 continue;
             }
 
             let current = islands.len();
-            islands.push(vec![Rc::clone(item)]);
+            islands.push(vec![Arc::clone(item)]);
             island_of_item.insert(item.id, current);
             self.flood_fill(seed, current as i32);
 
@@ -865,7 +865,7 @@ impl Grid {
                 if other_seed != SEED_NONE
                     && self.island_of_cell[other_seed as usize] == current as i32
                 {
-                    islands[current].push(Rc::clone(other));
+                    islands[current].push(Arc::clone(other));
                     island_of_item.insert(other.id, current);
                 }
             }
@@ -902,7 +902,7 @@ impl Grid {
                 }
             }
 
-            islands[assigned].push(Rc::clone(item));
+            islands[assigned].push(Arc::clone(item));
             island_of_item.insert(item.id, assigned);
         }
 

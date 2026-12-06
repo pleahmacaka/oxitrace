@@ -1,7 +1,7 @@
 // ported from: board/model/structure/BoardOutline.java
 
-use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use oxitrace_geometry::{
     FloatLine, FloatPoint, IntBox, Point, Polyline, PolylineShape, PolylineShapeOps,
@@ -32,18 +32,31 @@ struct SliceCache {
     line_slice_total: Option<usize>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct BoardOutline {
     pub shapes: Vec<PolylineShape>,
-    cache: RefCell<SliceCache>,
+    cache: Mutex<SliceCache>,
+}
+
+impl Clone for BoardOutline {
+    fn clone(&self) -> Self {
+        BoardOutline {
+            shapes: self.shapes.clone(),
+            cache: Mutex::new(self.cache().clone()),
+        }
+    }
 }
 
 impl BoardOutline {
     pub fn new(shapes: Vec<PolylineShape>) -> BoardOutline {
         BoardOutline {
             shapes,
-            cache: RefCell::new(SliceCache::default()),
+            cache: Mutex::new(SliceCache::default()),
         }
+    }
+
+    fn cache(&self) -> MutexGuard<'_, SliceCache> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn half_width(&self) -> i32 {
@@ -108,7 +121,7 @@ impl BoardOutline {
     }
 
     fn line_slices(&self, item: &Item, board: &BasicBoard, line_index: usize) -> usize {
-        if self.cache.borrow().line_slices.is_none() {
+        if self.cache().line_slices.is_none() {
             let tolerance = f64::from(self.slice_tolerance(board));
             let mut slices: Vec<usize> = (0..self.line_count())
                 .map(|i| {
@@ -121,11 +134,10 @@ impl BoardOutline {
                 .collect();
             let windows = self.compute_edge_windows(item, board);
             self.cut_at_edge_windows(&mut slices, windows);
-            self.cache.borrow_mut().line_slices = Some(slices);
+            self.cache().line_slices = Some(slices);
         }
 
-        self.cache
-            .borrow()
+        self.cache()
             .line_slices
             .as_ref()
             .map_or(0, |s| s[line_index])
@@ -143,7 +155,7 @@ impl BoardOutline {
         }
 
         let per_layer = self.line_slice_count(item, board);
-        let cache = self.cache.borrow();
+        let cache = self.cache();
         let (Some(piece_windows), Some(edge_windows)) = (&cache.piece_windows, &cache.edge_windows)
         else {
             return false;
@@ -180,7 +192,7 @@ impl BoardOutline {
 
     pub fn line_slice_count(&self, item: &Item, board: &BasicBoard) -> usize {
         let cached = {
-            let cache = self.cache.borrow();
+            let cache = self.cache();
 
             if cache.line_slices.is_some() {
                 cache.line_slice_total
@@ -196,7 +208,7 @@ impl BoardOutline {
         let total = (0..self.line_count())
             .map(|i| self.line_slices(item, board, i))
             .sum();
-        self.cache.borrow_mut().line_slice_total = Some(total);
+        self.cache().line_slice_total = Some(total);
 
         total
     }
@@ -206,7 +218,7 @@ impl BoardOutline {
         let mut line_cut_along_x = vec![false; slices.len()];
 
         if windows.is_empty() {
-            let mut cache = self.cache.borrow_mut();
+            let mut cache = self.cache();
             cache.edge_windows = Some(windows);
             cache.line_cuts = line_cuts;
             cache.line_cut_along_x = line_cut_along_x;
@@ -298,7 +310,7 @@ impl BoardOutline {
             line_cut_along_x[i] = along_x;
         }
 
-        let mut cache = self.cache.borrow_mut();
+        let mut cache = self.cache();
         cache.edge_windows = Some(windows);
         cache.line_cuts = line_cuts;
         cache.line_cut_along_x = line_cut_along_x;
@@ -318,7 +330,7 @@ impl BoardOutline {
             return vec![None; count];
         };
         let (cuts, along_x) = {
-            let cache = self.cache.borrow();
+            let cache = self.cache();
 
             (
                 cache.line_cuts.get(line_index).cloned().flatten(),
@@ -588,14 +600,14 @@ impl BoardOutline {
     }
 
     fn slice_tolerance(&self, board: &BasicBoard) -> i32 {
-        let current = self.cache.borrow().slice_tolerance;
+        let current = self.cache().slice_tolerance;
 
         if current != 0 {
             return current;
         }
 
         let tolerance = Self::current_slice_tolerance(board);
-        self.cache.borrow_mut().slice_tolerance = tolerance;
+        self.cache().slice_tolerance = tolerance;
 
         tolerance
     }
@@ -605,7 +617,7 @@ impl BoardOutline {
     }
 
     pub(crate) fn slices_up_to_date(&self, item: &Item, board: &BasicBoard) -> bool {
-        let cache = self.cache.borrow();
+        let cache = self.cache();
 
         if cache.line_slices.is_none() || cache.slice_tolerance == 0 {
             return true;
@@ -616,7 +628,7 @@ impl BoardOutline {
     }
 
     pub(crate) fn reset_slices(&self) {
-        *self.cache.borrow_mut() = SliceCache::default();
+        *self.cache() = SliceCache::default();
     }
 }
 
@@ -646,7 +658,7 @@ impl BoardOutline {
             return false;
         }
 
-        if self.line_slice_count(item, board) == 0 || self.cache.borrow().piece_windows.is_none() {
+        if self.line_slice_count(item, board) == 0 || self.cache().piece_windows.is_none() {
             return true;
         }
 

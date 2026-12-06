@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind, ItemSet};
@@ -13,20 +13,20 @@ use crate::connectable::is_connectable;
 #[derive(Clone, Debug)]
 pub struct AirLine {
     pub net: i32,
-    pub from_item: Rc<Item>,
+    pub from_item: Arc<Item>,
     pub from_corner: FloatPoint,
-    pub to_item: Rc<Item>,
+    pub to_item: Arc<Item>,
     pub to_corner: FloatPoint,
 }
 
-pub fn items_by_net(board: &BasicBoard) -> BTreeMap<i32, Vec<Rc<Item>>> {
+pub fn items_by_net(board: &BasicBoard) -> BTreeMap<i32, Vec<Arc<Item>>> {
     let max_net = board.rules.nets.max_net_number();
-    let mut result: BTreeMap<i32, Vec<Rc<Item>>> = BTreeMap::new();
+    let mut result: BTreeMap<i32, Vec<Arc<Item>>> = BTreeMap::new();
 
     for item in board.items().filter(|i| is_connectable(i)) {
         for &net in &item.net_numbers {
             if net >= 1 && net <= max_net {
-                result.entry(net).or_default().push(Rc::clone(item));
+                result.entry(net).or_default().push(Arc::clone(item));
             }
         }
     }
@@ -34,11 +34,11 @@ pub fn items_by_net(board: &BasicBoard) -> BTreeMap<i32, Vec<Rc<Item>>> {
     result
 }
 
-fn reaches_pin_of_net(board: &BasicBoard, item: &Rc<Item>, net: i32) -> bool {
+fn reaches_pin_of_net(board: &BasicBoard, item: &Arc<Item>, net: i32) -> bool {
     item.connected_set(board, net).values().any(|i| i.is_pin())
 }
 
-fn is_unconnected(board: &BasicBoard, item: &Rc<Item>, net: i32) -> bool {
+fn is_unconnected(board: &BasicBoard, item: &Arc<Item>, net: i32) -> bool {
     match &item.kind {
         ItemKind::ConductionArea(_) => {
             item.normal_contacts(board).is_empty() || !reaches_pin_of_net(board, item, net)
@@ -47,15 +47,15 @@ fn is_unconnected(board: &BasicBoard, item: &Rc<Item>, net: i32) -> bool {
     }
 }
 
-fn filtered_items(board: &BasicBoard, net: i32, items: &[Rc<Item>]) -> ItemSet {
+fn filtered_items(board: &BasicBoard, net: i32, items: &[Arc<Item>]) -> ItemSet {
     items
         .iter()
         .filter(|i| !i.is_tail(board) && !is_unconnected(board, i, net))
-        .map(|i| (i.key(), Rc::clone(i)))
+        .map(|i| (i.key(), Arc::clone(i)))
         .collect()
 }
 
-fn connected_groups(board: &BasicBoard, net: i32, mut unique: ItemSet) -> Vec<Vec<Rc<Item>>> {
+fn connected_groups(board: &BasicBoard, net: i32, mut unique: ItemSet) -> Vec<Vec<Arc<Item>>> {
     let mut groups = Vec::new();
 
     while let Some((_, start)) = unique.pop_first() {
@@ -74,7 +74,7 @@ fn connected_groups(board: &BasicBoard, net: i32, mut unique: ItemSet) -> Vec<Ve
     groups
 }
 
-pub fn net_incomplete_count(board: &BasicBoard, net: i32, items: &[Rc<Item>]) -> i32 {
+pub fn net_incomplete_count(board: &BasicBoard, net: i32, items: &[Arc<Item>]) -> i32 {
     let groups = connected_groups(board, net, filtered_items(board, net, items)).len();
 
     groups.saturating_sub(1) as i32
@@ -102,13 +102,13 @@ pub fn incomplete_counts(board: &BasicBoard) -> BTreeMap<i32, i32> {
         .collect()
 }
 
-fn cached_net_incomplete_count(board: &BasicBoard, net: i32, items: &[Rc<Item>]) -> i32 {
+fn cached_net_incomplete_count(board: &BasicBoard, net: i32, items: &[Arc<Item>]) -> i32 {
     if let Some((cached_items, count)) = board.net_incomplete_cache.borrow().get(&net)
         && cached_items.len() == items.len()
         && cached_items
             .iter()
             .zip(items)
-            .all(|(a, b)| Rc::ptr_eq(a, b))
+            .all(|(a, b)| Arc::ptr_eq(a, b))
     {
         return *count;
     }
@@ -179,7 +179,7 @@ fn ratsnest_corners(board: &BasicBoard, item: &Item) -> Vec<FloatPoint> {
 
 struct Corner {
     group: usize,
-    item: Rc<Item>,
+    item: Arc<Item>,
     point: FloatPoint,
 }
 
@@ -215,7 +215,7 @@ fn find(parent: &mut [usize], mut i: usize) -> usize {
 }
 
 // Kruskal over all corner pairs picks the same edges as Kruskal over the Delaunay edges, at O(n^2)
-fn net_airlines(board: &BasicBoard, net: i32, items: &[Rc<Item>]) -> Vec<AirLine> {
+fn net_airlines(board: &BasicBoard, net: i32, items: &[Arc<Item>]) -> Vec<AirLine> {
     let groups = connected_groups(board, net, filtered_items(board, net, items));
 
     if groups.len() <= 1 {
@@ -231,7 +231,7 @@ fn net_airlines(board: &BasicBoard, net: i32, items: &[Rc<Item>]) -> Vec<AirLine
                     .into_iter()
                     .map(move |point| Corner {
                         group,
-                        item: Rc::clone(item),
+                        item: Arc::clone(item),
                         point,
                     })
             })
@@ -268,9 +268,9 @@ fn net_airlines(board: &BasicBoard, net: i32, items: &[Rc<Item>]) -> Vec<AirLine
         parent[from_root] = to_root;
         result.push(AirLine {
             net,
-            from_item: Rc::clone(&corners[edge.from].item),
+            from_item: Arc::clone(&corners[edge.from].item),
             from_corner: corners[edge.from].point,
-            to_item: Rc::clone(&corners[edge.to].item),
+            to_item: Arc::clone(&corners[edge.to].item),
             to_corner: corners[edge.to].point,
         });
     }

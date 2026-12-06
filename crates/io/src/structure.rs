@@ -1,7 +1,7 @@
 // ported from: io/specctra/parser/Structure.java
 
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use indexmap::IndexSet;
 use oxitrace_board::facade::{BasicBoard, ObstacleKind};
@@ -42,7 +42,7 @@ enum KeepoutType {
 
 #[derive(Default)]
 struct BoardConstructionInfo {
-    layer_info: Vec<Rc<Layer>>,
+    layer_info: Vec<Arc<Layer>>,
     bounding_shape: Option<Shape>,
     outline_shapes: Vec<Shape>,
     outline_clearance_class_name: Option<String>,
@@ -293,7 +293,7 @@ fn read_layer_scope(lexer: &mut Lexer, info: &mut BoardConstructionInfo) -> Resu
         let mut layer = Layer::new(&layer_string, info.found_layer_count, is_signal);
         layer.net_names = net_names;
         layer.z_mm = z_mm;
-        info.layer_info.push(Rc::new(layer));
+        info.layer_info.push(Arc::new(layer));
         info.found_layer_count += 1;
     }
 
@@ -572,7 +572,7 @@ fn insert_planes(p: &mut ReadScopeParameter) -> Result<bool, DsnError> {
 }
 
 fn insert_missing_power_planes(
-    layer_info: &[Rc<Layer>],
+    layer_info: &[Arc<Layer>],
     netlist: &mut NetList,
     board: &mut BasicBoard,
     layers_with_wire_copper: &IndexSet<String>,
@@ -621,7 +621,7 @@ fn promote_power_layers_without_plane(p: &ReadScopeParameter, info: &mut BoardCo
 
     for layer in &info.layer_info {
         if layer.is_signal || !layer.net_names.is_empty() || layers_with_plane.contains(&layer.no) {
-            updated_layers.push(Rc::clone(layer));
+            updated_layers.push(Arc::clone(layer));
             continue;
         }
 
@@ -635,7 +635,7 @@ fn promote_power_layers_without_plane(p: &ReadScopeParameter, info: &mut BoardCo
             Some(nets) => nets.iter().cloned().collect(),
             None => layer.net_names.clone(),
         };
-        updated_layers.push(Rc::new(updated));
+        updated_layers.push(Arc::new(updated));
         changed = true;
     }
 
@@ -728,7 +728,7 @@ fn create_board(
     for shape in &info.outline_shapes {
         let shape = match shape {
             Shape::PolygonPath(path) if path.width != 0.0 => Shape::PolygonPath(PolygonPath {
-                layer: Rc::clone(&path.layer),
+                layer: Arc::clone(&path.layer),
                 width: 0.0,
                 coordinate_arr: path.coordinate_arr.clone(),
             }),

@@ -1,7 +1,7 @@
 // ported from: gui/interactive/Route.java, gui/interactive/RouteState.java, board/facade/RoutingBoardSearchFacade.java
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{FloatPoint, IntOctagon, IntPoint, Point, Polyline};
 
@@ -40,7 +40,7 @@ impl Default for RouteSettings {
 
 pub struct Route {
     pub net_numbers: Vec<i32>,
-    start_item: Rc<Item>,
+    start_item: Arc<Item>,
     target_set: BTreeSet<i32>,
     pen_half_width_arr: Vec<i32>,
     layer_active: Vec<bool>,
@@ -54,10 +54,10 @@ pub struct Route {
     via_snap_to_smd_center: bool,
     prev_corner: Point,
     layer: i32,
-    target_points: Vec<(FloatPoint, Rc<Item>)>,
-    target_traces_and_areas: Vec<Rc<Item>>,
-    nearest_target_item: Option<Rc<Item>>,
-    shove_failing_obstacle: Option<Rc<Item>>,
+    target_points: Vec<(FloatPoint, Arc<Item>)>,
+    target_traces_and_areas: Vec<Arc<Item>>,
+    nearest_target_item: Option<Arc<Item>>,
+    shove_failing_obstacle: Option<Arc<Item>>,
 }
 
 impl BasicBoard {
@@ -65,12 +65,12 @@ impl BasicBoard {
         &self,
         location: &Point,
         layer: i32,
-        from_item: Option<&Rc<Item>>,
-    ) -> Option<Rc<Item>> {
+        from_item: Option<&Arc<Item>>,
+    ) -> Option<Arc<Item>> {
         let found = self.pick_items(location, layer);
         let pick_location = location.to_float();
         let mut min_dist = f64::from(i32::MAX);
-        let mut nearest: Option<Rc<Item>> = None;
+        let mut nearest: Option<Arc<Item>> = None;
         let mut ignore_set: Option<ItemSet> = None;
 
         for item in found.values() {
@@ -130,7 +130,7 @@ impl BasicBoard {
                 }
 
                 min_dist = current_distance;
-                nearest = Some(Rc::clone(item));
+                nearest = Some(Arc::clone(item));
             }
         }
 
@@ -142,7 +142,7 @@ fn is_on_layer(item: &Item, board: &BasicBoard, layer: i32) -> bool {
     item.first_layer(board) <= layer && layer <= item.last_layer(board)
 }
 
-fn unconnected_set(board: &BasicBoard, item: &Rc<Item>) -> BTreeSet<i32> {
+fn unconnected_set(board: &BasicBoard, item: &Arc<Item>) -> BTreeSet<i32> {
     let connected = item.connected_set(board, -1);
     let mut result = BTreeSet::new();
 
@@ -171,7 +171,7 @@ fn route_net_numbers_at_tie_pin(board: &BasicBoard, pin: &Item, layer: i32) -> V
     nets.into_iter().collect()
 }
 
-fn start_item(board: &BasicBoard, location: IntPoint, layer: i32) -> Option<Rc<Item>> {
+fn start_item(board: &BasicBoard, location: IntPoint, layer: i32) -> Option<Arc<Item>> {
     let point = Point::Int(location);
 
     if let Some(item) = board.pick_nearest_routing_item(&point, layer, None) {
@@ -311,7 +311,7 @@ impl Route {
         self.layer
     }
 
-    pub fn shove_failing_obstacle(&self) -> Option<&Rc<Item>> {
+    pub fn shove_failing_obstacle(&self) -> Option<&Arc<Item>> {
         self.shove_failing_obstacle.as_ref()
     }
 
@@ -683,9 +683,9 @@ impl Route {
 
             if let Some(center) = item.drill_center(board) {
                 self.target_points
-                    .push((center.to_float(), Rc::clone(item)));
+                    .push((center.to_float(), Arc::clone(item)));
             } else if item.trace().is_some() || item.is_conduction_area() {
-                self.target_traces_and_areas.push(Rc::clone(item));
+                self.target_traces_and_areas.push(Arc::clone(item));
             }
         }
     }
@@ -699,7 +699,7 @@ impl Route {
 
             if distance < min_dist {
                 min_dist = distance;
-                nearest_item = Some(Rc::clone(item));
+                nearest_item = Some(Arc::clone(item));
             }
         }
 
@@ -723,7 +723,7 @@ impl Route {
 
                 if distance < min_dist {
                     min_dist = distance;
-                    nearest_item = Some(Rc::clone(item));
+                    nearest_item = Some(Arc::clone(item));
                 }
             }
         }
@@ -763,7 +763,7 @@ impl Route {
 
     fn try_neckdown_at_start(&self, board: &mut BasicBoard, to_corner: IntPoint) -> Option<Point> {
         let prev = self.prev_corner.clone();
-        let start = Rc::clone(&self.start_item);
+        let start = Arc::clone(&self.start_item);
         let Some(half_width) = self.neckdown_half_width(board, &start, &prev) else {
             return Some(prev);
         };

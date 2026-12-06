@@ -31,11 +31,11 @@ const CALIBRATION_LANES: [usize; 4] = [2, 3, 4, 5];
 const MAX_INFLATION: f64 = 0.03;
 
 #[derive(Clone, Copy, Default)]
-struct Metrics {
-    unrouted: i64,
-    vias: i64,
-    length_mm: f64,
-    violations: i64,
+pub(crate) struct Metrics {
+    pub(crate) unrouted: i64,
+    pub(crate) vias: i64,
+    pub(crate) length_mm: f64,
+    pub(crate) violations: i64,
 }
 
 #[derive(Clone, Default)]
@@ -178,7 +178,7 @@ fn hash_file(path: &Path) -> Result<u64> {
     Ok(hash_bytes(&fs::read(path)?))
 }
 
-fn metrics(dsn: &Path, ses: &Path) -> Result<Metrics> {
+pub(crate) fn metrics(dsn: &Path, ses: &Path) -> Result<Metrics> {
     let bytes = fs::read(dsn)?;
     let BoardReadResult::Success {
         mut board, parser, ..
@@ -223,7 +223,7 @@ fn same_metrics(a: &Metrics, b: &Metrics) -> bool {
         && (a.length_mm - b.length_mm).abs() <= 0.01 * b.length_mm.max(1.0)
 }
 
-fn run_sampled(command: &mut Command) -> Result<(f64, f64, Option<ExitStatus>)> {
+pub(crate) fn run_sampled(command: &mut Command) -> Result<(f64, f64, Option<ExitStatus>)> {
     let started = Instant::now();
     let mut child = command.spawn()?;
     let pid = Pid::from_u32(child.id());
@@ -644,7 +644,7 @@ fn ratio_text(values: Vec<f64>) -> String {
     }
 }
 
-fn build_oxt(root: &Path) -> Result<PathBuf> {
+pub(crate) fn build_oxt(root: &Path) -> Result<PathBuf> {
     let status = Command::new(env!("CARGO"))
         .args(["build", "--release", "-p", "oxitrace-cli"])
         .current_dir(root)

@@ -4,7 +4,7 @@ use crate::DsnError;
 use crate::keyword::Keyword;
 use crate::lexer::{Lexer, Token};
 use crate::scope_keyword::skip_scope;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::facade::{BasicBoard, ObstacleKind};
 use oxitrace_board::items::{Item, ItemKind, ObstacleArea};
@@ -100,7 +100,7 @@ fn is_inside_through_hole_pad(
     item: &Item,
     keepout: &ObstacleArea,
     board: &BasicBoard,
-    pins: &[Rc<Item>],
+    pins: &[Arc<Item>],
 ) -> bool {
     let layer = keepout.layer;
     let Some(area) = keepout.area(item, board) else {
@@ -155,7 +155,7 @@ pub(crate) fn convert_plated_slot_keepouts(board: &mut BasicBoard) -> usize {
         .collect();
 
     for &id in &slot_keepouts {
-        let item = Rc::clone(board.item(id).expect("keepout"));
+        let item = Arc::clone(board.item(id).expect("keepout"));
         let keepout = exact_obstacle_area(&item).expect("keepout");
         let area = keepout.area(&item, board).cloned();
         let layer = keepout.layer;
@@ -190,7 +190,7 @@ fn encloses_routable_smd_pin_center(
     item: &Item,
     keepout: &ObstacleArea,
     board: &BasicBoard,
-    pins: &[Rc<Item>],
+    pins: &[Arc<Item>],
 ) -> bool {
     let layer = keepout.layer;
     let keepout_box = TileShape::Box(item.bounding_box(board));

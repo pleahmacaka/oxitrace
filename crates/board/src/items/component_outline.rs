@@ -1,6 +1,6 @@
 // ported from: board/model/items/ComponentOutline.java
 
-use std::cell::OnceCell;
+use std::sync::OnceLock;
 
 use oxitrace_geometry::{Area, Vector};
 
@@ -17,7 +17,7 @@ pub struct ComponentOutline {
     pub is_courtyard: bool,
     pub is_fabrication: bool,
     pub is_closed: bool,
-    absolute_area: OnceCell<Option<Area>>,
+    absolute_area: OnceLock<Option<Area>>,
 }
 
 impl ComponentOutline {
@@ -38,7 +38,7 @@ impl ComponentOutline {
             is_courtyard,
             is_fabrication,
             is_closed,
-            absolute_area: OnceCell::new(),
+            absolute_area: OnceLock::new(),
         }
     }
 

@@ -1,8 +1,8 @@
 // ported from: autoroute/maze/AutorouteEngine.java, board/facade/RoutingBoard.java
 
-use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::Mutex;
 
 use oxitrace_board::datastructures::TimeBudget;
 use oxitrace_board::facade::{AutorouteHook, BasicBoard};
@@ -636,7 +636,7 @@ pub struct ConnectionRequest<'a> {
 
 impl AutorouteEngine {
     pub fn autoroute_connection(
-        engine: &RefCell<AutorouteEngine>,
+        engine: &Mutex<AutorouteEngine>,
         board: &mut BasicBoard,
         request: ConnectionRequest,
         ripped_item_list: &mut ItemSet,
@@ -650,7 +650,7 @@ impl AutorouteEngine {
         } = request;
         let net = ctrl.net_number;
         let (search_result, failure_reason, locator) = {
-            let mut engine = engine.borrow_mut();
+            let mut engine = engine.lock().expect("autoroute engine lock");
             let mut search =
                 MazeSearchEngine::create(start_set, dest_set, &mut engine, board, ctrl, budget);
 
@@ -768,7 +768,7 @@ impl AutorouteHook for AutorouteEngine {
 
 #[derive(Debug, Default)]
 pub struct AutorouteDatabase {
-    engine: Option<Rc<RefCell<AutorouteEngine>>>,
+    engine: Option<Arc<Mutex<AutorouteEngine>>>,
 }
 
 impl AutorouteDatabase {
@@ -778,21 +778,25 @@ impl AutorouteDatabase {
         net_number: i32,
         trace_clearance_class_index: i32,
         retain_autoroute_database: bool,
-    ) -> Rc<RefCell<AutorouteEngine>> {
+    ) -> Arc<Mutex<AutorouteEngine>> {
         let reusable = retain_autoroute_database
             && self.engine.as_ref().is_some_and(|engine| {
-                engine.borrow().tree(board).compensated_clearance_class
+                engine
+                    .lock()
+                    .expect("autoroute engine lock")
+                    .tree(board)
+                    .compensated_clearance_class
                     == trace_clearance_class_index
             });
 
         if !reusable {
-            let engine = Rc::new(RefCell::new(AutorouteEngine::new(
+            let engine = Arc::new(Mutex::new(AutorouteEngine::new(
                 board,
                 trace_clearance_class_index,
                 retain_autoroute_database,
             )));
             board.autoroute_hook = if retain_autoroute_database {
-                let hook: Rc<RefCell<dyn AutorouteHook>> = engine.clone();
+                let hook: Arc<Mutex<dyn AutorouteHook + Send>> = engine.clone();
                 Some(hook)
             } else {
                 None
@@ -800,15 +804,18 @@ impl AutorouteDatabase {
             self.engine = Some(engine);
         }
 
-        let engine = Rc::clone(self.engine.as_ref().expect("engine initialised"));
-        engine.borrow_mut().init_connection(board, net_number);
+        let engine = Arc::clone(self.engine.as_ref().expect("engine initialised"));
+        engine
+            .lock()
+            .expect("autoroute engine lock")
+            .init_connection(board, net_number);
 
         engine
     }
 
     pub fn finish_autoroute(&mut self, board: &mut BasicBoard) {
         if let Some(engine) = self.engine.take() {
-            engine.borrow_mut().clear(board);
+            engine.lock().expect("autoroute engine lock").clear(board);
         }
 
         board.autoroute_hook = None;

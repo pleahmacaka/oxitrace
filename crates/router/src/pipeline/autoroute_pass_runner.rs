@@ -2,7 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind, ItemSet, StopConnectionOption};
@@ -29,7 +29,7 @@ struct FailedConnectionPair {
 }
 
 impl FailedConnectionPair {
-    fn of(board: &BasicBoard, item: &Rc<Item>, net: i32) -> Option<FailedConnectionPair> {
+    fn of(board: &BasicBoard, item: &Arc<Item>, net: i32) -> Option<FailedConnectionPair> {
         let connected = item.connected_set(board, net);
         let mut a: Vec<i32> = connected.values().map(|i| i.id).collect();
         let mut b: Vec<i32> = connectable_items(board, net)
@@ -54,7 +54,7 @@ impl FailedConnectionPair {
     }
 }
 
-fn padded_net_bounds(board: &BasicBoard, items: &[Rc<Item>]) -> HashMap<i32, IntBox> {
+fn padded_net_bounds(board: &BasicBoard, items: &[Arc<Item>]) -> HashMap<i32, IntBox> {
     let mut bounds: HashMap<i32, IntBox> = HashMap::new();
 
     for item in items {
@@ -79,7 +79,7 @@ fn padded_net_bounds(board: &BasicBoard, items: &[Rc<Item>]) -> HashMap<i32, Int
 fn invalidate_zero_ripup_pairs(
     board: &BasicBoard,
     pairs: &mut HashMap<FailedConnectionPair, Option<IntBox>>,
-    ripped: &[Rc<Item>],
+    ripped: &[Arc<Item>],
 ) {
     if pairs.is_empty() || ripped.is_empty() {
         return;
@@ -105,7 +105,7 @@ fn component_pin_count(board: &BasicBoard, item: &Item) -> usize {
     }
 }
 
-fn sort_deterministic(board: &BasicBoard, items: &mut [Rc<Item>]) {
+fn sort_deterministic(board: &BasicBoard, items: &mut [Arc<Item>]) {
     items.sort_by_key(|i| {
         (
             i.net_numbers.first().copied().unwrap_or(0),
@@ -115,7 +115,7 @@ fn sort_deterministic(board: &BasicBoard, items: &mut [Rc<Item>]) {
     });
 }
 
-fn shuffle(items: &mut [Rc<Item>], random: &mut JavaRandom) {
+fn shuffle(items: &mut [Arc<Item>], random: &mut JavaRandom) {
     for i in (2..=items.len()).rev() {
         let j = random.next_int(i as i32) as usize;
         items.swap(i - 1, j);
@@ -304,7 +304,7 @@ impl BatchAutorouter {
 
                     self.connection_router.route(board, &mut attempt)
                 };
-                let ripped: Vec<Rc<Item>> = ripped.into_values().collect();
+                let ripped: Vec<Arc<Item>> = ripped.into_values().collect();
 
                 if !ripped.is_empty() {
                     invalidate_zero_ripup_pairs(board, &mut zero_ripup_failed_pairs, &ripped);
@@ -351,7 +351,7 @@ impl BatchAutorouter {
 
                             if !traces_to_rip.is_empty() {
                                 board.remove_items(&traces_to_rip);
-                                let removed: Vec<Rc<Item>> = traces_to_rip.into_values().collect();
+                                let removed: Vec<Arc<Item>> = traces_to_rip.into_values().collect();
                                 invalidate_zero_ripup_pairs(
                                     board,
                                     &mut zero_ripup_failed_pairs,
@@ -408,7 +408,7 @@ impl BatchAutorouter {
     fn reorder_single_thread_items(
         &self,
         board: &BasicBoard,
-        items: &mut Vec<Rc<Item>>,
+        items: &mut Vec<Arc<Item>>,
         pass_no: i32,
     ) {
         let (plane_items, mut signal_items): (Vec<_>, Vec<_>) =
@@ -501,18 +501,18 @@ fn rip_in_corridors(board: &mut BasicBoard, net: i32, failed_net: i32) -> usize 
     in_the_way.len()
 }
 
-fn priority_items_first(board: &BasicBoard, items: &mut Vec<Rc<Item>>) {
+fn priority_items_first(board: &BasicBoard, items: &mut Vec<Arc<Item>>) {
     let mut plane_items = Vec::new();
     let mut priority_items = Vec::new();
     let mut other_items = Vec::new();
 
     for item in items.iter() {
         if is_plane_item(board, item) {
-            plane_items.push(Rc::clone(item));
+            plane_items.push(Arc::clone(item));
         } else if is_routed_first(board, item) {
-            priority_items.push(Rc::clone(item));
+            priority_items.push(Arc::clone(item));
         } else {
-            other_items.push(Rc::clone(item));
+            other_items.push(Arc::clone(item));
         }
     }
 

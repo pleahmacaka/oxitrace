@@ -1,7 +1,7 @@
 // ported from: board/model/items/ConductionArea.java
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{Point, TileShape};
 
@@ -136,13 +136,13 @@ impl Item {
         first.iter().any(|a| last.contains(a))
     }
 
-    pub fn reaches_pin_of_net(self: &Rc<Self>, board: &BasicBoard, net_number: i32) -> bool {
+    pub fn reaches_pin_of_net(self: &Arc<Self>, board: &BasicBoard, net_number: i32) -> bool {
         self.connected_set(board, net_number)
             .values()
             .any(|item| item.is_pin())
     }
 
-    pub fn is_floating_fragment(self: &Rc<Self>, board: &BasicBoard, net_number: i32) -> bool {
+    pub fn is_floating_fragment(self: &Arc<Self>, board: &BasicBoard, net_number: i32) -> bool {
         if self.is_fractured(board) {
             return !self.has_pin_on_any_island(board, net_number);
         }
@@ -172,7 +172,7 @@ impl Item {
                 .any(|item| item.is_pin() && !connected.contains_key(&item.key()))
     }
 
-    pub fn collect_pins_on_fractured_islands(&self, board: &BasicBoard, out: &mut Vec<Rc<Item>>) {
+    pub fn collect_pins_on_fractured_islands(&self, board: &BasicBoard, out: &mut Vec<Arc<Item>>) {
         let result = board.fracture_result(self);
 
         if !result.is_fractured() {
@@ -181,7 +181,7 @@ impl Item {
 
         for island in &result.island_items {
             if let Some(pin) = island.iter().find(|item| item.is_pin()) {
-                out.push(Rc::clone(pin));
+                out.push(Arc::clone(pin));
             }
         }
     }
@@ -218,7 +218,7 @@ impl Item {
             for item in &fracture.island_items[island] {
                 if item.id != self.id
                     && (net_number <= 0 || item.contains_net(net_number))
-                    && result.insert(item.key(), Rc::clone(item)).is_none()
+                    && result.insert(item.key(), Arc::clone(item)).is_none()
                 {
                     item.connected_set_recu(board, result, net_number);
                 }
@@ -237,7 +237,7 @@ impl Item {
 
         while changed {
             changed = false;
-            let fractured: Vec<Rc<Item>> = result
+            let fractured: Vec<Arc<Item>> = result
                 .values()
                 .filter(|item| item.is_fractured(board))
                 .cloned()
@@ -258,7 +258,7 @@ impl Item {
                     for item in island {
                         if item.id != area.id
                             && (net_number <= 0 || item.contains_net(net_number))
-                            && result.insert(item.key(), Rc::clone(item)).is_none()
+                            && result.insert(item.key(), Arc::clone(item)).is_none()
                         {
                             item.connected_set_recu(board, result, net_number);
                             changed = true;
@@ -329,7 +329,7 @@ impl Item {
             }
 
             if visited_items
-                .insert(contact.key(), Rc::clone(contact))
+                .insert(contact.key(), Arc::clone(contact))
                 .is_none()
                 && contact.is_cycle_recu(board, visited_items, search_item, self.id, ignore_areas)
             {

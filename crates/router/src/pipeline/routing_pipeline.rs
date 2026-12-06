@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::drc::{ClearanceBaseline, ClearanceViolation, all_clearance_violations};
 use oxitrace_board::facade::BasicBoard;
@@ -145,7 +145,7 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    fn of(strategy: &'static str, board: &BasicBoard) -> (Outcome, Option<Rc<ClearanceBaseline>>) {
+    fn of(strategy: &'static str, board: &BasicBoard) -> (Outcome, Option<Arc<ClearanceBaseline>>) {
         let scored = scored_board(board);
         let unrouted = scored.incomplete;
         let violations = scored.violations.len() as i32;
@@ -155,7 +155,7 @@ impl Outcome {
             board.clearance_baseline.as_deref(),
         );
         let baseline =
-            (violations > 0).then(|| Rc::new(ClearanceBaseline::new(board, &scored.violations)));
+            (violations > 0).then(|| Arc::new(ClearanceBaseline::new(board, &scored.violations)));
         let design_blocked = if unrouted > 0 {
             blocked_airline_count(board, &all_airlines(board))
         } else {
@@ -191,7 +191,7 @@ impl Outcome {
 struct Attempt {
     id: usize,
     outcome: Outcome,
-    baseline: Option<Rc<ClearanceBaseline>>,
+    baseline: Option<Arc<ClearanceBaseline>>,
     board: BasicBoard,
     router: BatchAutorouter,
 }
@@ -235,7 +235,7 @@ fn stop_alternatives(best: &Outcome, reason: Option<StopReason>) -> bool {
 
 struct FallbackRunner<'a> {
     settings: &'a RouterSettings,
-    job: Rc<JobBudget>,
+    job: Arc<JobBudget>,
     next_id: usize,
     pass_loop_starts: HashSet<u64>,
 }
@@ -253,7 +253,7 @@ impl FallbackRunner<'_> {
             &board,
             settings,
             remove_unconnected_vias,
-            Rc::clone(&self.job),
+            Arc::clone(&self.job),
         );
         router.strategy_name = Some(name.to_string());
 
@@ -417,16 +417,16 @@ pub fn route_board(board: &mut BasicBoard, settings: &RouterSettings) -> Routing
 pub fn route_board_with(
     board: &mut BasicBoard,
     settings: &RouterSettings,
-    control: Option<Rc<dyn JobControl>>,
+    control: Option<Arc<dyn JobControl>>,
 ) -> RoutingSummary {
     board.deterministic_limits = settings.deterministic;
 
     if board.clearance_baseline.is_none() {
         let violations = all_clearance_violations(board);
-        board.clearance_baseline = Some(Rc::new(ClearanceBaseline::new(board, &violations)));
+        board.clearance_baseline = Some(Arc::new(ClearanceBaseline::new(board, &violations)));
     }
 
-    let job = Rc::new(JobBudget::new(settings, control));
+    let job = Arc::new(JobBudget::new(settings, control));
     let remove_unconnected_vias = !settings.fanout_enabled;
     let mut settings = settings.clone();
     apply_two_layer_bga(&mut settings, board);
@@ -436,7 +436,7 @@ pub fn route_board_with(
         board,
         settings.clone(),
         remove_unconnected_vias,
-        Rc::clone(&job),
+        Arc::clone(&job),
     );
     let exit_stub_items = exit_stubs::apply(settings, board);
 
@@ -448,7 +448,7 @@ pub fn route_board_with(
         if let Some(input) = input {
             let mut runner = FallbackRunner {
                 settings,
-                job: Rc::clone(&job),
+                job: Arc::clone(&job),
                 next_id: 0,
                 pass_loop_starts: HashSet::new(),
             };
@@ -463,7 +463,7 @@ pub fn route_board_with(
     router.connection_router.database.finish_autoroute(board);
 
     let optimizer = (settings.optimizer_enabled && !job.is_timed_out())
-        .then(|| BatchOptimizer::new(board, settings, Rc::clone(&job)).run_batch_loop(board));
+        .then(|| BatchOptimizer::new(board, settings, Arc::clone(&job)).run_batch_loop(board));
 
     if !exit_stub_items.is_empty() {
         exit_stubs::release(board, &exit_stub_items);

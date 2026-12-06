@@ -1,6 +1,6 @@
 // ported from: geometry/planar/PolygonShape.java
 
-use std::cell::OnceCell;
+use std::sync::OnceLock;
 
 use crate::basics::Side;
 use crate::circle::Circle;
@@ -22,7 +22,7 @@ const SEED: i64 = 99;
 #[derive(Clone, Debug)]
 pub struct PolygonShape {
     pub corners: Vec<Point>,
-    convex_pieces: OnceCell<Option<Vec<TileShape>>>,
+    convex_pieces: OnceLock<Option<Vec<TileShape>>>,
 }
 
 impl PolygonShape {
@@ -80,7 +80,7 @@ impl PolygonShape {
 
         PolygonShape {
             corners: result,
-            convex_pieces: OnceCell::new(),
+            convex_pieces: OnceLock::new(),
         }
     }
 

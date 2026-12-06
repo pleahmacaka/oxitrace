@@ -16,6 +16,8 @@ pub struct RouteOptions {
     pub max_passes: Option<i32>,
     pub job_timeout_seconds: Option<u64>,
     pub deterministic: bool,
+    #[serde(default)]
+    pub optimizer_threads: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

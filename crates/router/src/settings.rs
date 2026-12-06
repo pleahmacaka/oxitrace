@@ -66,6 +66,7 @@ pub struct OptimizerSettings {
     pub step_slide_enabled: bool,
     pub trace_ripup_cost_factor: f32,
     pub max_autoroute_passes: i32,
+    pub max_threads: usize,
 }
 
 impl Default for OptimizerSettings {
@@ -83,6 +84,7 @@ impl Default for OptimizerSettings {
             step_slide_enabled: true,
             trace_ripup_cost_factor: 0.6,
             max_autoroute_passes: 6,
+            max_threads: 0,
         }
     }
 }

@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use oxitrace_geometry::{
     Area, IntBox, IntPoint, Point, Polyline, PolylineShape, PolylineShapeOps, TileShape, Vector,
@@ -28,7 +28,7 @@ use crate::trace::PolylineTrace;
 
 pub(crate) const MAX_NORMALIZE_ITERATIONS: u32 = 2000;
 
-pub type NetIncompleteCache = HashMap<i32, (Vec<Rc<Item>>, i32)>;
+pub type NetIncompleteCache = HashMap<i32, (Vec<Arc<Item>>, i32)>;
 
 #[derive(Clone, Debug)]
 pub struct BasicBoard {
@@ -38,23 +38,23 @@ pub struct BasicBoard {
     pub components: Components,
     pub communication: Communication,
     pub bounding_box: IntBox,
-    pub item_list: UndoableObjects<Rc<Item>>,
+    pub item_list: UndoableObjects<Arc<Item>>,
     pub search_tree_manager: SearchTreeManager,
     pub id_generator: ItemIdGenerator,
     pub changed_area: Option<ChangedArea>,
-    pub shove_failing_obstacle: Option<Rc<Item>>,
+    pub shove_failing_obstacle: Option<Arc<Item>>,
     pub shove_failing_layer: i32,
     pub shove_failing_obstacle_writes: u64,
     pub shove_failing_layer_writes: u64,
     pub shove_checks: ShoveCheckCache,
-    pub autoroute_hook: Option<Rc<RefCell<dyn AutorouteHook>>>,
+    pub autoroute_hook: Option<Arc<Mutex<dyn AutorouteHook + Send>>>,
     pub normalize_suppressed_net_nos: HashSet<i32>,
     pub deterministic_limits: bool,
     max_trace_half_width: i32,
     min_trace_half_width: i32,
-    pub clearance_baseline: Option<Rc<ClearanceBaseline>>,
-    fracture_cache: RefCell<HashMap<i32, (u64, Rc<PlaneFractureResult>)>>,
-    normal_contact_cache: RefCell<(u64, HashMap<i32, Rc<ItemSet>>)>,
+    pub clearance_baseline: Option<Arc<ClearanceBaseline>>,
+    fracture_cache: RefCell<HashMap<i32, (u64, Arc<PlaneFractureResult>)>>,
+    normal_contact_cache: RefCell<(u64, HashMap<i32, Arc<ItemSet>>)>,
     pub net_incomplete_cache: RefCell<NetIncompleteCache>,
 }
 
@@ -118,7 +118,7 @@ impl BasicBoard {
         self.min_trace_half_width
     }
 
-    pub fn item(&self, id: i32) -> Option<&Rc<Item>> {
+    pub fn item(&self, id: i32) -> Option<&Arc<Item>> {
         self.item_list.get(&Reverse(id))
     }
 
@@ -126,22 +126,22 @@ impl BasicBoard {
         self.item_list.contains(&Reverse(id))
     }
 
-    pub fn items(&self) -> impl Iterator<Item = &Rc<Item>> {
+    pub fn items(&self) -> impl Iterator<Item = &Arc<Item>> {
         self.item_list.iter()
     }
 
-    pub fn pins(&self) -> Vec<Rc<Item>> {
+    pub fn pins(&self) -> Vec<Arc<Item>> {
         self.items().filter(|i| i.is_pin()).cloned().collect()
     }
 
-    pub fn traces(&self) -> Vec<Rc<Item>> {
+    pub fn traces(&self) -> Vec<Arc<Item>> {
         self.items()
             .filter(|i| i.trace().is_some())
             .cloned()
             .collect()
     }
 
-    pub fn outline(&self) -> Option<&Rc<Item>> {
+    pub fn outline(&self) -> Option<&Arc<Item>> {
         self.items().find(|i| i.board_outline().is_some())
     }
 
@@ -163,7 +163,7 @@ impl BasicBoard {
         }
     }
 
-    pub fn insert_item(&mut self, mut item: Item) -> Rc<Item> {
+    pub fn insert_item(&mut self, mut item: Item) -> Arc<Item> {
         if item.clearance_class >= self.rules.clearance_matrix.class_count()
             && self.rules.clearance_matrix.class_count() > 0
         {
@@ -171,8 +171,8 @@ impl BasicBoard {
         }
 
         let id = item.id;
-        let item = Rc::new(item);
-        self.item_list.insert(Rc::clone(&item));
+        let item = Arc::new(item);
+        self.item_list.insert(Arc::clone(&item));
         self.search_tree_manager_insert(id);
         self.communication.observers.notify_new(&item);
         self.additional_update_after_change(id);
@@ -226,7 +226,7 @@ impl BasicBoard {
 
     pub fn set_fixed_state(&mut self, id: i32, fixed_state: FixedState) {
         if let Some(item) = self.item_list.get_mut(&Reverse(id)) {
-            Rc::make_mut(item).fixed_state = fixed_state;
+            Arc::make_mut(item).fixed_state = fixed_state;
         }
     }
 
@@ -238,7 +238,7 @@ impl BasicBoard {
         let Some(item) = self.item_list.get_mut(&Reverse(id)) else {
             return;
         };
-        let item = Rc::make_mut(item);
+        let item = Arc::make_mut(item);
         item.clearance_class = index;
         item.clear_derived_data();
         self.item_list.note_content_change();
@@ -388,7 +388,7 @@ impl BasicBoard {
     }
 
     fn insert_all_into_tree(&mut self, index: usize) {
-        let items: Vec<Rc<Item>> = self.items().cloned().collect();
+        let items: Vec<Arc<Item>> = self.items().cloned().collect();
 
         for item in items {
             let shapes = self.search_tree_manager.trees()[index].calculate_tree_shapes(self, &item);
@@ -427,7 +427,7 @@ impl BasicBoard {
         &mut self,
         outline_shapes: Vec<PolylineShape>,
         clearance_class: usize,
-    ) -> Rc<Item> {
+    ) -> Arc<Item> {
         let item = self.new_item(
             &[],
             clearance_class,
@@ -446,7 +446,7 @@ impl BasicBoard {
         net_numbers: &[i32],
         clearance_class: usize,
         fixed_state: FixedState,
-    ) -> Rc<Item> {
+    ) -> Arc<Item> {
         let item = self.new_item(
             net_numbers,
             clearance_class,
@@ -466,7 +466,7 @@ impl BasicBoard {
         net_numbers: &[i32],
         clearance_class: usize,
         fixed_state: FixedState,
-    ) -> Option<Rc<Item>> {
+    ) -> Option<Arc<Item>> {
         if polyline.corner_count() < 2 {
             return None;
         }
@@ -530,7 +530,7 @@ impl BasicBoard {
         clearance_class: usize,
         fixed_state: FixedState,
         attach_allowed: bool,
-    ) -> Rc<Item> {
+    ) -> Arc<Item> {
         let item = self.new_item(
             net_numbers,
             clearance_class,
@@ -563,7 +563,7 @@ impl BasicBoard {
         clearance_class: usize,
         component_id: i32,
         fixed_state: FixedState,
-    ) -> Rc<Item> {
+    ) -> Arc<Item> {
         let kind = match kind {
             ObstacleKind::Obstacle => ItemKind::ObstacleArea(area),
             ObstacleKind::Via => ItemKind::ViaObstacleArea(area),
@@ -588,7 +588,7 @@ impl BasicBoard {
         layer: i32,
         clearance_class: usize,
         fixed_state: FixedState,
-    ) -> Option<Rc<Item>> {
+    ) -> Option<Arc<Item>> {
         let area = ObstacleArea::new(area?, layer, Vector::ZERO, 0.0, false, None);
 
         Some(self.insert_obstacle_area(kind, area, &[], clearance_class, 0, fixed_state))
@@ -599,7 +599,7 @@ impl BasicBoard {
         outline: ComponentOutline,
         component_id: i32,
         fixed_state: FixedState,
-    ) -> Option<Rc<Item>> {
+    ) -> Option<Arc<Item>> {
         if !outline.relative_area.is_bounded() {
             return None;
         }
@@ -623,7 +623,7 @@ impl BasicBoard {
         clearance_class: usize,
         is_obstacle: bool,
         fixed_state: FixedState,
-    ) -> Option<Rc<Item>> {
+    ) -> Option<Arc<Item>> {
         let area = ObstacleArea::new(area?, layer, Vector::ZERO, 0.0, false, None);
         let item = self.new_item(
             net_numbers,
@@ -637,7 +637,7 @@ impl BasicBoard {
     }
 
     pub fn split_traces(&mut self, location: &Point, layer: i32, net_number: i32) -> bool {
-        let picked: Vec<Rc<Item>> = self
+        let picked: Vec<Arc<Item>> = self
             .pick_items(location, layer)
             .into_values()
             .filter(|i| i.trace().is_some())
@@ -781,7 +781,7 @@ impl BasicBoard {
         location: &Point,
         layer: i32,
         net_numbers: &[i32],
-    ) -> Option<Rc<Item>> {
+    ) -> Option<Arc<Item>> {
         let point_shape = TileShape::Box(TileShape::from_point(location));
 
         for current in self.overlapping_objects(&point_shape, layer).values() {
@@ -794,11 +794,11 @@ impl BasicBoard {
             }
 
             if trace.first_corner() == *location && current.trace_start_contacts(self).is_empty() {
-                return Some(Rc::clone(current));
+                return Some(Arc::clone(current));
             }
 
             if trace.last_corner() == *location && current.trace_end_contacts(self).is_empty() {
-                return Some(Rc::clone(current));
+                return Some(Arc::clone(current));
             }
         }
 
@@ -1024,13 +1024,13 @@ impl BasicBoard {
 }
 
 impl BasicBoard {
-    pub fn cached_normal_contacts(&self, item: &Item) -> Rc<ItemSet> {
+    pub fn cached_normal_contacts(&self, item: &Item) -> Arc<ItemSet> {
         let on_board = self
             .item(item.id)
-            .is_some_and(|i| std::ptr::eq(Rc::as_ptr(i), item));
+            .is_some_and(|i| std::ptr::eq(Arc::as_ptr(i), item));
 
         if !on_board {
-            return Rc::new(item.normal_contacts(self));
+            return Arc::new(item.normal_contacts(self));
         }
 
         let version = self.item_list.content_version();
@@ -1043,33 +1043,33 @@ impl BasicBoard {
             }
 
             if let Some(contacts) = cache.1.get(&item.id) {
-                return Rc::clone(contacts);
+                return Arc::clone(contacts);
             }
         }
 
-        let contacts = Rc::new(item.normal_contacts(self));
+        let contacts = Arc::new(item.normal_contacts(self));
         self.normal_contact_cache
             .borrow_mut()
             .1
-            .insert(item.id, Rc::clone(&contacts));
+            .insert(item.id, Arc::clone(&contacts));
 
         contacts
     }
 
-    pub fn fracture_result(&self, area: &Item) -> Rc<PlaneFractureResult> {
+    pub fn fracture_result(&self, area: &Item) -> Arc<PlaneFractureResult> {
         let version = self.item_list.content_version();
 
         if let Some((cached_version, result)) = self.fracture_cache.borrow().get(&area.id)
             && *cached_version == version
         {
-            return Rc::clone(result);
+            return Arc::clone(result);
         }
 
         let contacts = area.conduction_area_normal_contacts(self);
-        let result = Rc::new(evaluate_fracture(self, area, &contacts));
+        let result = Arc::new(evaluate_fracture(self, area, &contacts));
         self.fracture_cache
             .borrow_mut()
-            .insert(area.id, (version, Rc::clone(&result)));
+            .insert(area.id, (version, Arc::clone(&result)));
 
         result
     }

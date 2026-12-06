@@ -1,7 +1,7 @@
 // ported from: geometry/planar/LineSegment.java
 
-use std::cell::OnceCell;
 use std::cmp::Ordering;
+use std::sync::OnceLock;
 
 use num_bigint::BigInt;
 use num_integer::Integer;
@@ -28,8 +28,8 @@ pub struct LineSegment {
     start: Line,
     middle: Line,
     end: Line,
-    precalculated_start_point: OnceCell<Point>,
-    precalculated_end_point: OnceCell<Point>,
+    precalculated_start_point: OnceLock<Point>,
+    precalculated_end_point: OnceLock<Point>,
 }
 
 impl LineSegment {
@@ -38,8 +38,8 @@ impl LineSegment {
             start,
             middle,
             end,
-            precalculated_start_point: OnceCell::new(),
-            precalculated_end_point: OnceCell::new(),
+            precalculated_start_point: OnceLock::new(),
+            precalculated_end_point: OnceLock::new(),
         }
     }
 

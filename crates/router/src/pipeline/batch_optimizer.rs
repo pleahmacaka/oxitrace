@@ -1,6 +1,10 @@
 // ported from: autoroute/pipeline/BatchOptimizer.java, autoroute/pipeline/BatchAutorouter.java
 
-use std::rc::Rc;
+use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind, ItemSet, StopConnectionOption, insert_into};
@@ -21,9 +25,48 @@ pub struct OptimizerSummary {
     pub skipped_by_preflight: bool,
 }
 
+struct PassTally {
+    winner: Option<ItemRouteResult>,
+    consecutive_failures: i32,
+    max_consecutive_failures: i32,
+    consumed: i32,
+    stopped: bool,
+}
+
+impl PassTally {
+    fn new(max_consecutive_failures: i32) -> PassTally {
+        PassTally {
+            winner: None,
+            consecutive_failures: 0,
+            max_consecutive_failures,
+            consumed: 0,
+            stopped: false,
+        }
+    }
+
+    fn consume(&mut self, result: ItemRouteResult) -> bool {
+        self.consumed += 1;
+
+        if result.improved() {
+            self.consecutive_failures = 0;
+
+            if self.winner.as_ref().is_none_or(|w| result.improved_over(w)) {
+                self.winner = Some(result);
+            }
+
+            return true;
+        }
+
+        self.consecutive_failures += 1;
+
+        self.max_consecutive_failures <= 0
+            || self.consecutive_failures < self.max_consecutive_failures
+    }
+}
+
 pub struct BatchOptimizer<'a> {
     settings: &'a RouterSettings,
-    job: Rc<JobBudget>,
+    job: Arc<JobBudget>,
     bounds: Bounds,
     use_increased_ripup_costs: bool,
     min_cumulative_trace_length: f64,
@@ -31,7 +74,7 @@ pub struct BatchOptimizer<'a> {
 }
 
 impl<'a> BatchOptimizer<'a> {
-    pub fn new(board: &BasicBoard, settings: &'a RouterSettings, job: Rc<JobBudget>) -> Self {
+    pub fn new(board: &BasicBoard, settings: &'a RouterSettings, job: Arc<JobBudget>) -> Self {
         BatchOptimizer {
             settings,
             job,
@@ -217,42 +260,43 @@ impl<'a> BatchOptimizer<'a> {
                 .unwrap_or_else(|| patience.default_max_consecutive_failures())
         };
         let baseline_metrics = OptimizerMetrics::of(board);
-        let mut winner: Option<ItemRouteResult> = None;
-        let mut consecutive_failures = 0;
-        let mut stopped = false;
+        let mut tally = PassTally::new(max_consecutive_failures);
+        let threads = self.thread_count().min(candidates.len());
 
-        for item_id in candidates {
-            if self.is_stop_requested() {
-                stopped = true;
-                break;
-            }
-
-            let (result, _) = self.candidate(
-                board,
-                item_id,
-                with_preferred_directions,
-                &baseline_metrics,
-                false,
-            );
-            self.total_items_optimized += 1;
-
-            if result.improved() {
-                consecutive_failures = 0;
-
-                if winner.as_ref().is_none_or(|w| result.improved_over(w)) {
-                    winner = Some(result);
+        if threads <= 1 {
+            for &item_id in &candidates {
+                if self.is_stop_requested() {
+                    tally.stopped = true;
+                    break;
                 }
-            } else {
-                consecutive_failures += 1;
 
-                if max_consecutive_failures > 0 && consecutive_failures >= max_consecutive_failures
-                {
+                let (result, _) = self.candidate(
+                    board,
+                    item_id,
+                    with_preferred_directions,
+                    &baseline_metrics,
+                    false,
+                );
+
+                if !tally.consume(result) {
                     break;
                 }
             }
+        } else {
+            self.evaluate_in_parallel(
+                board,
+                &candidates,
+                threads,
+                with_preferred_directions,
+                &baseline_metrics,
+                &mut tally,
+            );
         }
 
-        let Some(winner) = winner.filter(|w| !stopped && w.improved()) else {
+        self.total_items_optimized += tally.consumed;
+        let stopped = tally.stopped;
+
+        let Some(winner) = tally.winner.filter(|w| !stopped && w.improved()) else {
             return;
         };
         let (replay, replay_board) = self.candidate(
@@ -270,6 +314,82 @@ impl<'a> BatchOptimizer<'a> {
         {
             *board = replay_board;
         }
+    }
+
+    fn thread_count(&self) -> usize {
+        match self.settings.optimizer.max_threads {
+            0 if self.settings.deterministic => 1,
+            0 => thread::available_parallelism().map_or(1, NonZeroUsize::get),
+            n => n,
+        }
+    }
+
+    fn evaluate_in_parallel(
+        &self,
+        board: &BasicBoard,
+        candidates: &[i32],
+        threads: usize,
+        with_preferred_directions: bool,
+        baseline_metrics: &OptimizerMetrics,
+        tally: &mut PassTally,
+    ) {
+        let next = AtomicUsize::new(0);
+        let done = AtomicBool::new(false);
+        let (sender, results) = mpsc::channel::<(usize, ItemRouteResult)>();
+
+        thread::scope(|scope| {
+            for _ in 0..threads {
+                let baseline = board.deep_copy();
+                let sender = sender.clone();
+                let (next, done) = (&next, &done);
+
+                scope.spawn(move || {
+                    while !done.load(Ordering::Relaxed) {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+
+                        let Some(&item_id) = candidates.get(index) else {
+                            break;
+                        };
+
+                        let (result, _) = self.candidate(
+                            &baseline,
+                            item_id,
+                            with_preferred_directions,
+                            baseline_metrics,
+                            false,
+                        );
+
+                        if sender.send((index, result)).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+
+            drop(sender);
+
+            let mut waiting = BTreeMap::new();
+            let mut expected = 0;
+
+            'consume: for (index, result) in &results {
+                waiting.insert(index, result);
+
+                while let Some(result) = waiting.remove(&expected) {
+                    expected += 1;
+
+                    if self.is_stop_requested() {
+                        tally.stopped = true;
+                        break 'consume;
+                    }
+
+                    if !tally.consume(result) {
+                        break 'consume;
+                    }
+                }
+            }
+
+            done.store(true, Ordering::Relaxed);
+        });
     }
 
     fn candidate(
@@ -309,7 +429,7 @@ impl<'a> BatchOptimizer<'a> {
     fn opt_route_item_on_board(
         &self,
         board: &mut BasicBoard,
-        item: &Rc<Item>,
+        item: &Arc<Item>,
         with_preferred_directions: bool,
         metrics_before: &OptimizerMetrics,
     ) -> ItemRouteResult {
@@ -384,7 +504,7 @@ impl<'a> BatchOptimizer<'a> {
             self.settings.clone(),
             with_preferred_directions,
             ripup_costs,
-            Rc::clone(&self.job),
+            Arc::clone(&self.job),
         );
         router.nets_left_unrouted = nets_left_unrouted;
         let mut still_unrouted_items = true;
@@ -449,7 +569,7 @@ fn stop_rule_percent(before: f32, after: f32, connections_open: bool) -> f64 {
 }
 
 fn all_vias_are_mandatory_layer_transitions(board: &BasicBoard) -> bool {
-    let vias: Vec<&Rc<Item>> = board.items().filter(|i| i.is_via()).collect();
+    let vias: Vec<&Arc<Item>> = board.items().filter(|i| i.is_via()).collect();
 
     if vias.is_empty() {
         return false;
@@ -494,10 +614,10 @@ fn all_vias_are_mandatory_layer_transitions(board: &BasicBoard) -> bool {
     examined > 0
 }
 
-fn connected_set_stopping_at_planes(board: &BasicBoard, start: &Rc<Item>, net: i32) -> ItemSet {
+fn connected_set_stopping_at_planes(board: &BasicBoard, start: &Arc<Item>, net: i32) -> ItemSet {
     let mut result = ItemSet::new();
     insert_into(&mut result, start);
-    let mut to_visit = vec![Rc::clone(start)];
+    let mut to_visit = vec![Arc::clone(start)];
 
     while let Some(current) = to_visit.pop() {
         for contact in current.normal_contacts(board).into_values() {

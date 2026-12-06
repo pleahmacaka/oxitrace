@@ -1,12 +1,12 @@
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{Area, IntBox, Shape as BoardShape, TileShape};
 use oxitrace_io::{CoordinateTransform, Layer, LayerStructure, Lexer, Shape};
 
 fn layers() -> LayerStructure {
     LayerStructure::new(vec![
-        Rc::new(Layer::new("F.Cu", 0, true)),
-        Rc::new(Layer::new("B.Cu", 1, true)),
+        Arc::new(Layer::new("F.Cu", 0, true)),
+        Arc::new(Layer::new("B.Cu", 1, true)),
     ])
 }
 

@@ -1,6 +1,6 @@
 // ported from: board/trace/PolylineTrace.java
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{IntBox, IntOctagon, Line, LineSegment, Point, Polyline, Side};
 
@@ -125,7 +125,7 @@ impl BasicBoard {
             return false;
         }
 
-        let mut other_item: Option<Rc<Item>> = None;
+        let mut other_item: Option<Arc<Item>> = None;
         let mut reverse_order = false;
 
         for current in contacts.values() {
@@ -147,11 +147,11 @@ impl BasicBoard {
                 };
 
                 if corner == same {
-                    other_item = Some(Rc::clone(current));
+                    other_item = Some(Arc::clone(current));
                     break;
                 } else if corner == opposite {
                     reverse_order = true;
-                    other_item = Some(Rc::clone(current));
+                    other_item = Some(Arc::clone(current));
                     break;
                 }
             }
@@ -254,7 +254,7 @@ impl BasicBoard {
 
     pub(crate) fn set_trace_polyline(&mut self, id: i32, polyline: Polyline) {
         if let Some(item) = self.item_list.get_mut(&std::cmp::Reverse(id)) {
-            let item = Rc::make_mut(item);
+            let item = Arc::make_mut(item);
 
             if let Some(trace) = item.trace_mut() {
                 trace.polyline = polyline;
@@ -270,10 +270,10 @@ impl BasicBoard {
 
     pub fn split_trace(
         &mut self,
-        this_item: Rc<Item>,
+        this_item: Arc<Item>,
         clip_shape: Option<&IntOctagon>,
-    ) -> Vec<Rc<Item>> {
-        let mut result: Vec<Rc<Item>> = Vec::new();
+    ) -> Vec<Arc<Item>> {
+        let mut result: Vec<Arc<Item>> = Vec::new();
         let id = this_item.id;
 
         if !this_item.nets_normal() {
@@ -313,7 +313,7 @@ impl BasicBoard {
                     return result;
                 }
 
-                let found_item = Rc::clone(&entries[position].item);
+                let found_item = Arc::clone(&entries[position].item);
                 let found_index = entries[position].shape_index;
                 position += 1;
 
@@ -340,7 +340,7 @@ impl BasicBoard {
                         let found_segment =
                             LineSegment::new(&found_trace.polyline, found_index + 1);
                         let intersecting_lines = found_segment.intersection(&current_segment);
-                        let mut split_pieces: Vec<Rc<Item>> = Vec::new();
+                        let mut split_pieces: Vec<Arc<Item>> = Vec::new();
                         let mut found_trace_split = false;
 
                         if found_item.id != this_item.id {
@@ -373,7 +373,7 @@ impl BasicBoard {
                             }
 
                             if !found_trace_split {
-                                split_pieces.push(Rc::clone(&found_item));
+                                split_pieces.push(Arc::clone(&found_item));
                             }
                         }
 
@@ -467,7 +467,7 @@ impl BasicBoard {
         &mut self,
         id: i32,
         point: &Point,
-    ) -> Option<[Option<Rc<Item>>; 2]> {
+    ) -> Option<[Option<Arc<Item>>; 2]> {
         let this_item = self.item(id).cloned()?;
         let this = trace_of(&this_item);
 
@@ -489,7 +489,7 @@ impl BasicBoard {
         id: i32,
         line_index: usize,
         new_end_line: &Line,
-    ) -> Option<[Option<Rc<Item>>; 2]> {
+    ) -> Option<[Option<Arc<Item>>; 2]> {
         let this_item = self.item(id).cloned()?;
 
         if this_item.is_deletion_forbidden(self) {
@@ -570,7 +570,7 @@ impl BasicBoard {
 
     fn normalize_trace_recu(
         &mut self,
-        trace: Rc<Item>,
+        trace: Arc<Item>,
         clip_shape: Option<&IntOctagon>,
         depth: u32,
     ) -> bool {
@@ -590,7 +590,7 @@ impl BasicBoard {
             let current = self
                 .item(piece.id)
                 .cloned()
-                .unwrap_or_else(|| Rc::clone(piece));
+                .unwrap_or_else(|| Arc::clone(piece));
             let current_trace = trace_of(&current);
 
             if current_trace.corner_count() == 2

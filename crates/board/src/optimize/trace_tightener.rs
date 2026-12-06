@@ -1,6 +1,6 @@
 // ported from: board/optimize/TraceTightener.java
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{
     FloatPoint, IntOctagon, Line, Point, Polyline, SQRT2, Side, Signum, TileShape,
@@ -156,7 +156,7 @@ impl<'a> TraceTightener<'a> {
                             + 2 * board.rules.max_trace_half_width(),
                     );
                 let changed_region = changed_region.enlarge(changed_area_offset);
-                let items: Vec<Rc<Item>> = board
+                let items: Vec<Arc<Item>> = board
                     .overlapping_objects(&TileShape::Octagon(changed_region), i)
                     .into_values()
                     .collect();
@@ -437,7 +437,7 @@ impl<'a> TraceTightener<'a> {
     pub fn smoothen_end_corners_at_trace(
         &mut self,
         board: &mut BasicBoard,
-        trace: &Rc<Item>,
+        trace: &Arc<Item>,
     ) -> bool {
         if !self.only_net_no_arr.is_empty() && !trace.nets_equal(&self.only_net_no_arr) {
             return false;
@@ -457,7 +457,7 @@ impl<'a> TraceTightener<'a> {
     fn smoothen_end_corners_at_trace_1(
         &mut self,
         board: &mut BasicBoard,
-        trace: &Rc<Item>,
+        trace: &Arc<Item>,
     ) -> bool {
         if trace.is_shove_fixed() || trace.trace_has_interior_contacts(board) {
             return false;
@@ -466,7 +466,7 @@ impl<'a> TraceTightener<'a> {
         let saved_contact_pins = self.contact_pins.take();
         let mut result = false;
         let mut connection_to_trace_improved = true;
-        let mut current_trace = Rc::clone(trace);
+        let mut current_trace = Arc::clone(trace);
         let mut rounds = 0;
 
         while connection_to_trace_improved && !self.must_stop_after(rounds) {
@@ -545,7 +545,7 @@ impl<'a> TraceTightener<'a> {
     fn smoothen_end_corners_at_trace_2(
         &mut self,
         board: &mut BasicBoard,
-        trace: &Rc<Item>,
+        trace: &Arc<Item>,
     ) -> Option<Polyline> {
         let trace = board.item(trace.id).cloned()?;
         let mut result = match self.smoothen_start_corner_at_trace(board, &trace) {

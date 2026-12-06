@@ -1,6 +1,6 @@
 // ported from: autoroute/pipeline/DirectPinRouting.java
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemSet};
@@ -22,7 +22,7 @@ fn pin_index(pin: &Item) -> usize {
 
 pub fn run(router: &mut BatchAutorouter, board: &mut BasicBoard) -> FanoutRunSummary {
     let settings = router.settings.clone();
-    let mut pins: Vec<Rc<Item>> = smd_pins(board)
+    let mut pins: Vec<Arc<Item>> = smd_pins(board)
         .into_iter()
         .filter(|pin| pin.net_count() == 1 && !has_ignored_nets(board, pin))
         .collect();
@@ -103,7 +103,7 @@ pub fn run(router: &mut BatchAutorouter, board: &mut BasicBoard) -> FanoutRunSum
 fn route_on_layer(
     router: &mut BatchAutorouter,
     board: &mut BasicBoard,
-    pin: &Rc<Item>,
+    pin: &Arc<Item>,
     net: i32,
     layer: i32,
     neck: bool,

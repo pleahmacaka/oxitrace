@@ -1,6 +1,6 @@
 // ported from: io/specctra/RulesReader.java
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_geometry::java::round_i32;
@@ -58,7 +58,7 @@ fn apply_rules_file(
             .layers
             .iter()
             .enumerate()
-            .map(|(i, l)| Rc::new(Layer::new(&l.name, i as i32, l.is_signal)))
+            .map(|(i, l)| Arc::new(Layer::new(&l.name, i as i32, l.is_signal)))
             .collect(),
     );
     let transform = CoordinateTransform::new(
@@ -274,7 +274,7 @@ fn discover_layer_structure(bytes: &[u8]) -> LayerStructure {
         names
             .iter()
             .enumerate()
-            .map(|(i, name)| Rc::new(Layer::new(name, i as i32, true)))
+            .map(|(i, name)| Arc::new(Layer::new(name, i as i32, true)))
             .collect(),
     )
 }

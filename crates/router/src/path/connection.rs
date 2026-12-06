@@ -1,6 +1,6 @@
 // ported from: autoroute/path/Connection.java
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemSet, insert_into};
@@ -29,7 +29,7 @@ impl Connection {
         board: &BasicBoard,
         engine: &mut AutorouteEngine,
         item_id: i32,
-    ) -> Option<Rc<Connection>> {
+    ) -> Option<Arc<Connection>> {
         let item = board.item(item_id)?.clone();
 
         if !item.is_routable() || has_interior_contacts(board, &item) {
@@ -102,7 +102,7 @@ impl Connection {
                 }
 
                 insert_into(&mut connection_items, &current_item);
-                let mut next: Option<(Point, i32, Rc<Item>)> = None;
+                let mut next: Option<(Point, i32, Arc<Item>)> = None;
 
                 for tmp_contact in current_item.normal_contacts(board).into_values() {
                     let tmp_contact_layer = current_item.first_common_layer(&tmp_contact, board);
@@ -141,7 +141,7 @@ impl Connection {
             }
         }
 
-        let result = Rc::new(Connection {
+        let result = Arc::new(Connection {
             start_point,
             start_layer,
             end_point,

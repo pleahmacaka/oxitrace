@@ -81,6 +81,7 @@ async fn submit(
             max_passes: query.max_passes,
             job_timeout_seconds: query.timeout_seconds,
             deterministic: query.deterministic.unwrap_or(false),
+            optimizer_threads: None,
         },
     };
 

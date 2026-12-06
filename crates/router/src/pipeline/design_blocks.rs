@@ -1,7 +1,7 @@
 // ported from: autoroute/DesignBlocks.java
 
 use std::collections::{BTreeSet, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind, ItemSet};
@@ -81,7 +81,7 @@ fn is_blocked_set(board: &BasicBoard, set: &ItemSet) -> bool {
     !set.is_empty() && set.values().all(|i| i.is_pin() && is_blocked(board, i))
 }
 
-pub fn connections_blocked(board: &BasicBoard, item: &Rc<Item>, net: i32) -> bool {
+pub fn connections_blocked(board: &BasicBoard, item: &Arc<Item>, net: i32) -> bool {
     let own = item.connected_set(board, net);
 
     if is_blocked_set(board, &own) {
@@ -109,11 +109,11 @@ pub fn connections_blocked(board: &BasicBoard, item: &Rc<Item>, net: i32) -> boo
     saw_other_set
 }
 
-pub fn design_blocked(board: &BasicBoard, item: &Rc<Item>, net: i32) -> bool {
+pub fn design_blocked(board: &BasicBoard, item: &Arc<Item>, net: i32) -> bool {
     item.net_count() == 1 && connections_blocked(board, item, net)
 }
 
-fn end_blocked(board: &BasicBoard, item: &Rc<Item>, net: i32) -> bool {
+fn end_blocked(board: &BasicBoard, item: &Arc<Item>, net: i32) -> bool {
     item.is_pin()
         && is_blocked(board, item)
         && is_blocked_set(board, &item.connected_set(board, net))

@@ -1,7 +1,7 @@
 // ported from: autoroute/pipeline/BallFields.java, autoroute/pipeline/BallEscapeOrder.java, autoroute/pipeline/TwoLayerBga.java
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind};
@@ -26,7 +26,7 @@ fn centre(board: &BasicBoard, pin: &Item) -> FloatPoint {
     pin_center(board, pin).map_or(FloatPoint::new(0.0, 0.0), |c| c.to_float())
 }
 
-pub fn component_pins(board: &BasicBoard, component_id: i32) -> Vec<Rc<Item>> {
+pub fn component_pins(board: &BasicBoard, component_id: i32) -> Vec<Arc<Item>> {
     board
         .items()
         .filter(|item| item.is_pin() && item.component_id == component_id)
@@ -74,7 +74,7 @@ fn extent(centres: &[FloatPoint]) -> Extent {
     )
 }
 
-pub fn field_of_pins(board: &BasicBoard, pins: &[Rc<Item>]) -> Option<Field> {
+pub fn field_of_pins(board: &BasicBoard, pins: &[Arc<Item>]) -> Option<Field> {
     if pins.len() < MIN_BALLS {
         return None;
     }
@@ -137,7 +137,7 @@ pub fn distinct(mut values: Vec<f64>, tolerance: f64) -> usize {
     count
 }
 
-pub fn is_ball_grid(board: &BasicBoard, pins: &[Rc<Item>]) -> bool {
+pub fn is_ball_grid(board: &BasicBoard, pins: &[Arc<Item>]) -> bool {
     let Some(field) = field_of_pins(board, pins) else {
         return false;
     };
@@ -204,7 +204,7 @@ impl BallEscapeOrder {
             return None;
         }
 
-        let mut by_part: HashMap<i32, Vec<Rc<Item>>> = HashMap::new();
+        let mut by_part: HashMap<i32, Vec<Arc<Item>>> = HashMap::new();
 
         for pin in board.pins() {
             if pin.component_id > 0 {
@@ -232,8 +232,8 @@ impl BallEscapeOrder {
         })
     }
 
-    pub fn move_to_front(&self, items: &mut Vec<Rc<Item>>) -> usize {
-        let mut front: Vec<(i32, usize, Rc<Item>)> = Vec::new();
+    pub fn move_to_front(&self, items: &mut Vec<Arc<Item>>) -> usize {
+        let mut front: Vec<(i32, usize, Arc<Item>)> = Vec::new();
         let mut rest = Vec::with_capacity(items.len());
 
         for (position, item) in items.drain(..).enumerate() {

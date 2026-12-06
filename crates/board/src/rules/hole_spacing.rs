@@ -52,7 +52,7 @@ pub fn too_close(
     layers: (i32, i32),
     minimum: f64,
     self_id: i32,
-) -> Vec<(std::rc::Rc<crate::items::Item>, f64)> {
+) -> Vec<(std::sync::Arc<crate::items::Item>, f64)> {
     let mut result = Vec::new();
     visit(
         board,
@@ -63,7 +63,7 @@ pub fn too_close(
         Some(self_id),
         None,
         |item, gap| {
-            result.push((std::rc::Rc::clone(item), gap));
+            result.push((std::sync::Arc::clone(item), gap));
 
             true
         },
@@ -80,7 +80,7 @@ fn visit(
     minimum: f64,
     self_id: Option<i32>,
     ignore: Option<&[i32]>,
-    mut found: impl FnMut(&std::rc::Rc<crate::items::Item>, f64) -> bool,
+    mut found: impl FnMut(&std::sync::Arc<crate::items::Item>, f64) -> bool,
 ) {
     let max_other_drill = board
         .library

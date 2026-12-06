@@ -1,6 +1,6 @@
 // ported from: autoroute/ItemAutorouteInfo.java
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_geometry::{IntBox, TileShape};
@@ -15,7 +15,7 @@ pub struct ItemAutorouteInfo {
     pub start_info: bool,
     pub destination_info: bool,
     pub drill: Option<DrillId>,
-    pub precalculated_connection: Option<Rc<Connection>>,
+    pub precalculated_connection: Option<Arc<Connection>>,
     expansion_rooms: Option<Vec<Option<RoomId>>>,
 }
 

@@ -1,6 +1,6 @@
 // ported from: board/actions/ForcedPadRouter.java
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{Line, Point, Polyline, PolylineShapeOps, Shape, TileShape};
 
@@ -118,7 +118,7 @@ fn pad_obstacles(
     pad_shape: &TileShape,
     target: ShoveTarget,
     options: PadOptions,
-) -> Vec<Rc<Item>> {
+) -> Vec<Arc<Item>> {
     let mut obstacles = board.overlapping_items_with_clearance_exact(
         pad_shape,
         target.layer,

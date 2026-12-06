@@ -1,10 +1,10 @@
 // ported from: autoroute/pipeline/BatchAutorouter.java, autoroute/BoardHistory.java, core/scoring/BoardStatistics.java, board/model/items/Item.java
 
-use std::cell::Cell;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use oxitrace_board::datastructures::{TimeBudget, TimeLimit, WorkLimit};
 use oxitrace_board::drc::{ClearanceViolation, all_clearance_violations, board_unit_to_um};
@@ -47,7 +47,7 @@ pub enum RoutePhase {
     Done,
 }
 
-pub trait JobControl {
+pub trait JobControl: Send + Sync {
     fn cancel_requested(&self) -> bool;
 
     fn checkpoint(&self, board: &BasicBoard, phase: RoutePhase, pass: i32);
@@ -56,13 +56,13 @@ pub trait JobControl {
 pub struct JobBudget {
     budget: Box<dyn TimeBudget>,
     deterministic: bool,
-    timed_out: Cell<bool>,
-    cancelled: Cell<bool>,
-    control: Option<Rc<dyn JobControl>>,
+    timed_out: AtomicBool,
+    cancelled: AtomicBool,
+    control: Option<Arc<dyn JobControl>>,
 }
 
 impl JobBudget {
-    pub fn new(settings: &RouterSettings, control: Option<Rc<dyn JobControl>>) -> JobBudget {
+    pub fn new(settings: &RouterSettings, control: Option<Arc<dyn JobControl>>) -> JobBudget {
         let seconds = i32::try_from(settings.job_timeout_seconds).unwrap_or(i32::MAX);
         let budget: Box<dyn TimeBudget> = if settings.deterministic {
             Box::new(WorkLimit::new(seconds.saturating_mul(100)))
@@ -73,18 +73,20 @@ impl JobBudget {
         JobBudget {
             budget,
             deterministic: settings.deterministic,
-            timed_out: Cell::new(false),
-            cancelled: Cell::new(false),
+            timed_out: AtomicBool::new(false),
+            cancelled: AtomicBool::new(false),
             control,
         }
     }
 
     pub fn is_cancelled(&self) -> bool {
-        if !self.cancelled.get() && self.control.as_ref().is_some_and(|c| c.cancel_requested()) {
-            self.cancelled.set(true);
+        if !self.cancelled.load(Ordering::Relaxed)
+            && self.control.as_ref().is_some_and(|c| c.cancel_requested())
+        {
+            self.cancelled.store(true, Ordering::Relaxed);
         }
 
-        self.cancelled.get()
+        self.cancelled.load(Ordering::Relaxed)
     }
 
     pub fn checkpoint(&self, board: &BasicBoard, phase: RoutePhase, pass: i32) {
@@ -94,11 +96,13 @@ impl JobBudget {
     }
 
     pub fn is_timed_out(&self) -> bool {
-        if !self.timed_out.get() && (self.is_cancelled() || self.budget.limit_exceeded()) {
-            self.timed_out.set(true);
+        if !self.timed_out.load(Ordering::Relaxed)
+            && (self.is_cancelled() || self.budget.limit_exceeded())
+        {
+            self.timed_out.store(true, Ordering::Relaxed);
         }
 
-        self.timed_out.get()
+        self.timed_out.load(Ordering::Relaxed)
     }
 
     pub fn interrupts_search(&self) -> bool {
@@ -322,12 +326,12 @@ pub struct BatchAutorouter {
     pub passes: i32,
     pub(crate) failure_counts: HashMap<i32, i32>,
     pub(crate) pass_state: PassState,
-    pub(crate) job: Rc<JobBudget>,
+    pub(crate) job: Arc<JobBudget>,
     pub nets_left_unrouted: BTreeSet<i32>,
     pub pass_loop_start_hash: Option<u64>,
     pub repeated_pass_loop_starts: Option<HashSet<u64>>,
     pub fanout_timed_out: bool,
-    ball_escape_order: Option<Option<Rc<BallEscapeOrder>>>,
+    ball_escape_order: Option<Option<Arc<BallEscapeOrder>>>,
     stop_autorouter: bool,
 }
 
@@ -336,11 +340,11 @@ impl BatchAutorouter {
         board: &BasicBoard,
         settings: RouterSettings,
         remove_unconnected_vias: bool,
-        job: Rc<JobBudget>,
+        job: Arc<JobBudget>,
     ) -> BatchAutorouter {
         let mut connection_router = ConnectionRouter::new(board, settings.clone());
         connection_router.remove_unconnected_vias = remove_unconnected_vias;
-        connection_router.job = Some(Rc::clone(&job));
+        connection_router.job = Some(Arc::clone(&job));
 
         BatchAutorouter {
             settings,
@@ -366,7 +370,7 @@ impl BatchAutorouter {
         settings: RouterSettings,
         with_preferred_directions: bool,
         start_ripup_costs: i32,
-        job: Rc<JobBudget>,
+        job: Arc<JobBudget>,
     ) -> BatchAutorouter {
         let mut router = BatchAutorouter::new(board, settings, true, job);
         let connection_router = &mut router.connection_router;
@@ -386,10 +390,10 @@ impl BatchAutorouter {
         router
     }
 
-    pub(crate) fn ball_escape_order(&mut self, board: &BasicBoard) -> Option<Rc<BallEscapeOrder>> {
+    pub(crate) fn ball_escape_order(&mut self, board: &BasicBoard) -> Option<Arc<BallEscapeOrder>> {
         self.ball_escape_order
             .get_or_insert_with(|| {
-                BallEscapeOrder::of(board, &self.settings.ball_escape_order).map(Rc::new)
+                BallEscapeOrder::of(board, &self.settings.ball_escape_order).map(Arc::new)
             })
             .clone()
     }
@@ -430,7 +434,7 @@ impl BatchAutorouter {
         });
     }
 
-    pub fn autoroute_items(&self, board: &BasicBoard) -> Vec<Rc<Item>> {
+    pub fn autoroute_items(&self, board: &BasicBoard) -> Vec<Arc<Item>> {
         let net_item_counts: HashMap<i32, usize> = items_by_net(board)
             .into_iter()
             .map(|(net, items)| (net, items.len()))
@@ -487,9 +491,9 @@ impl BatchAutorouter {
 
             if needs_routing {
                 if has_plane_net {
-                    plane_items.push(Rc::clone(item));
+                    plane_items.push(Arc::clone(item));
                 } else {
-                    signal_items.push(Rc::clone(item));
+                    signal_items.push(Arc::clone(item));
                 }
             }
         }
@@ -503,7 +507,7 @@ impl BatchAutorouter {
 struct NetPlanes {
     all: Vec<i32>,
     with_pins: Vec<i32>,
-    fractured_island_pins: Vec<Rc<Item>>,
+    fractured_island_pins: Vec<Arc<Item>>,
 }
 
 impl NetPlanes {

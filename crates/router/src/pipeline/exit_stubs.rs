@@ -1,7 +1,7 @@
 // ported from: autoroute/pipeline/ExitStubs.java
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::drc::is_same_logical_pad;
 use oxitrace_board::facade::BasicBoard;
@@ -35,7 +35,7 @@ type Planner<'a> = &'a mut dyn FnMut(&mut BasicBoard) -> Vec<Stub>;
 
 #[derive(Clone, Debug)]
 pub struct Stub {
-    pub pin: Rc<Item>,
+    pub pin: Arc<Item>,
     pub end: IntPoint,
     pub half_width: i32,
     pub inward: bool,
@@ -45,9 +45,9 @@ pub struct Stub {
 }
 
 impl Stub {
-    fn straight(pin: &Rc<Item>, end: IntPoint, half_width: i32, inward: bool, slack: f64) -> Stub {
+    fn straight(pin: &Arc<Item>, end: IntPoint, half_width: i32, inward: bool, slack: f64) -> Stub {
         Stub {
-            pin: Rc::clone(pin),
+            pin: Arc::clone(pin),
             end,
             half_width,
             inward,
@@ -59,7 +59,7 @@ impl Stub {
 
     fn with_end(&self, end: IntPoint, bend: Option<IntPoint>) -> Stub {
         Stub {
-            pin: Rc::clone(&self.pin),
+            pin: Arc::clone(&self.pin),
             end,
             half_width: self.half_width,
             inward: false,
@@ -78,7 +78,7 @@ impl Stub {
 
     pub fn mirrored(&self) -> Option<Stub> {
         self.mirror.map(|(bend, end)| Stub {
-            pin: Rc::clone(&self.pin),
+            pin: Arc::clone(&self.pin),
             end,
             half_width: self.half_width,
             inward: self.inward,
@@ -593,7 +593,7 @@ fn diagonal_fans(board: &mut BasicBoard, stubs: Vec<Stub>) -> Vec<Stub> {
     result
 }
 
-fn run_spacing(board: &BasicBoard, pins: &[&Rc<Item>], layer: i32) -> i32 {
+fn run_spacing(board: &BasicBoard, pins: &[&Arc<Item>], layer: i32) -> i32 {
     let matrix = &board.rules.clearance_matrix;
 
     pins.windows(2)
@@ -637,7 +637,7 @@ fn diagonal_fan_out(
         .windows(2)
         .map(|w| w[1].lateral - w[0].lateral)
         .fold(f64::MAX, f64::min);
-    let pins: Vec<&Rc<Item>> = run.iter().map(|e| &e.stub.pin).collect();
+    let pins: Vec<&Arc<Item>> = run.iter().map(|e| &e.stub.pin).collect();
     let between = run_spacing(board, &pins, layer);
 
     if !force && pitch - f64::from(2 * half) >= f64::from(between + TIGHT_SLACK) {
@@ -780,7 +780,7 @@ fn staircase(board: &mut BasicBoard, run: &[RowEntry], dx: i32, dy: i32, line: i
     let layer = run[0].stub.pin.first_layer(board);
     let half = run.iter().map(|e| e.stub.half_width).max().unwrap_or(0);
     let pitch = row_pitch(run.iter().map(|e| e.lateral));
-    let pins: Vec<&Rc<Item>> = run.iter().map(|e| &e.stub.pin).collect();
+    let pins: Vec<&Arc<Item>> = run.iter().map(|e| &e.stub.pin).collect();
     let between = run_spacing(board, &pins, layer);
     let c0 = run[0].centre;
     let (_, required) = slack(
@@ -961,7 +961,7 @@ fn fan_out(
     let layer = run[0].stub.pin.first_layer(board);
     let half = run.iter().map(|e| e.stub.half_width).max().unwrap_or(0);
     let pitch = row_pitch(run.iter().map(|e| e.lateral));
-    let pins: Vec<&Rc<Item>> = run.iter().map(|e| &e.stub.pin).collect();
+    let pins: Vec<&Arc<Item>> = run.iter().map(|e| &e.stub.pin).collect();
     let between = run_spacing(board, &pins, layer);
 
     if !force && pitch - 2 * half >= between + TIGHT_SLACK {
@@ -1077,8 +1077,8 @@ fn pad_number(board: &BasicBoard, pin: &Item) -> String {
 fn outward(
     board: &mut BasicBoard,
     settings: Option<&RouterSettings>,
-    pin: &Rc<Item>,
-    part_pins: &[Rc<Item>],
+    pin: &Arc<Item>,
+    part_pins: &[Arc<Item>],
     pins_of_net: &HashMap<i32, i32>,
     cx: f64,
     cy: f64,
@@ -1240,7 +1240,7 @@ fn outward(
 
 fn diagonal_outward(
     board: &mut BasicBoard,
-    pin: &Rc<Item>,
+    pin: &Arc<Item>,
     shape: &TileShape,
     centre: IntPoint,
     (half, class_half): (i32, i32),
@@ -1697,7 +1697,7 @@ fn snap_near_joints(board: &mut BasicBoard, stub_id: i32) {
     };
     let stub = stub_item.trace().expect("stub trace").clone();
     let line = stub.polyline.corners();
-    let mut contacts: Vec<Rc<Item>> = Vec::new();
+    let mut contacts: Vec<Arc<Item>> = Vec::new();
 
     for &net in &stub_item.net_numbers {
         for item in connectable_items(board, net) {

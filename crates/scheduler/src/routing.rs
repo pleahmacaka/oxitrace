@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_io::{
@@ -84,7 +84,7 @@ impl LoadedBoard {
         })
     }
 
-    pub fn route(&mut self, control: Option<Rc<dyn JobControl>>) -> RoutingSummary {
+    pub fn route(&mut self, control: Option<Arc<dyn JobControl>>) -> RoutingSummary {
         route_board_with(&mut self.board, &self.settings, control)
     }
 
@@ -168,6 +168,10 @@ pub fn apply_route_options(settings: &mut RouterSettings, options: &RouteOptions
 
     if options.deterministic {
         settings.deterministic = true;
+    }
+
+    if let Some(threads) = options.optimizer_threads {
+        settings.optimizer.max_threads = threads;
     }
 }
 

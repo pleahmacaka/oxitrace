@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Debug;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use oxitrace_geometry::{
     FloatPoint, IntOctagon, IntPoint, IntVector, LineSegment, Point, Polyline, PolylineShapeOps,
@@ -97,14 +97,17 @@ pub struct OptChangedAreaRequest<'a> {
 impl BasicBoard {
     pub fn additional_update_after_change(&mut self, item_id: i32) {
         if let Some(hook) = self.autoroute_hook.clone() {
-            hook.borrow_mut()
+            hook.lock()
+                .expect("autoroute hook lock")
                 .additional_update_after_change(self, item_id);
         }
     }
 
     fn clear_autoroute_info(&mut self, item_id: i32) {
         if let Some(hook) = self.autoroute_hook.clone() {
-            hook.borrow_mut().clear_autoroute_info(item_id);
+            hook.lock()
+                .expect("autoroute hook lock")
+                .clear_autoroute_info(item_id);
         }
     }
 
@@ -215,7 +218,7 @@ impl BasicBoard {
         }
     }
 
-    pub fn set_shove_failing_obstacle(&mut self, item: Option<Rc<Item>>) {
+    pub fn set_shove_failing_obstacle(&mut self, item: Option<Arc<Item>>) {
         self.shove_failing_obstacle = item;
         self.shove_failing_obstacle_writes += 1;
     }
@@ -260,7 +263,7 @@ impl BasicBoard {
         result
     }
 
-    pub fn contains_trace_tails(&self, items: &[Rc<Item>], except_net_no_arr: &[i32]) -> bool {
+    pub fn contains_trace_tails(&self, items: &[Arc<Item>], except_net_no_arr: &[i32]) -> bool {
         items.iter().any(|item| {
             item.trace().is_some() && !item.nets_equal(except_net_no_arr) && item.is_tail(self)
         })
@@ -396,7 +399,7 @@ impl BasicBoard {
         result
     }
 
-    pub fn connectable_items(&self, net_number: i32) -> Vec<Rc<Item>> {
+    pub fn connectable_items(&self, net_number: i32) -> Vec<Arc<Item>> {
         self.items()
             .filter(|i| {
                 matches!(
@@ -411,7 +414,7 @@ impl BasicBoard {
             .collect()
     }
 
-    pub fn conduction_areas(&self) -> Vec<Rc<Item>> {
+    pub fn conduction_areas(&self) -> Vec<Arc<Item>> {
         self.items()
             .filter(|i| i.is_conduction_area())
             .cloned()
@@ -461,7 +464,7 @@ impl BasicBoard {
         mut changed_nets: Option<&mut BTreeSet<i32>>,
     ) {
         for &node in cancelled {
-            let item = Rc::clone(self.item_list.object(node));
+            let item = Arc::clone(self.item_list.object(node));
 
             for tree in self.search_tree_manager.trees_mut() {
                 tree.remove(item.id);
@@ -475,7 +478,7 @@ impl BasicBoard {
         }
 
         for &node in restored {
-            let item = Rc::clone(self.item_list.object(node));
+            let item = Arc::clone(self.item_list.object(node));
             self.search_tree_manager_insert(item.id);
             self.clear_autoroute_info(item.id);
             self.communication.observers.notify_new(&item);
@@ -719,7 +722,7 @@ impl BasicBoard {
         self.search_tree_manager_remove(id);
 
         if let Some(item) = self.item_list.get_mut(&drill_item.key()) {
-            let item = Rc::make_mut(item);
+            let item = Arc::make_mut(item);
 
             if let ItemKind::Via(via) = &mut item.kind {
                 via.center = via.center.translate_by(vector);
@@ -913,7 +916,7 @@ impl BasicBoard {
 
     pub fn move_drill_item_shoving(
         &mut self,
-        drill_item: &Rc<Item>,
+        drill_item: &Arc<Item>,
         vector: IntVector,
         depths: ShoveDepths,
         tidy_width: i32,
@@ -1325,7 +1328,7 @@ impl BasicBoard {
         })
     }
 
-    fn picked_traces(&self, location: &Point, layer: i32) -> Vec<Rc<Item>> {
+    fn picked_traces(&self, location: &Point, layer: i32) -> Vec<Arc<Item>> {
         self.pick_items(location, layer)
             .into_values()
             .filter(|i| i.trace().is_some())
@@ -1365,7 +1368,7 @@ impl BasicBoard {
 
     pub fn remove_items_and_pull_tight(
         &mut self,
-        items: &[Rc<Item>],
+        items: &[Arc<Item>],
         tidy_width: i32,
         pull_tight_accuracy: i32,
     ) -> bool {
