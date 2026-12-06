@@ -2,13 +2,79 @@
 
 use std::collections::BTreeMap;
 
+use rustc_hash::FxHashMap;
+
 pub trait Storable: Clone {
-    type Key: Ord + Clone;
+    type Key: Ord + Clone + std::fmt::Debug;
 
     fn key(&self) -> Self::Key;
+
+    fn lookup_index(_key: &Self::Key) -> Option<i32> {
+        None
+    }
 }
 
 pub type NodeId = usize;
+
+#[derive(Clone, Debug)]
+struct ObjectMap<T: Storable> {
+    ordered: BTreeMap<T::Key, NodeId>,
+    indexed: FxHashMap<i32, NodeId>,
+}
+
+impl<T: Storable> Default for ObjectMap<T> {
+    fn default() -> Self {
+        ObjectMap {
+            ordered: BTreeMap::new(),
+            indexed: FxHashMap::default(),
+        }
+    }
+}
+
+impl<T: Storable> ObjectMap<T> {
+    fn get(&self, key: &T::Key) -> Option<&NodeId> {
+        match T::lookup_index(key) {
+            Some(index) => self.indexed.get(&index),
+            None => self.ordered.get(key),
+        }
+    }
+
+    fn contains_key(&self, key: &T::Key) -> bool {
+        self.get(key).is_some()
+    }
+
+    fn insert(&mut self, key: T::Key, id: NodeId) {
+        if let Some(index) = T::lookup_index(&key) {
+            self.indexed.insert(index, id);
+        }
+
+        self.ordered.insert(key, id);
+    }
+
+    fn remove(&mut self, key: &T::Key) {
+        if let Some(index) = T::lookup_index(key) {
+            self.indexed.remove(&index);
+        }
+
+        self.ordered.remove(key);
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (&T::Key, &NodeId)> {
+        self.ordered.iter()
+    }
+
+    fn values(&self) -> impl Iterator<Item = &NodeId> {
+        self.ordered.values()
+    }
+
+    fn len(&self) -> usize {
+        self.ordered.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.ordered.is_empty()
+    }
+}
 
 #[derive(Clone, Debug)]
 struct Node<T> {
@@ -22,7 +88,7 @@ struct Node<T> {
 pub struct UndoableObjects<T: Storable> {
     nodes: Vec<Option<Node<T>>>,
     free: Vec<NodeId>,
-    objects: BTreeMap<T::Key, NodeId>,
+    objects: ObjectMap<T>,
     deleted_objects_stack: Vec<Vec<NodeId>>,
     stack_level: usize,
     redo_possible: bool,
@@ -42,7 +108,7 @@ impl<T: Storable> UndoableObjects<T> {
         UndoableObjects {
             nodes: Vec::new(),
             free: Vec::new(),
-            objects: BTreeMap::new(),
+            objects: ObjectMap::default(),
             deleted_objects_stack: Vec::new(),
             stack_level: 0,
             redo_possible: false,
@@ -423,7 +489,7 @@ impl<T: Storable> UndoableObjects<T> {
         let stack_level = self.stack_level;
         let mut removed = Vec::new();
 
-        for (key, &id) in &self.objects {
+        for (key, &id) in self.objects.iter() {
             if self.node(id).level > stack_level {
                 removed.push(key.clone());
             }

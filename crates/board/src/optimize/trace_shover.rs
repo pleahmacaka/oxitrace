@@ -8,6 +8,7 @@ use crate::actions::drill_item_mover;
 use crate::datastructures::TimeBudget;
 use crate::facade::BasicBoard;
 use crate::items::{Item, ItemKind, ItemSet, StopConnectionOption, insert_into};
+use crate::optimize::shove_check_cache::{ShoveEntry, ShoveKey, ShoveQuery};
 use crate::searchtree::shape_trace_entries::ShapeTraceEntries;
 use crate::structure::{AngleRestriction, ShapeAndEntrySide, ShapeEntrySide};
 
@@ -305,6 +306,103 @@ pub fn check_shove_trace_line(
 }
 
 pub fn check(
+    board: &mut BasicBoard,
+    trace_shape: &TileShape,
+    from_side: Option<ShapeEntrySide>,
+    dir: Option<&Direction>,
+    target: ShoveTarget,
+    depths: ShoveDepths,
+    time_limit: Option<&dyn TimeBudget>,
+) -> bool {
+    let key = (time_limit.is_none() && !trace_shape.is_empty())
+        .then(|| {
+            ShoveKey::new(&ShoveQuery {
+                shape: trace_shape,
+                from_side: from_side.as_ref(),
+                dir,
+                layer: target.layer,
+                nets: target.net_numbers,
+                clearance_class: target.clearance_class,
+                depths: [
+                    depths.max_recursion_depth,
+                    depths.max_via_recursion_depth,
+                    depths.max_spring_over_recursion_depth,
+                ],
+            })
+        })
+        .flatten();
+    let Some(key) = key else {
+        return check_uncached(
+            board,
+            trace_shape,
+            from_side,
+            dir,
+            target,
+            depths,
+            time_limit,
+        );
+    };
+    let stamp = board.item_list.content_version();
+
+    if let Some(hit) = board.shove_checks.get(stamp, &key) {
+        for _ in 0..hit.ids {
+            board.id_generator.new_id();
+        }
+
+        if hit.wrote_obstacle {
+            let obstacle = hit.obstacle.and_then(|i| board.shove_checks.obstacle(i));
+            board.set_shove_failing_obstacle(obstacle);
+        }
+
+        if hit.wrote_layer {
+            board.set_shove_failing_layer(hit.layer);
+        }
+
+        return hit.result;
+    }
+
+    let ids = board.id_generator.max_generated_id();
+    let obstacle_writes = board.shove_failing_obstacle_writes;
+    let layer_writes = board.shove_failing_layer_writes;
+    let result = check_uncached(board, trace_shape, from_side, dir, target, depths, None);
+    let ids_used = board.id_generator.max_generated_id() - ids;
+    let wrote_obstacle = board.shove_failing_obstacle_writes != obstacle_writes;
+    let obstacle = if wrote_obstacle {
+        board.shove_failing_obstacle.clone()
+    } else {
+        None
+    };
+    let obstacle_gone = obstacle
+        .as_ref()
+        .is_some_and(|o| !board.item(o.id).is_some_and(|on| Rc::ptr_eq(on, o)));
+
+    if board.item_list.content_version() != stamp || ids_used < 0 || obstacle_gone {
+        return result;
+    }
+
+    let wrote_layer = board.shove_failing_layer_writes != layer_writes;
+    let obstacle_index = obstacle.map(|o| board.shove_checks.obstacle_index(&o));
+    board.shove_checks.put(
+        stamp,
+        key,
+        ShoveEntry {
+            result,
+            ids: ids_used,
+            wrote_obstacle,
+            obstacle: obstacle_index,
+            wrote_layer,
+            layer: if wrote_layer {
+                board.shove_failing_layer
+            } else {
+                -1
+            },
+        },
+    );
+
+    result
+}
+
+fn check_uncached(
     board: &mut BasicBoard,
     trace_shape: &TileShape,
     from_side: Option<ShapeEntrySide>,

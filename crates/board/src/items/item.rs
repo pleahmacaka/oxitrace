@@ -54,6 +54,10 @@ impl Storable for Rc<Item> {
     fn key(&self) -> ItemKey {
         Reverse(self.id)
     }
+
+    fn lookup_index(key: &ItemKey) -> Option<i32> {
+        Some(key.0)
+    }
 }
 
 pub fn insert_into(set: &mut ItemSet, item: &Rc<Item>) {

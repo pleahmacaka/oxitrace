@@ -217,15 +217,19 @@ impl BasicBoard {
 
     pub fn set_shove_failing_obstacle(&mut self, item: Option<Rc<Item>>) {
         self.shove_failing_obstacle = item;
+        self.shove_failing_obstacle_writes += 1;
     }
 
     pub fn set_shove_failing_layer(&mut self, layer: i32) {
         self.shove_failing_layer = layer;
+        self.shove_failing_layer_writes += 1;
     }
 
     fn clear_shove_failing_obstacle(&mut self) {
         self.shove_failing_obstacle = None;
         self.shove_failing_layer = -1;
+        self.shove_failing_obstacle_writes += 1;
+        self.shove_failing_layer_writes += 1;
     }
 
     pub fn overlapping_items_with_clearance_exact(

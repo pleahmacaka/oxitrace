@@ -1,3 +1,4 @@
+pub mod shove_check_cache;
 pub mod trace_shover;
 pub mod trace_tightener;
 mod trace_tightener_45;

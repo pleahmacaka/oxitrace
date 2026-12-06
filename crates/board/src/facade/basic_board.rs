@@ -18,6 +18,7 @@ use crate::items::{
     StopConnectionOption, Via, insert_into,
 };
 use crate::library::BoardLibrary;
+use crate::optimize::shove_check_cache::ShoveCheckCache;
 use crate::plane_connectivity::{PlaneFractureResult, evaluate_fracture};
 use crate::rules::BoardRules;
 use crate::searchtree::{SearchTreeManager, ShapeSearchTree};
@@ -43,6 +44,9 @@ pub struct BasicBoard {
     pub changed_area: Option<ChangedArea>,
     pub shove_failing_obstacle: Option<Rc<Item>>,
     pub shove_failing_layer: i32,
+    pub shove_failing_obstacle_writes: u64,
+    pub shove_failing_layer_writes: u64,
+    pub shove_checks: ShoveCheckCache,
     pub autoroute_hook: Option<Rc<RefCell<dyn AutorouteHook>>>,
     pub normalize_suppressed_net_nos: HashSet<i32>,
     pub deterministic_limits: bool,
@@ -84,6 +88,9 @@ impl BasicBoard {
             changed_area: None,
             shove_failing_obstacle: None,
             shove_failing_layer: -1,
+            shove_failing_obstacle_writes: 0,
+            shove_failing_layer_writes: 0,
+            shove_checks: ShoveCheckCache::default(),
             autoroute_hook: None,
             normalize_suppressed_net_nos: HashSet::new(),
             deterministic_limits: false,
