@@ -132,6 +132,14 @@ pub enum Response {
     Metrics {
         metrics: BoardMetrics,
     },
+    Unrouted {
+        total: usize,
+        connections: Vec<UnroutedSummary>,
+    },
+    NetLengths {
+        total: usize,
+        nets: Vec<NetLength>,
+    },
     File {
         name: String,
         bytes: Vec<u8>,
@@ -292,6 +300,15 @@ pub enum SessionOp {
         limit: Option<usize>,
     },
     Metrics,
+    Unrouted {
+        limit: Option<usize>,
+        #[serde(default)]
+        diagnose: bool,
+    },
+    NetLengths {
+        net: Option<String>,
+        limit: Option<usize>,
+    },
     Export {
         format: ExportFormat,
     },
@@ -314,6 +331,9 @@ pub enum EditCommand {
     },
     DeleteItems {
         ids: Vec<i32>,
+    },
+    RipupNet {
+        net: String,
     },
     RouteSegment {
         from: [i32; 2],
@@ -411,6 +431,27 @@ pub struct AttemptSummary {
     pub item: i32,
     pub net: String,
     pub state: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UnroutedSummary {
+    pub net: String,
+    pub from_item: i32,
+    pub from: [f64; 2],
+    pub to_item: i32,
+    pub to: [f64; 2],
+    pub distance_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NetLength {
+    pub net: String,
+    pub length_mm: f64,
+    pub traces: usize,
+    pub vias: usize,
+    pub unrouted: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

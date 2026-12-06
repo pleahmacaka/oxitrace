@@ -11,10 +11,14 @@ use oxitrace_board::structure::FixedState;
 use oxitrace_geometry::{IntPoint, Point};
 use oxitrace_protocol::{
     AttemptSummary, BoardMetrics, BoardSummary, ComponentSummary, DiffCounts, EditCommand,
-    ExportFormat, ItemSummary, Response, RouteOptions, RouteStep, SessionId, SessionInfo,
-    SessionOp, ViolationSummary,
+    ExportFormat, ItemSummary, NetLength, Response, RouteOptions, RouteStep, SessionId,
+    SessionInfo, SessionOp, UnroutedSummary, ViolationSummary,
 };
-use oxitrace_router::net_incompletes::{incomplete_count, incomplete_counts, maximum_connections};
+use oxitrace_router::autoroute_attempt_result::{AutorouteAttemptResult, AutorouteAttemptState};
+use oxitrace_router::net_incompletes::{
+    AirLine, all_airlines, incomplete_count, incomplete_counts, maximum_connections,
+};
+use oxitrace_router::pipeline::design_blocks::blocked_airline_count;
 use oxitrace_router::pipeline::{ConnectionAttempt, ConnectionRouter, route_board_with};
 
 use crate::render::render_png;
@@ -192,6 +196,8 @@ impl Session {
             SessionOp::Metrics => Response::Metrics {
                 metrics: self.metrics(),
             },
+            SessionOp::Unrouted { limit, diagnose } => self.unrouted(limit, diagnose),
+            SessionOp::NetLengths { net, limit } => self.net_lengths(net.as_deref(), limit)?,
             SessionOp::Export { format } => self.export(format)?,
             SessionOp::Render { width, height } => Response::File {
                 name: "preview.png".to_string(),
@@ -440,6 +446,17 @@ impl Session {
                 width: width.unwrap_or(0),
             },
             EditCommand::DeleteItems { ids } => Command::DeleteItems { ids },
+            EditCommand::RipupNet { net } => {
+                let nets = self.net_numbers(&net)?;
+                let ids = self
+                    .board()
+                    .items()
+                    .filter(|i| i.is_routable() && nets.iter().any(|n| i.contains_net(*n)))
+                    .map(|i| i.id)
+                    .collect();
+
+                Command::DeleteItems { ids }
+            }
             EditCommand::RouteSegment { from, to, layer } => Command::RouteSegment {
                 from: IntPoint::new(from[0], from[1]),
                 to: IntPoint::new(to[0], to[1]),
@@ -598,6 +615,150 @@ impl Session {
         Ok(JobOutput {
             stop_reason: summary.stop_reason.map(|r| format!("{r:?}")),
             ses: Some(self.loaded.result()?),
+        })
+    }
+
+    fn net_name(&self, net: i32) -> String {
+        self.board()
+            .rules
+            .nets
+            .get(net)
+            .map_or_else(|| net.to_string(), |n| n.name.clone())
+    }
+
+    fn unrouted(&self, limit: Option<usize>, diagnose: bool) -> Response {
+        let board = self.board();
+        let airlines = all_airlines(board);
+        let mm = board_unit_to_um(board) / 1000.0;
+
+        Response::Unrouted {
+            total: airlines.len(),
+            connections: airlines
+                .iter()
+                .take(limit.unwrap_or(DEFAULT_LIMIT))
+                .map(|a| UnroutedSummary {
+                    net: self.net_name(a.net),
+                    from_item: a.from_item.id,
+                    from: [a.from_corner.x, a.from_corner.y],
+                    to_item: a.to_item.id,
+                    to: [a.to_corner.x, a.to_corner.y],
+                    distance_mm: a.from_corner.distance(a.to_corner) * mm,
+                    reason: diagnose.then(|| self.diagnose(a)),
+                })
+                .collect(),
+        }
+    }
+
+    fn diagnose(&self, airline: &AirLine) -> String {
+        let board = self.board();
+
+        if blocked_airline_count(board, std::slice::from_ref(airline)) > 0 {
+            return "pin_blocked: a pin of this connection has no free side".to_string();
+        }
+
+        if self.routes_on(board.deep_copy(), airline) {
+            return "routable: the router connects it on the current board".to_string();
+        }
+
+        let mut alone = board.deep_copy();
+        let others = board
+            .items()
+            .filter(|i| i.is_routable() && !i.contains_net(airline.net))
+            .map(|i| i.id)
+            .collect();
+
+        if (Command::DeleteItems { ids: others }).apply(&mut alone).is_err() {
+            return "unknown".to_string();
+        }
+
+        let result = self.route_alone(&mut alone, airline);
+
+        match result.as_ref().map(|r| r.state) {
+            Some(AutorouteAttemptState::Routed | AutorouteAttemptState::AlreadyConnected) => {
+                "congestion: routes only when the other nets are removed".to_string()
+            }
+            _ => match result.and_then(|r| r.failure_reason) {
+                Some(reason) => format!(
+                    "geometry: {}: {}",
+                    reason.failure_type.name(),
+                    reason.description
+                ),
+                None => "geometry: no path even with the other nets removed".to_string(),
+            },
+        }
+    }
+
+    fn routes_on(&self, mut board: BasicBoard, airline: &AirLine) -> bool {
+        matches!(
+            self.route_alone(&mut board, airline).map(|r| r.state),
+            Some(AutorouteAttemptState::Routed | AutorouteAttemptState::AlreadyConnected)
+        )
+    }
+
+    fn route_alone(
+        &self,
+        board: &mut BasicBoard,
+        airline: &AirLine,
+    ) -> Option<AutorouteAttemptResult> {
+        let item = board.item(airline.from_item.id).cloned()?;
+        let mut router = ConnectionRouter::new(board, self.loaded.settings.clone());
+        let mut ripped = ItemSet::new();
+        let mut attempt = ConnectionAttempt {
+            item: &item,
+            net_number: airline.net,
+            ripped_items: &mut ripped,
+            ripup_costs: None,
+            pass_no: 1,
+            nets_not_to_rip: &[],
+        };
+
+        Some(router.route(board, &mut attempt))
+    }
+
+    fn net_lengths(&self, net: Option<&str>, limit: Option<usize>) -> Result<Response, String> {
+        let board = self.board();
+        let wanted = net.map(|n| self.net_numbers(n)).transpose()?;
+        let open = incomplete_counts(board);
+        let mm = board_unit_to_um(board) / 1000.0;
+        let mut nets: BTreeMap<i32, (f64, usize, usize)> = BTreeMap::new();
+
+        for item in board.items() {
+            for &n in &item.net_numbers {
+                if wanted.as_ref().is_some_and(|w| !w.contains(&n)) {
+                    continue;
+                }
+
+                let entry = nets.entry(n).or_default();
+
+                match &item.kind {
+                    ItemKind::PolylineTrace(trace) => {
+                        entry.0 += trace.polyline.length_approx() * mm;
+                        entry.1 += 1;
+                    }
+                    ItemKind::Via(_) => entry.2 += 1,
+                    _ => {}
+                }
+            }
+        }
+
+        let mut lengths: Vec<NetLength> = nets
+            .into_iter()
+            .map(|(n, (length_mm, traces, vias))| NetLength {
+                net: self.net_name(n),
+                length_mm,
+                traces,
+                vias,
+                unrouted: open.get(&n).copied().unwrap_or(0),
+            })
+            .collect();
+        lengths.sort_by(|a, b| b.length_mm.total_cmp(&a.length_mm));
+
+        Ok(Response::NetLengths {
+            total: lengths.len(),
+            nets: lengths
+                .into_iter()
+                .take(limit.unwrap_or(DEFAULT_LIMIT))
+                .collect(),
         })
     }
 

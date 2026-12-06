@@ -144,6 +144,56 @@ pub enum Format {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct UnroutedParams {
+    pub session: Option<SessionId>,
+    #[schemars(description = "Maximum connections listed, default 50")]
+    pub limit: Option<usize>,
+    #[schemars(
+        description = "Classify why each listed connection is open: pin_blocked, congestion (routes once the other nets are removed) or geometry (no path even then). Slower: routes each listed connection on a copy of the board"
+    )]
+    pub diagnose: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct LengthParams {
+    pub session: Option<SessionId>,
+    #[schemars(description = "Only this net")]
+    pub net: Option<String>,
+    #[schemars(description = "Maximum nets listed, longest first, default 50")]
+    pub limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct TraceParams {
+    pub session: Option<SessionId>,
+    pub net: String,
+    #[schemars(description = "Corner points [x, y] in board units, at least two")]
+    pub points: Vec<[i32; 2]>,
+    #[schemars(description = "Layer index, 0 is the top layer")]
+    pub layer: i32,
+    #[schemars(description = "Trace width in board units; defaults to the net class width")]
+    pub width: Option<i32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ViaParams {
+    pub session: Option<SessionId>,
+    pub x: i32,
+    pub y: i32,
+    #[schemars(description = "First layer index of the via")]
+    pub from_layer: i32,
+    #[schemars(description = "Last layer index of the via")]
+    pub to_layer: i32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct DeleteParams {
+    pub session: Option<SessionId>,
+    #[schemars(description = "Item ids from board_query")]
+    pub ids: Vec<i32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct RenderParams {
     pub session: Option<SessionId>,
     #[schemars(description = "Image width in pixels, default 800")]
@@ -191,6 +241,12 @@ fn payload(response: Response) -> ToolResult {
             text(&serde_json::json!({ "total": total, "violations": violations }))
         }
         Response::Metrics { metrics } => text(&metrics),
+        Response::Unrouted { total, connections } => {
+            text(&serde_json::json!({ "total": total, "connections": connections }))
+        }
+        Response::NetLengths { total, nets } => {
+            text(&serde_json::json!({ "total": total, "nets": nets }))
+        }
         Response::Submitted { job } => text(&serde_json::json!({ "job": job })),
         Response::Job { job } => text(&job),
         other => failure(format!("unexpected daemon response {other:?}")),
@@ -374,6 +430,77 @@ impl OxtServer {
     )]
     async fn metrics(&self, Parameters(p): Parameters<SessionParams>) -> ToolResult {
         self.session_tool(p.session, SessionOp::Metrics).await
+    }
+
+    #[tool(
+        description = "List the open connections (airlines): net, the two items and their points, and the distance in mm. With diagnose, the reason each one is open."
+    )]
+    async fn unrouted_list(&self, Parameters(p): Parameters<UnroutedParams>) -> ToolResult {
+        let op = SessionOp::Unrouted {
+            limit: p.limit,
+            diagnose: p.diagnose.unwrap_or(false),
+        };
+
+        self.session_tool(p.session, op).await
+    }
+
+    #[tool(
+        description = "Routed length in mm, trace and via counts and open connections per net, longest first."
+    )]
+    async fn net_lengths(&self, Parameters(p): Parameters<LengthParams>) -> ToolResult {
+        let op = SessionOp::NetLengths {
+            net: p.net,
+            limit: p.limit,
+        };
+
+        self.session_tool(p.session, op).await
+    }
+
+    #[tool(
+        description = "Add a trace of a net through the given points on one layer. Rejected when it would cause clearance violations. Undoable."
+    )]
+    async fn trace_add(&self, Parameters(p): Parameters<TraceParams>) -> ToolResult {
+        let command = EditCommand::AddTrace {
+            net: p.net,
+            points: p.points,
+            layer: p.layer,
+            width: p.width,
+        };
+
+        self.session_tool(p.session, SessionOp::Edit { command })
+            .await
+    }
+
+    #[tool(
+        description = "Add a via on existing copper (a pin or a trace end) at a point, from that copper's layer to another layer; the via takes the copper's net. Undoable."
+    )]
+    async fn via_add(&self, Parameters(p): Parameters<ViaParams>) -> ToolResult {
+        let command = EditCommand::InsertVia {
+            at: [p.x, p.y],
+            from_layer: p.from_layer,
+            to_layer: p.to_layer,
+        };
+
+        self.session_tool(p.session, SessionOp::Edit { command })
+            .await
+    }
+
+    #[tool(
+        description = "Delete traces and vias by id (rip-up). Pins and fixed items stay. Undoable."
+    )]
+    async fn items_delete(&self, Parameters(p): Parameters<DeleteParams>) -> ToolResult {
+        let command = EditCommand::DeleteItems { ids: p.ids };
+
+        self.session_tool(p.session, SessionOp::Edit { command })
+            .await
+    }
+
+    #[tool(description = "Delete all unfixed traces and vias of one net (rip-up). Undoable.")]
+    async fn net_ripup(&self, Parameters(p): Parameters<NetParams>) -> ToolResult {
+        let command = EditCommand::RipupNet { net: p.net };
+
+        self.session_tool(p.session, SessionOp::Edit { command })
+            .await
     }
 
     #[tool(description = "Undo the last edit, routing call or autoroute job on the session board.")]
