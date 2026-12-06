@@ -533,7 +533,7 @@ pub fn route_board_with(
     let stop = Arc::new(AtomicBool::new(false));
     let racers = race_variants(settings, board)
         .into_iter()
-        .map(|(variant, forward)| {
+        .map(|(variant, forward, name)| {
             let control = RaceControl {
                 parent: Arc::clone(&job),
                 stop: Arc::clone(&stop),
@@ -543,7 +543,10 @@ pub fn route_board_with(
 
             let remove = !variant.fanout_enabled;
 
-            BatchAutorouter::new(board, variant, remove, budget)
+            let mut racer = BatchAutorouter::new(board, variant, remove, budget);
+            racer.strategy_name = Some(name);
+
+            racer
         })
         .collect::<Vec<_>>();
     let exit_stub_items = exit_stubs::apply(settings, board);
@@ -575,6 +578,10 @@ pub fn route_board_with(
 
     if settings.enabled && settings.max_passes > 0 {
         remove_dangling_copper(board);
+    }
+
+    if settings.max_bend_angle > 0.0 && settings.max_bend_angle <= 45.0 {
+        crate::chamfer::chamfer_right_angles(board);
     }
 
     job.checkpoint(board, RoutePhase::Done, router.passes);
@@ -609,7 +616,10 @@ impl JobControl for RaceControl {
     }
 }
 
-fn race_variants(settings: &RouterSettings, board: &BasicBoard) -> Vec<(RouterSettings, bool)> {
+fn race_variants(
+    settings: &RouterSettings,
+    board: &BasicBoard,
+) -> Vec<(RouterSettings, bool, String)> {
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
 
     if settings.deterministic || settings.autoroute_max_threads != 0 || threads < 2 {
@@ -623,7 +633,7 @@ fn race_variants(settings: &RouterSettings, board: &BasicBoard) -> Vec<(RouterSe
             let mut variant = settings.clone();
             variant.autoroute_max_threads = n;
 
-            (variant, i == 0)
+            (variant, i == 0, format!("default-{n}-threads"))
         })
         .collect::<Vec<_>>();
     let fanout_runs = settings.fanout_enabled && !smd_pins(board).is_empty();
@@ -634,7 +644,7 @@ fn race_variants(settings: &RouterSettings, board: &BasicBoard) -> Vec<(RouterSe
             let mut variant = settings.clone();
             strategy.apply(&mut variant);
             variant.autoroute_max_threads = 1;
-            variants.push((variant, false));
+            variants.push((variant, false, strategy.name.to_string()));
         }
     }
 
@@ -642,7 +652,7 @@ fn race_variants(settings: &RouterSettings, board: &BasicBoard) -> Vec<(RouterSe
         let mut variant = settings.clone();
         variant.autoroute_max_threads = 1;
         variant.shuffle_seed = seed as u64;
-        variants.push((variant, false));
+        variants.push((variant, false, format!("shuffle-{seed}")));
     }
 
     variants

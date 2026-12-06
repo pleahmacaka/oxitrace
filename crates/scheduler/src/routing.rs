@@ -294,6 +294,7 @@ pub fn apply_settings(
             "vias_allowed" => settings.vias_allowed = parse(key, value)?,
             "automatic_neckdown" => settings.automatic_neckdown = parse(key, value)?,
             "neck_width_um" => settings.neck_width_um = parse(key, value)?,
+            "max_bend_angle" => settings.max_bend_angle = parse(key, value)?,
             "min_trace_width_um" => {
                 let um: f64 = parse(key, value)?;
                 let half = (um / board_unit_to_um(board) / 2.0).ceil() as i32;

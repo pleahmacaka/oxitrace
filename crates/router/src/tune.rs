@@ -234,7 +234,7 @@ fn longest_segment(item: &Item) -> Option<(usize, f64)> {
         .max_by(|a, b| a.1.total_cmp(&b.1))
 }
 
-fn step(from: FloatPoint, to: FloatPoint) -> Option<(i32, i32)> {
+pub(crate) fn step(from: FloatPoint, to: FloatPoint) -> Option<(i32, i32)> {
     let dx = to.x - from.x;
     let dy = to.y - from.y;
     let sign = |v: f64| if v.abs() < 0.5 { 0 } else { v.signum() as i32 };
@@ -298,7 +298,7 @@ fn meander(board: &mut BasicBoard, trace_item: &Item, missing_mm: f64) -> f64 {
             new_corners.extend(shape.points());
             new_corners.extend(corners[segment + 1..].iter().map(|c| rounded(*c)));
 
-            if replace_if_clear(board, trace_item, &new_corners) {
+            if replace_if_clear(board, trace_item, &new_corners).is_some() {
                 return 2.0 * amplitude_mm * (bumps - 1) as f64 + 2.0 * last_mm;
             }
         }
@@ -356,13 +356,17 @@ impl Bumps {
     }
 }
 
-fn replace_if_clear(board: &mut BasicBoard, original: &Item, corners: &[IntPoint]) -> bool {
+pub(crate) fn replace_if_clear(
+    board: &mut BasicBoard,
+    original: &Item,
+    corners: &[IntPoint],
+) -> Option<Arc<Item>> {
     let ItemKind::PolylineTrace(trace) = &original.kind else {
-        return false;
+        return None;
     };
     let points: Vec<Point> = corners.iter().map(|c| Point::Int(*c)).collect();
     let Ok(polyline) = Polyline::from_corners(&points) else {
-        return false;
+        return None;
     };
     let margin = (PROBE_MARGIN_UM / board_unit_to_um(board)).ceil() as i32;
     let insert = |board: &mut BasicBoard, polyline: Polyline, half_width: i32| {
@@ -386,20 +390,20 @@ fn replace_if_clear(board: &mut BasicBoard, original: &Item, corners: &[IntPoint
     };
 
     if !clear {
-        return false;
+        return None;
     }
 
     board.remove_item(original.id);
 
-    if insert(board, polyline, trace.half_width).is_some() {
-        return true;
+    let replaced = insert(board, polyline, trace.half_width);
+
+    if replaced.is_none() {
+        insert(board, trace.polyline.clone(), trace.half_width);
     }
 
-    insert(board, trace.polyline.clone(), trace.half_width);
-
-    false
+    replaced
 }
 
-fn rounded(point: FloatPoint) -> IntPoint {
+pub(crate) fn rounded(point: FloatPoint) -> IntPoint {
     IntPoint::new(point.x.round() as i32, point.y.round() as i32)
 }

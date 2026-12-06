@@ -1,5 +1,6 @@
 pub mod autoroute_attempt_result;
 pub mod board_statistics;
+pub mod chamfer;
 pub mod connectable;
 pub mod drill;
 pub mod expansion;

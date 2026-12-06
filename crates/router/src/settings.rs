@@ -149,6 +149,7 @@ pub struct RouterSettings {
     pub min_passes: i32,
     pub shuffle_seed: u64,
     pub multi_start: usize,
+    pub max_bend_angle: f64,
 }
 
 impl Default for RouterSettings {
@@ -214,6 +215,7 @@ impl Default for RouterSettings {
             min_passes: 0,
             shuffle_seed: 0,
             multi_start: 4,
+            max_bend_angle: 0.0,
         }
     }
 }
