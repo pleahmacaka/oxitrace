@@ -150,6 +150,7 @@ pub struct RouterSettings {
     pub shuffle_seed: u64,
     pub multi_start: usize,
     pub max_bend_angle: f64,
+    pub no_neckdown_classes: Vec<String>,
 }
 
 impl Default for RouterSettings {
@@ -216,6 +217,7 @@ impl Default for RouterSettings {
             shuffle_seed: 0,
             multi_start: 4,
             max_bend_angle: 0.0,
+            no_neckdown_classes: Vec::new(),
         }
     }
 }
@@ -484,6 +486,18 @@ impl RouterSettings {
 
     pub fn uses_direct_pin_routing(&self) -> bool {
         self.fanout_strategy.eq_ignore_ascii_case("direct_first")
+    }
+
+    pub fn neckdown_allowed(&self, board: &BasicBoard, net: i32) -> bool {
+        let Some(net) = board.rules.nets.get(net) else {
+            return true;
+        };
+        let class = board.rules.net_classes.get(net.net_class());
+
+        !self
+            .no_neckdown_classes
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case(class.name()))
     }
 
     pub fn neck_width_um(&self) -> f64 {

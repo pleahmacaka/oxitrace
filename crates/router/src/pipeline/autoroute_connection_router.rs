@@ -402,6 +402,10 @@ impl ConnectionRouter {
         endpoints: Endpoints,
         planned: bool,
     ) -> Option<AutorouteAttemptResult> {
+        if !self.settings.neckdown_allowed(board, attempt.net_number) {
+            return None;
+        }
+
         let neck_half_width = AutorouteControl::neck_half_width(board, &self.settings);
         let narrower_somewhere = (0..original.layer_count)
             .any(|i| original.layer_active[i] && original.trace_half_width[i] > neck_half_width);

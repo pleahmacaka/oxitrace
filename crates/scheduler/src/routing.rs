@@ -295,6 +295,7 @@ pub fn apply_settings(
             "automatic_neckdown" => settings.automatic_neckdown = parse(key, value)?,
             "neck_width_um" => settings.neck_width_um = parse(key, value)?,
             "max_bend_angle" => settings.max_bend_angle = parse(key, value)?,
+            "no_neckdown_classes" => settings.no_neckdown_classes = class_names(board, value)?,
             "min_trace_width_um" => {
                 let um: f64 = parse(key, value)?;
                 let half = (um / board_unit_to_um(board) / 2.0).ceil() as i32;
@@ -363,6 +364,18 @@ fn ignore_net_classes(board: &mut BasicBoard, list: &str) -> Result<(), String> 
     }
 
     Ok(())
+}
+
+fn class_names(board: &mut BasicBoard, list: &str) -> Result<Vec<String>, String> {
+    list.split(',')
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(|c| {
+            let id = find_net_class(board, c).ok_or_else(|| format!("unknown net class {c}"))?;
+
+            Ok(board.rules.net_classes.get(id).name().to_string())
+        })
+        .collect()
 }
 
 fn find_net_class(board: &mut BasicBoard, name: &str) -> Option<usize> {

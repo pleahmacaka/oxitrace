@@ -123,7 +123,8 @@ impl AutorouteControl {
             .collect();
         let mut control = AutorouteControl {
             vias_allowed: settings.vias_allowed,
-            with_neckdown: settings.automatic_neckdown,
+            with_neckdown: settings.automatic_neckdown
+                && settings.neckdown_allowed(board, net_number),
             settings,
             trace_costs,
             bend_costs,

@@ -130,6 +130,16 @@ fn route_on_layer(
         );
     }
 
+    if neck && !settings.neckdown_allowed(board, net) {
+        return AutorouteAttemptResult::failed(
+            "Neck-down is disabled for this net class.",
+            FailureReason::new(
+                FailureType::TraceWidthTooWide,
+                "Neck-down is disabled for this net class.",
+            ),
+        );
+    }
+
     if neck {
         let neck_half_width = AutorouteControl::neck_half_width(board, settings);
 

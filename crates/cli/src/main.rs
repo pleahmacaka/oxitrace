@@ -337,6 +337,9 @@ fn freerouting_flags(args: impl Iterator<Item = String>) -> Vec<String> {
             "-mt" => result.push("--router.optimizer.max_threads".to_string()),
             "-inc" => result.extend(setting("autorouter.ignore_net_classes", args.next())),
             "--multi-start" => result.extend(setting("multi_start", args.next())),
+            "--no-neckdown-classes" => {
+                result.extend(setting("no_neckdown_classes", args.next()));
+            }
             _ if a.starts_with("--multi-start=") => {
                 result.extend(setting(
                     "multi_start",
