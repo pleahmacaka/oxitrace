@@ -15,10 +15,15 @@ use std::sync::Arc;
 use oxitrace_analytics::{AnalyticsSink, JsonlSink, NullSink, default_data_dir};
 use oxitrace_daemon::{Client, Endpoint, serve_with_analytics};
 use oxitrace_geometry::Point;
-use oxitrace_protocol::{JobId, JobInfo, JobState, Request, Response, RouteOptions, SessionId};
+use oxitrace_board::drc::all_clearance_violations;
+use oxitrace_protocol::{
+    JobId, JobInfo, JobState, Request, Response, RouteOptions, SessionId, ViolationSummary,
+};
 use oxitrace_router::net_incompletes::{incomplete_count, maximum_connections};
 use oxitrace_router::pipeline::{JobControl, RoutePhase, RoutingSummary, StopReason};
-use oxitrace_scheduler::{LoadedBoard, SchedulerConfig, SessionWriter, has_json_extension};
+use oxitrace_scheduler::{
+    LoadedBoard, SchedulerConfig, SessionWriter, has_json_extension, unrouted_connections,
+};
 use oxitrace_viewer::Target;
 
 #[global_allocator]
@@ -41,6 +46,15 @@ struct Cli {
 
     #[arg(long = "max-time", value_name = "SECONDS")]
     max_time: Option<f64>,
+
+    #[arg(long = "initial-session", value_name = "SES|JSON")]
+    initial_session: Option<PathBuf>,
+
+    #[arg(long, value_name = "JSON")]
+    report: Option<PathBuf>,
+
+    #[arg(long, requires = "report")]
+    diagnose: bool,
 
     #[arg(long = "router.result_json", value_name = "JSON")]
     result_json: Option<PathBuf>,
@@ -339,6 +353,13 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
         rules.as_deref(),
         &cli.route.options(),
     )?;
+    if let Some(path) = &cli.initial_session {
+        let session = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        loaded
+            .import_session(&session)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+
     let (events, received) = mpsc::channel();
 
     if cli.trace_events.is_some() {
@@ -375,18 +396,32 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
     let result = progress.writer.write(&loaded.board)?;
     std::fs::write(output, result).map_err(|e| format!("{}: {e}", output.display()))?;
 
-    match &cli.result_json {
-        Some(path) => write_result(path, &loaded.board, &summary, seconds),
-        None => Ok(()),
+    if let Some(path) = &cli.result_json {
+        write_json(path, &result_value(&loaded.board, &summary, seconds))?;
     }
+
+    if let Some(path) = &cli.report {
+        let mut report = result_value(&loaded.board, &summary, seconds);
+        let (total, connections) =
+            unrouted_connections(&loaded.board, &loaded.settings, usize::MAX, cli.diagnose);
+        let violations: Vec<ViolationSummary> = all_clearance_violations(&loaded.board)
+            .iter()
+            .map(|v| ViolationSummary {
+                items: [v.first_item.id, v.second_item.id],
+                layer: v.layer,
+                expected_clearance: v.expected_clearance,
+                actual_clearance: v.actual_clearance,
+            })
+            .collect();
+        report["unrouted"] = serde_json::json!({ "total": total, "connections": connections });
+        report["violations"] = serde_json::json!(violations);
+        write_json(path, &report)?;
+    }
+
+    Ok(())
 }
 
-fn write_result(
-    path: &Path,
-    board: &BasicBoard,
-    summary: &RoutingSummary,
-    seconds: f64,
-) -> Result<(), String> {
+fn result_value(board: &BasicBoard, summary: &RoutingSummary, seconds: f64) -> serde_json::Value {
     let final_state = match summary.stop_reason {
         Some(StopReason::TimedOut) => "TIMED_OUT",
         Some(StopReason::Cancelled) => "CANCELLED",
@@ -415,7 +450,11 @@ fn write_result(
             "items_optimized": optimizer.items_optimized,
         });
     }
-    let text = serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?;
+    result
+}
+
+fn write_json(path: &Path, value: &serde_json::Value) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
 
     std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }

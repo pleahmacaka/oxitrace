@@ -3,7 +3,7 @@ use std::sync::Arc;
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_io::{
     AutorouteSettings, BoardReadResult, ParserInfo, kicad, read_board, read_rules,
-    read_rules_router_settings, write_ses,
+    read_rules_router_settings, replace_routes_with_session, write_ses,
 };
 use oxitrace_protocol::RouteOptions;
 use oxitrace_router::pipeline::{JobControl, RoutingSummary, route_board_with};
@@ -88,6 +88,14 @@ impl LoadedBoard {
 
     pub fn route(&mut self, control: Option<Arc<dyn JobControl>>) -> RoutingSummary {
         route_board_with(&mut self.board, &self.settings, control)
+    }
+
+    pub fn import_session(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if self.kicad_input {
+            kicad::import_session(bytes, &mut self.board)
+        } else {
+            replace_routes_with_session(&mut self.board, bytes)
+        }
     }
 
     pub fn design_name(&self) -> &str {

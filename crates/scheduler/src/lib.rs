@@ -1,3 +1,4 @@
+mod diagnosis;
 mod render;
 mod routing;
 mod session;
@@ -17,6 +18,7 @@ use oxitrace_protocol::{Event, EventKind, JobId, JobInfo, JobState, Phase, Route
 use oxitrace_router::net_incompletes::incomplete_count;
 use oxitrace_router::pipeline::{JobControl, RoutePhase};
 
+pub use diagnosis::unrouted_connections;
 pub use routing::{
     LoadedBoard, SessionWriter, apply_route_options, apply_settings, has_json_extension,
 };
