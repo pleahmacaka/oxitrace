@@ -76,24 +76,69 @@ fn run(mut command: Command, dsn: &Path, ses: &Path, log: &Path) -> Result<Side>
     })
 }
 
-pub fn bench(args: &[String]) -> Result<()> {
-    let [flag, fastroute, rest @ ..] = args else {
-        return Err("usage: bench --fastroute PATH [FILTER]".into());
-    };
+const USAGE: &str = "usage: bench [--fastroute PATH] [--topola PATH] [FILTER]";
 
-    if flag != "--fastroute" {
-        return Err("usage: bench --fastroute PATH [FILTER]".into());
+fn competitor(tool: &str, path: &str, dsn: &Path, ses: &Path) -> Command {
+    let mut command = Command::new(path);
+
+    if tool == "fr" {
+        command
+            .arg("-de")
+            .arg(dsn)
+            .arg("-do")
+            .arg(ses)
+            .arg(format!("--max-time={MAX_SECONDS}"));
+    } else {
+        command
+            .arg(dsn)
+            .arg("-o")
+            .arg(ses)
+            .arg("--multilayer")
+            .arg("--skip-nets=")
+            .arg(format!("--wall-timeout={MAX_SECONDS}"));
     }
 
-    let filter = rest.first().map_or("", String::as_str);
+    command
+}
+
+fn columns(tool: &str) -> String {
+    ["s", "mb", "open", "vias", "mm", "drc"]
+        .map(|c| format!("{tool}_{c}"))
+        .join("\t")
+}
+
+pub fn bench(args: &[String]) -> Result<()> {
+    let mut tools: Vec<(&str, &str)> = Vec::new();
+    let mut filter = "";
+    let mut rest = args.iter();
+
+    while let Some(arg) = rest.next() {
+        let tool = match arg.as_str() {
+            "--fastroute" => "fr",
+            "--topola" => "topola",
+            other => {
+                filter = other;
+                continue;
+            }
+        };
+        let path = rest.next().ok_or(USAGE)?;
+
+        tools.push((tool, path));
+    }
+
+    if tools.is_empty() {
+        return Err(USAGE.into());
+    }
+
     let root = workspace_root()?;
     let oxt = build_oxt(&root)?;
     let fixtures = root.join("vendor/freerouting/scripts/benchmark/fixtures");
     let out = root.join("target/bench");
-    let mut lines = vec![
-        "board\toxt_s\toxt_mb\toxt_open\toxt_vias\toxt_mm\toxt_drc\tfr_s\tfr_mb\tfr_open\tfr_vias\tfr_mm\tfr_drc"
-            .to_string(),
-    ];
+    let header = ["board".to_string(), columns("oxt")]
+        .into_iter()
+        .chain(tools.iter().map(|(tool, _)| columns(tool)))
+        .collect::<Vec<_>>();
+    let mut lines = vec![header.join("\t")];
 
     for board in BOARDS.iter().filter(|b| b.contains(filter)) {
         let dsn = fixtures.join(format!("{board}.dsn"));
@@ -110,18 +155,19 @@ pub fn bench(args: &[String]) -> Result<()> {
             .arg("-do")
             .arg(path("oxt.ses"))
             .arg(format!("--router.job_timeout=00:{}:00", MAX_SECONDS / 60));
-        let ours = run(ours, &dsn, &path("oxt.ses"), &path("oxt.log"))?;
+        let mut cells = vec![
+            name.to_string(),
+            run(ours, &dsn, &path("oxt.ses"), &path("oxt.log"))?.cells(),
+        ];
 
-        let mut theirs = Command::new(fastroute);
-        theirs
-            .arg("-de")
-            .arg(&dsn)
-            .arg("-do")
-            .arg(path("fr.ses"))
-            .arg(format!("--max-time={MAX_SECONDS}"));
-        let theirs = run(theirs, &dsn, &path("fr.ses"), &path("fr.log"))?;
+        for (tool, bin) in &tools {
+            let ses = path(&format!("{tool}.ses"));
+            let log = path(&format!("{tool}.log"));
 
-        let line = format!("{name}\t{}\t{}", ours.cells(), theirs.cells());
+            cells.push(run(competitor(tool, bin, &dsn, &ses), &dsn, &ses, &log)?.cells());
+        }
+
+        let line = cells.join("\t");
         println!("{line}");
         lines.push(line);
     }

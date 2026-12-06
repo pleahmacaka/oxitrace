@@ -18,6 +18,8 @@ pub struct RouteOptions {
     pub deterministic: bool,
     #[serde(default)]
     pub optimizer_threads: Option<usize>,
+    #[serde(default)]
+    pub autoroute_threads: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -54,6 +54,14 @@ pub struct BoardStatistics {
 
 impl BoardStatistics {
     pub fn new(board: &BasicBoard, bounds: Bounds) -> BoardStatistics {
+        BoardStatistics {
+            incomplete_count: incomplete_count(board),
+            violation_count: all_clearance_violations(board).len() as i32,
+            ..BoardStatistics::without_checks(board, bounds)
+        }
+    }
+
+    pub fn without_checks(board: &BasicBoard, bounds: Bounds) -> BoardStatistics {
         let to_mm = board_unit_to_mm(board);
         let traces = board.traces();
         let trace_length = java_double_sum(traces.iter().map(|t| trace_length(t))) as f32;
@@ -70,8 +78,8 @@ impl BoardStatistics {
             trace_length_mm: (f64::from(trace_length) * to_mm) as f32,
             total_weighted_length: total_weighted_length_mm(board),
             bend_count,
-            incomplete_count: incomplete_count(board),
-            violation_count: all_clearance_violations(board).len() as i32,
+            incomplete_count: 0,
+            violation_count: 0,
             difficulty: (pins * signal_layers).max(1) as f32,
             bounds,
         }

@@ -1,6 +1,5 @@
 // ported from: board/facade/BasicBoard.java
 
-use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -10,7 +9,7 @@ use oxitrace_geometry::{
 };
 
 use crate::actions::ItemIdGenerator;
-use crate::datastructures::UndoableObjects;
+use crate::datastructures::{SharedCache, UndoableObjects};
 use crate::drc::ClearanceBaseline;
 use crate::facade::AutorouteHook;
 use crate::items::{
@@ -53,9 +52,9 @@ pub struct BasicBoard {
     max_trace_half_width: i32,
     min_trace_half_width: i32,
     pub clearance_baseline: Option<Arc<ClearanceBaseline>>,
-    fracture_cache: RefCell<HashMap<i32, (u64, Arc<PlaneFractureResult>)>>,
-    normal_contact_cache: RefCell<(u64, HashMap<i32, Arc<ItemSet>>)>,
-    pub net_incomplete_cache: RefCell<NetIncompleteCache>,
+    fracture_cache: SharedCache<HashMap<i32, (u64, Arc<PlaneFractureResult>)>>,
+    normal_contact_cache: SharedCache<(u64, HashMap<i32, Arc<ItemSet>>)>,
+    pub net_incomplete_cache: SharedCache<NetIncompleteCache>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,9 +96,9 @@ impl BasicBoard {
             max_trace_half_width: 1000,
             min_trace_half_width: 10000,
             clearance_baseline: None,
-            fracture_cache: RefCell::new(HashMap::new()),
-            normal_contact_cache: RefCell::new((u64::MAX, HashMap::new())),
-            net_incomplete_cache: RefCell::new(HashMap::new()),
+            fracture_cache: SharedCache::new(HashMap::new()),
+            normal_contact_cache: SharedCache::new((u64::MAX, HashMap::new())),
+            net_incomplete_cache: SharedCache::new(HashMap::new()),
         };
         board.insert_outline(outline_shapes, outline_clearance_class);
 
@@ -352,8 +351,8 @@ impl BasicBoard {
         copy.shove_failing_layer = -1;
         copy.autoroute_hook = None;
         copy.normalize_suppressed_net_nos.clear();
-        copy.normal_contact_cache = RefCell::new((u64::MAX, HashMap::new()));
-        copy.net_incomplete_cache = RefCell::new(HashMap::new());
+        copy.normal_contact_cache = SharedCache::new((u64::MAX, HashMap::new()));
+        copy.net_incomplete_cache = SharedCache::new(HashMap::new());
         // the original rebuilds the search tree from the item list on every copy; query order follows it
         copy.search_tree_manager = SearchTreeManager::default();
         copy.insert_all_into_tree(0);
@@ -364,8 +363,8 @@ impl BasicBoard {
     pub fn snapshot_without_search_trees(&self) -> BasicBoard {
         let mut copy = self.clone();
         copy.search_tree_manager = SearchTreeManager::default();
-        copy.normal_contact_cache = RefCell::new((u64::MAX, HashMap::new()));
-        copy.net_incomplete_cache = RefCell::new(HashMap::new());
+        copy.normal_contact_cache = SharedCache::new((u64::MAX, HashMap::new()));
+        copy.net_incomplete_cache = SharedCache::new(HashMap::new());
 
         copy
     }
@@ -1036,7 +1035,7 @@ impl BasicBoard {
         let version = self.item_list.content_version();
 
         {
-            let mut cache = self.normal_contact_cache.borrow_mut();
+            let mut cache = self.normal_contact_cache.lock();
 
             if cache.0 != version {
                 *cache = (version, HashMap::new());
@@ -1049,7 +1048,7 @@ impl BasicBoard {
 
         let contacts = Arc::new(item.normal_contacts(self));
         self.normal_contact_cache
-            .borrow_mut()
+            .lock()
             .1
             .insert(item.id, Arc::clone(&contacts));
 
@@ -1059,7 +1058,7 @@ impl BasicBoard {
     pub fn fracture_result(&self, area: &Item) -> Arc<PlaneFractureResult> {
         let version = self.item_list.content_version();
 
-        if let Some((cached_version, result)) = self.fracture_cache.borrow().get(&area.id)
+        if let Some((cached_version, result)) = self.fracture_cache.lock().get(&area.id)
             && *cached_version == version
         {
             return Arc::clone(result);
@@ -1068,7 +1067,7 @@ impl BasicBoard {
         let contacts = area.conduction_area_normal_contacts(self);
         let result = Arc::new(evaluate_fracture(self, area, &contacts));
         self.fracture_cache
-            .borrow_mut()
+            .lock()
             .insert(area.id, (version, Arc::clone(&result)));
 
         result

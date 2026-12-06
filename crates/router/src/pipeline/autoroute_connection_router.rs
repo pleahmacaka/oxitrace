@@ -146,6 +146,23 @@ pub(crate) fn time_budget(max_milliseconds: i32, deterministic: bool) -> Box<dyn
 }
 
 impl ConnectionRouter {
+    pub(crate) fn for_worker(&self) -> ConnectionRouter {
+        ConnectionRouter {
+            settings: self.settings.clone(),
+            trace_costs: self.trace_costs.clone(),
+            start_ripup_costs: self.start_ripup_costs,
+            trace_pull_tight_accuracy: self.trace_pull_tight_accuracy,
+            remove_unconnected_vias: self.remove_unconnected_vias,
+            retain_autoroute_database: false,
+            start_necked: self.start_necked,
+            necked_route_nets: self.necked_route_nets.clone(),
+            air_line: None,
+            database: AutorouteDatabase::default(),
+            job: self.job.clone(),
+            aimed_at_plane_only: false,
+        }
+    }
+
     pub fn new(board: &BasicBoard, settings: RouterSettings) -> ConnectionRouter {
         let start_necked = settings.start_necked;
         let mut necked_route_nets = BTreeSet::new();

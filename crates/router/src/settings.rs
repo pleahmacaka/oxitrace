@@ -143,6 +143,7 @@ pub struct RouterSettings {
     pub automatic_neckdown: bool,
     pub job_timeout_seconds: u64,
     pub deterministic: bool,
+    pub autoroute_max_threads: usize,
     pub fallback_strategies: String,
     pub residual_repair_max_open: i32,
 }
@@ -202,6 +203,7 @@ impl Default for RouterSettings {
             automatic_neckdown: true,
             job_timeout_seconds: 30 * 60,
             deterministic: false,
+            autoroute_max_threads: 0,
             fallback_strategies:
                 "direct-first,fanout-retry,short-escape,open-escape,no-fanout,continue-auto-neck"
                     .to_string(),

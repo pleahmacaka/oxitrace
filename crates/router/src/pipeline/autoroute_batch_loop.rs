@@ -73,7 +73,7 @@ impl BatchAutorouter {
             }
 
             history.add(board);
-            continue_autorouting = self.run_single_thread(board, current_pass);
+            continue_autorouting = self.run_pass(board, current_pass);
             self.passes = current_pass;
             let (mut score_after, mut incomplete_after) = board_score(board);
             let stop_requested = self.is_stop_requested();

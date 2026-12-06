@@ -173,6 +173,10 @@ pub fn apply_route_options(settings: &mut RouterSettings, options: &RouteOptions
     if let Some(threads) = options.optimizer_threads {
         settings.optimizer.max_threads = threads;
     }
+
+    if let Some(threads) = options.autoroute_threads {
+        settings.autoroute_max_threads = threads;
+    }
 }
 
 fn apply_dsn_settings(settings: &mut RouterSettings, dsn: &AutorouteSettings) {

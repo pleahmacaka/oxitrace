@@ -240,7 +240,7 @@ impl BatchAutorouter {
         self.pass_state = Default::default();
     }
 
-    pub fn run_single_thread(&mut self, board: &mut BasicBoard, pass_no: i32) -> bool {
+    pub(crate) fn pass_items(&mut self, board: &BasicBoard, pass_no: i32) -> Vec<Arc<Item>> {
         let mut items = self.autoroute_items(board);
         items.retain(|i| {
             !(self.failure_counts.get(&i.id).is_some_and(|&c| c > 0)
@@ -248,9 +248,7 @@ impl BatchAutorouter {
         });
 
         if items.is_empty() {
-            self.connection_router.air_line = None;
-
-            return false;
+            return items;
         }
 
         if pass_no > 1 {
@@ -263,6 +261,115 @@ impl BatchAutorouter {
             && let Some(order) = self.ball_escape_order(board)
         {
             order.move_to_front(&mut items);
+        }
+
+        items
+    }
+
+    pub(crate) fn record_attempt(
+        &mut self,
+        board: &mut BasicBoard,
+        item: &Arc<Item>,
+        net: i32,
+        state: AutorouteAttemptState,
+        ripped: &[Arc<Item>],
+        pass_no: i32,
+    ) -> Vec<Arc<Item>> {
+        if !ripped.is_empty() {
+            let ripped_nets: BTreeSet<i32> = ripped
+                .iter()
+                .flat_map(|i| i.net_numbers.iter().copied())
+                .collect();
+            self.ripup_memory
+                .record_ripup_of_nets(net, &ripped_nets, pass_no);
+        }
+
+        board
+            .communication
+            .observers
+            .notify(|| BoardEvent::Attempt {
+                item: item.id,
+                net,
+                state: state.name().to_string(),
+                max_id: board.id_generator.max_generated_id(),
+            });
+
+        match state {
+            AutorouteAttemptState::Routed
+            | AutorouteAttemptState::AlreadyConnected
+            | AutorouteAttemptState::NoUnconnectedNets
+            | AutorouteAttemptState::ConnectedToPlane => Vec::new(),
+            _ => {
+                let failure_count = self.failure_counts.entry(item.id).or_insert(0);
+                *failure_count += 1;
+
+                if *failure_count < 2 || design_blocked(board, item, net) {
+                    return Vec::new();
+                }
+
+                let traces_to_rip = failed_net_rip_items(board, item, net);
+
+                if traces_to_rip.is_empty() {
+                    return Vec::new();
+                }
+
+                board.remove_items(&traces_to_rip);
+
+                traces_to_rip.into_values().collect()
+            }
+        }
+    }
+
+    pub(crate) fn finish_pass(
+        &mut self,
+        board: &mut BasicBoard,
+        kept_away_nets_attempted: &BTreeSet<i32>,
+        pass_no: i32,
+    ) {
+        let option = if self.connection_router.remove_unconnected_vias {
+            StopConnectionOption::None
+        } else {
+            StopConnectionOption::FanoutVia
+        };
+        self.remove_tails(board, option);
+
+        let counts = incomplete_counts(board);
+        let mut incomplete_count: i32 = counts.values().sum();
+        let current_incomplete_nets: BTreeSet<i32> = counts.into_keys().collect();
+
+        if !self.is_stop_requested()
+            && self.resolve_kept_away_outcomes(
+                board,
+                kept_away_nets_attempted,
+                &current_incomplete_nets,
+                pass_no,
+            )
+        {
+            incomplete_count = crate::net_incompletes::incomplete_count(board);
+        }
+
+        let state = &mut self.pass_state;
+
+        if state.previous_incomplete_count >= 0
+            && incomplete_count >= state.previous_incomplete_count
+        {
+            state.stagnation_count += 1;
+        } else {
+            state.stagnation_count = 0;
+        }
+
+        state.previous_incomplete_count = incomplete_count;
+        state.previous_incomplete_nets = current_incomplete_nets;
+        self.connection_router.air_line = None;
+    }
+
+    pub fn run_single_thread(&mut self, board: &mut BasicBoard, pass_no: i32) -> bool {
+        let items = self.pass_items(board, pass_no);
+
+        if items.is_empty() {
+            self.connection_router.air_line = None;
+
+            return false;
         }
 
         let net_candidate_bounds = padded_net_bounds(board, &items);
@@ -318,89 +425,20 @@ impl BatchAutorouter {
                     kept_away_nets_attempted.insert(net);
                 }
 
-                if !ripped.is_empty() {
-                    let ripped_nets: BTreeSet<i32> = ripped
-                        .iter()
-                        .flat_map(|i| i.net_numbers.iter().copied())
-                        .collect();
-                    self.ripup_memory
-                        .record_ripup_of_nets(net, &ripped_nets, pass_no);
-                }
-
-                board
-                    .communication
-                    .observers
-                    .notify(|| BoardEvent::Attempt {
-                        item: item.id,
-                        net,
-                        state: result.state.name().to_string(),
-                        max_id: board.id_generator.max_generated_id(),
-                    });
+                let removed = self.record_attempt(board, item, net, result.state, &ripped, pass_no);
+                invalidate_zero_ripup_pairs(board, &mut zero_ripup_failed_pairs, &removed);
 
                 match result.state {
                     AutorouteAttemptState::Routed => routed += 1,
                     AutorouteAttemptState::AlreadyConnected
                     | AutorouteAttemptState::NoUnconnectedNets
                     | AutorouteAttemptState::ConnectedToPlane => {}
-                    _ => {
-                        let failure_count = self.failure_counts.entry(item.id).or_insert(0);
-                        *failure_count += 1;
-
-                        if *failure_count >= 2 && !design_blocked(board, item, net) {
-                            let traces_to_rip = failed_net_rip_items(board, item, net);
-
-                            if !traces_to_rip.is_empty() {
-                                board.remove_items(&traces_to_rip);
-                                let removed: Vec<Arc<Item>> = traces_to_rip.into_values().collect();
-                                invalidate_zero_ripup_pairs(
-                                    board,
-                                    &mut zero_ripup_failed_pairs,
-                                    &removed,
-                                );
-                            }
-                        }
-
-                        not_routed += 1;
-                    }
+                    _ => not_routed += 1,
                 }
             }
         }
 
-        let option = if self.connection_router.remove_unconnected_vias {
-            StopConnectionOption::None
-        } else {
-            StopConnectionOption::FanoutVia
-        };
-        self.remove_tails(board, option);
-
-        let counts = incomplete_counts(board);
-        let mut incomplete_count: i32 = counts.values().sum();
-        let current_incomplete_nets: BTreeSet<i32> = counts.into_keys().collect();
-
-        if !self.is_stop_requested()
-            && self.resolve_kept_away_outcomes(
-                board,
-                &kept_away_nets_attempted,
-                &current_incomplete_nets,
-                pass_no,
-            )
-        {
-            incomplete_count = crate::net_incompletes::incomplete_count(board);
-        }
-
-        let state = &mut self.pass_state;
-
-        if state.previous_incomplete_count >= 0
-            && incomplete_count >= state.previous_incomplete_count
-        {
-            state.stagnation_count += 1;
-        } else {
-            state.stagnation_count = 0;
-        }
-
-        state.previous_incomplete_count = incomplete_count;
-        state.previous_incomplete_nets = current_incomplete_nets;
-        self.connection_router.air_line = None;
+        self.finish_pass(board, &kept_away_nets_attempted, pass_no);
 
         routed > 0 || not_routed > 0
     }

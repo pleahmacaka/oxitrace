@@ -5,6 +5,7 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind, ItemSet, StopConnectionOption, insert_into};
@@ -25,8 +26,13 @@ pub struct OptimizerSummary {
     pub skipped_by_preflight: bool,
 }
 
+const GREEDY_MIN_TIME: Duration = Duration::from_secs(2);
+const GREEDY_MAX_TIME: Duration = Duration::from_secs(60);
+const GREEDY_MAX_REJECTIONS: i32 = 10;
+
 struct PassTally {
     winner: Option<ItemRouteResult>,
+    improved: Vec<ItemRouteResult>,
     consecutive_failures: i32,
     max_consecutive_failures: i32,
     consumed: i32,
@@ -37,6 +43,7 @@ impl PassTally {
     fn new(max_consecutive_failures: i32) -> PassTally {
         PassTally {
             winner: None,
+            improved: Vec::new(),
             consecutive_failures: 0,
             max_consecutive_failures,
             consumed: 0,
@@ -49,6 +56,7 @@ impl PassTally {
 
         if result.improved() {
             self.consecutive_failures = 0;
+            self.improved.push(result.clone());
 
             if self.winner.as_ref().is_none_or(|w| result.improved_over(w)) {
                 self.winner = Some(result);
@@ -71,6 +79,7 @@ pub struct BatchOptimizer<'a> {
     use_increased_ripup_costs: bool,
     min_cumulative_trace_length: f64,
     total_items_optimized: i32,
+    deadline: Option<Instant>,
 }
 
 impl<'a> BatchOptimizer<'a> {
@@ -82,7 +91,14 @@ impl<'a> BatchOptimizer<'a> {
             use_increased_ripup_costs: false,
             min_cumulative_trace_length: 0.0,
             total_items_optimized: 0,
+            deadline: None,
         }
+    }
+
+    pub fn with_deadline(mut self, deadline: Option<Instant>) -> Self {
+        self.deadline = deadline;
+
+        self
     }
 
     fn statistics(&self, board: &BasicBoard) -> BoardStatistics {
@@ -90,7 +106,7 @@ impl<'a> BatchOptimizer<'a> {
     }
 
     fn is_stop_requested(&self) -> bool {
-        self.job.is_timed_out()
+        self.job.is_timed_out() || self.deadline.is_some_and(|d| Instant::now() >= d)
     }
 
     pub fn run_batch_loop(&mut self, board: &mut BasicBoard) -> OptimizerSummary {
@@ -201,7 +217,7 @@ impl<'a> BatchOptimizer<'a> {
     }
 
     fn slide_steps(&self, board: &mut BasicBoard) {
-        if self.settings.optimizer.step_slide_enabled && !self.is_stop_requested() {
+        if self.settings.optimizer.step_slide_enabled && !self.job.is_timed_out() {
             slide_steps(board, self.settings.trace_pull_tight_accuracy);
         }
     }
@@ -231,6 +247,7 @@ impl<'a> BatchOptimizer<'a> {
         pass_no: i32,
         with_preferred_directions: bool,
     ) {
+        let pass_started = Instant::now();
         let optimizer = &self.settings.optimizer;
         self.min_cumulative_trace_length = f64::from(self.statistics(board).total_weighted_length);
         let mut candidates = sorted_route_items(board);
@@ -307,12 +324,74 @@ impl<'a> BatchOptimizer<'a> {
             true,
         );
 
-        if let Some(replay_board) = replay_board
-            && replay.compare_to(&winner) == 0
-            && replay.improvement_percentage() == winner.improvement_percentage()
-            && replay.improved()
-        {
-            *board = replay_board;
+        let Some(replay_board) = replay_board.filter(|_| {
+            replay.compare_to(&winner) == 0
+                && replay.improvement_percentage() == winner.improvement_percentage()
+                && replay.improved()
+        }) else {
+            return;
+        };
+        *board = replay_board;
+
+        if !self.settings.deterministic {
+            let budget = pass_started
+                .elapsed()
+                .clamp(GREEDY_MIN_TIME, GREEDY_MAX_TIME);
+            self.greedy_phase(
+                board,
+                tally.improved,
+                &winner,
+                with_preferred_directions,
+                budget,
+            );
+        }
+    }
+
+    fn greedy_phase(
+        &mut self,
+        board: &mut BasicBoard,
+        mut improved: Vec<ItemRouteResult>,
+        winner: &ItemRouteResult,
+        with_preferred_directions: bool,
+        budget: Duration,
+    ) {
+        improved.retain(|r| r.item_id() != winner.item_id());
+        improved.sort_by(|a, b| a.compare_to(b).cmp(&0));
+        let started = Instant::now();
+        let mut rejected_in_row = 0;
+
+        for candidate in improved {
+            if rejected_in_row >= GREEDY_MAX_REJECTIONS
+                || started.elapsed() > budget
+                || self.is_stop_requested()
+            {
+                break;
+            }
+
+            if board.item(candidate.item_id()).is_none() {
+                continue;
+            }
+
+            let metrics = OptimizerMetrics::of(board);
+            self.min_cumulative_trace_length = f64::from(metrics.total_weighted_length);
+            let (result, next) = self.candidate(
+                board,
+                candidate.item_id(),
+                with_preferred_directions,
+                &metrics,
+                true,
+            );
+
+            let rank =
+                |b: &BasicBoard| BoardStatistics::without_checks(b, self.bounds).optimizer_rank();
+
+            match next {
+                Some(next) if result.improved() && rank(&next) > rank(board) => {
+                    *board = next;
+                    rejected_in_row = 0;
+                }
+                _ => rejected_in_row += 1,
+            }
         }
     }
 

@@ -11,6 +11,7 @@ pub mod dangling_copper;
 pub mod design_blocks;
 pub mod direct_pin_routing;
 pub mod exit_stubs;
+pub mod parallel_pass;
 pub mod ripup_memory;
 pub mod routing_pipeline;
 

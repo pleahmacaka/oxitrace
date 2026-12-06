@@ -103,7 +103,7 @@ pub fn incomplete_counts(board: &BasicBoard) -> BTreeMap<i32, i32> {
 }
 
 fn cached_net_incomplete_count(board: &BasicBoard, net: i32, items: &[Arc<Item>]) -> i32 {
-    if let Some((cached_items, count)) = board.net_incomplete_cache.borrow().get(&net)
+    if let Some((cached_items, count)) = board.net_incomplete_cache.lock().get(&net)
         && cached_items.len() == items.len()
         && cached_items
             .iter()
@@ -116,7 +116,7 @@ fn cached_net_incomplete_count(board: &BasicBoard, net: i32, items: &[Arc<Item>]
     let count = net_incomplete_count(board, net, items);
     board
         .net_incomplete_cache
-        .borrow_mut()
+        .lock()
         .insert(net, (items.to_vec(), count));
 
     count

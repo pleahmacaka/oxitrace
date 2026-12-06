@@ -82,6 +82,7 @@ async fn submit(
             job_timeout_seconds: query.timeout_seconds,
             deterministic: query.deterministic.unwrap_or(false),
             optimizer_threads: None,
+            autoroute_threads: None,
         },
     };
 

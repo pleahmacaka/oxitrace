@@ -2,7 +2,11 @@
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::{Arc, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use oxitrace_board::drc::{ClearanceBaseline, ClearanceViolation, all_clearance_violations};
 use oxitrace_board::facade::BasicBoard;
@@ -16,7 +20,7 @@ use super::batch_optimizer::{BatchOptimizer, OptimizerSummary};
 use super::dangling_copper::remove_dangling_copper;
 use super::design_blocks::blocked_airline_count;
 use super::exit_stubs;
-use crate::net_incompletes::all_airlines;
+use crate::net_incompletes::{all_airlines, incomplete_count};
 use crate::settings::RouterSettings;
 
 const AUTO_NECK_WIDTH_UM: f64 = 150.0;
@@ -402,6 +406,8 @@ impl FallbackRunner<'_> {
     }
 }
 
+const MIN_OPTIMIZER_TIME: Duration = Duration::from_secs(5);
+
 #[derive(Clone, Debug)]
 pub struct RoutingSummary {
     pub stop_reason: Option<StopReason>,
@@ -419,6 +425,7 @@ pub fn route_board_with(
     settings: &RouterSettings,
     control: Option<Arc<dyn JobControl>>,
 ) -> RoutingSummary {
+    let started = Instant::now();
     board.deterministic_limits = settings.deterministic;
 
     if board.clearance_baseline.is_none() {
@@ -438,22 +445,26 @@ pub fn route_board_with(
         remove_unconnected_vias,
         Arc::clone(&job),
     );
+    let stop = Arc::new(AtomicBool::new(false));
+    let racers = race_variants(settings)
+        .into_iter()
+        .map(|(variant, forward)| {
+            let control = RaceControl {
+                parent: Arc::clone(&job),
+                stop: Arc::clone(&stop),
+                forward,
+            };
+            let budget = Arc::new(JobBudget::new(&variant, Some(Arc::new(control))));
+
+            BatchAutorouter::new(board, variant, remove_unconnected_vias, budget)
+        })
+        .collect::<Vec<_>>();
     let exit_stub_items = exit_stubs::apply(settings, board);
 
-    if router_enabled && !job.is_timed_out() {
-        let strategies = parse_strategies(&settings.fallback_strategies);
-        let input = (!strategies.is_empty()).then(|| board.clone());
-        router.run_batch_loop(board);
-
-        if let Some(input) = input {
-            let mut runner = FallbackRunner {
-                settings,
-                job: Arc::clone(&job),
-                next_id: 0,
-                pass_loop_starts: HashSet::new(),
-            };
-            router = runner.run(board, router, &strategies, &input);
-        }
+    if router_enabled && !job.is_timed_out() && racers.len() > 1 {
+        router = race(board, racers, &stop);
+    } else if router_enabled && !job.is_timed_out() {
+        router = autoroute(board, router);
     } else if settings.fanout_enabled && !job.is_timed_out() {
         router.settings.max_passes = 0;
         router.run_batch_loop(board);
@@ -462,8 +473,14 @@ pub fn route_board_with(
 
     router.connection_router.database.finish_autoroute(board);
 
-    let optimizer = (settings.optimizer_enabled && !job.is_timed_out())
-        .then(|| BatchOptimizer::new(board, settings, Arc::clone(&job)).run_batch_loop(board));
+    let optimizer = (settings.optimizer_enabled && !job.is_timed_out()).then(|| {
+        let deadline = (!settings.deterministic)
+            .then(|| Instant::now() + started.elapsed().max(MIN_OPTIMIZER_TIME));
+
+        BatchOptimizer::new(board, settings, Arc::clone(&job))
+            .with_deadline(deadline)
+            .run_batch_loop(board)
+    });
 
     if !exit_stub_items.is_empty() {
         exit_stubs::release(board, &exit_stub_items);
@@ -485,4 +502,104 @@ pub fn route_board_with(
         passes: router.passes,
         optimizer,
     }
+}
+
+struct RaceControl {
+    parent: Arc<JobBudget>,
+    stop: Arc<AtomicBool>,
+    forward: bool,
+}
+
+impl JobControl for RaceControl {
+    fn cancel_requested(&self) -> bool {
+        self.stop.load(AtomicOrdering::Relaxed) || self.parent.is_cancelled()
+    }
+
+    fn checkpoint(&self, board: &BasicBoard, phase: RoutePhase, pass: i32) {
+        if self.forward {
+            self.parent.checkpoint(board, phase, pass);
+        }
+    }
+}
+
+fn race_variants(settings: &RouterSettings) -> Vec<(RouterSettings, bool)> {
+    let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+
+    if settings.deterministic || settings.autoroute_max_threads != 0 || threads < 2 {
+        return Vec::new();
+    }
+
+    [1, threads]
+        .into_iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let mut variant = settings.clone();
+            variant.autoroute_max_threads = n;
+
+            (variant, i == 0)
+        })
+        .collect()
+}
+
+fn autoroute(board: &mut BasicBoard, mut router: BatchAutorouter) -> BatchAutorouter {
+    let settings = router.settings.clone();
+    let strategies = parse_strategies(&settings.fallback_strategies);
+    let input = (!strategies.is_empty()).then(|| board.clone());
+    router.run_batch_loop(board);
+
+    if let Some(input) = input {
+        let mut runner = FallbackRunner {
+            settings: &settings,
+            job: Arc::clone(&router.job),
+            next_id: 0,
+            pass_loop_starts: HashSet::new(),
+        };
+        router = runner.run(board, router, &strategies, &input);
+    }
+
+    router
+}
+
+fn race(
+    board: &mut BasicBoard,
+    racers: Vec<BatchAutorouter>,
+    stop: &AtomicBool,
+) -> BatchAutorouter {
+    let winner = OnceLock::new();
+    let mut finished = thread::scope(|scope| {
+        let handles = racers
+            .into_iter()
+            .enumerate()
+            .map(|(i, racer)| {
+                let mut copy = board.clone();
+                let winner = &winner;
+
+                scope.spawn(move || {
+                    let racer = autoroute(&mut copy, racer);
+                    let open = incomplete_count(&copy);
+
+                    if open == 0 && winner.set(i).is_ok() {
+                        stop.store(true, AtomicOrdering::Relaxed);
+                    }
+
+                    (open, copy, racer)
+                })
+            })
+            .collect::<Vec<_>>();
+
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect::<Vec<_>>()
+    });
+
+    let pick = winner.get().copied().unwrap_or_else(|| {
+        (0..finished.len())
+            .min_by_key(|&i| finished[i].0)
+            .unwrap_or_default()
+    });
+    let (_, copy, racer) = finished.swap_remove(pick);
+    *board = copy;
+
+    racer
 }
