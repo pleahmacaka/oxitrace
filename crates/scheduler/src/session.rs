@@ -12,8 +12,9 @@ use oxitrace_geometry::{IntPoint, Point};
 use oxitrace_protocol::{
     AttemptSummary, BoardMetrics, BoardSummary, ComponentSummary, DiffCounts, EditCommand,
     ExportFormat, ItemSummary, NetLength, Response, RouteOptions, RouteStep, SessionId,
-    SessionInfo, SessionOp, ViolationSummary,
+    SessionInfo, SessionOp, TuneGroupSpec, TunedNet, ViolationSummary,
 };
+use oxitrace_router::tune::{TuneGroup, tune};
 use oxitrace_router::net_incompletes::{incomplete_count, incomplete_counts, maximum_connections};
 use oxitrace_router::pipeline::{ConnectionAttempt, ConnectionRouter, route_board_with};
 
@@ -195,6 +196,10 @@ impl Session {
             },
             SessionOp::Unrouted { limit, diagnose } => self.unrouted(limit, diagnose),
             SessionOp::NetLengths { net, limit } => self.net_lengths(net.as_deref(), limit)?,
+            SessionOp::Tune {
+                groups,
+                layer_heights_mm,
+            } => self.tune(groups, &layer_heights_mm),
             SessionOp::Export { format } => self.export(format)?,
             SessionOp::Render { width, height } => Response::File {
                 name: "preview.png".to_string(),
@@ -624,6 +629,35 @@ impl Session {
         );
 
         Response::Unrouted { total, connections }
+    }
+
+    fn tune(&mut self, groups: Vec<TuneGroupSpec>, layer_heights_mm: &[f64]) -> Response {
+        let before = ItemSnapshot::of(self.board());
+        self.checkpoint();
+        let groups: Vec<TuneGroup> = groups
+            .into_iter()
+            .map(|g| TuneGroup {
+                name: g.name,
+                tolerance_mm: g.tolerance_mm.unwrap_or(0.5).abs(),
+                target_mm: g.target_mm,
+                patterns: g.nets,
+            })
+            .collect();
+        let results = tune(&mut self.loaded.board, &groups, layer_heights_mm)
+            .into_iter()
+            .map(|r| TunedNet {
+                group: r.group,
+                net: r.net,
+                target_mm: r.target_mm,
+                before_mm: r.before_mm,
+                after_mm: r.after_mm,
+            })
+            .collect();
+
+        Response::Tuned {
+            results,
+            diff: self.changed_since(&before),
+        }
     }
 
     fn net_lengths(&self, net: Option<&str>, limit: Option<usize>) -> Result<Response, String> {

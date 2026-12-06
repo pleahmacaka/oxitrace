@@ -140,6 +140,10 @@ pub enum Response {
         total: usize,
         nets: Vec<NetLength>,
     },
+    Tuned {
+        results: Vec<TunedNet>,
+        diff: DiffCounts,
+    },
     File {
         name: String,
         bytes: Vec<u8>,
@@ -309,6 +313,11 @@ pub enum SessionOp {
         net: Option<String>,
         limit: Option<usize>,
     },
+    Tune {
+        groups: Vec<TuneGroupSpec>,
+        #[serde(default)]
+        layer_heights_mm: Vec<f64>,
+    },
     Export {
         format: ExportFormat,
     },
@@ -443,6 +452,25 @@ pub struct UnroutedSummary {
     pub distance_mm: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TuneGroupSpec {
+    pub name: String,
+    pub nets: Vec<String>,
+    #[serde(default)]
+    pub tolerance_mm: Option<f64>,
+    #[serde(default)]
+    pub target_mm: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TunedNet {
+    pub group: String,
+    pub net: String,
+    pub target_mm: f64,
+    pub before_mm: f64,
+    pub after_mm: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -376,8 +376,6 @@ fn replace_if_clear(board: &mut BasicBoard, original: &Item, corners: &[IntPoint
         )
     };
 
-    board.remove_item(original.id);
-
     let clear = match insert(board, polyline.clone(), trace.half_width + margin) {
         Some(probe) => {
             let clear = probe.clearance_violations(board).is_empty();
@@ -387,7 +385,13 @@ fn replace_if_clear(board: &mut BasicBoard, original: &Item, corners: &[IntPoint
         None => false,
     };
 
-    if clear && insert(board, polyline, trace.half_width).is_some() {
+    if !clear {
+        return false;
+    }
+
+    board.remove_item(original.id);
+
+    if insert(board, polyline, trace.half_width).is_some() {
         return true;
     }
 

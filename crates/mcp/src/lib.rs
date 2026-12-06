@@ -8,6 +8,7 @@ use base64::engine::general_purpose::STANDARD;
 use oxitrace_daemon::{Client, Endpoint};
 use oxitrace_protocol::{
     EditCommand, ExportFormat, JobId, Request, Response, RouteOptions, SessionId, SessionOp,
+    TuneGroupSpec,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
@@ -164,6 +165,27 @@ pub struct LengthParams {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct TuneGroupParams {
+    pub name: String,
+    pub nets: Vec<String>,
+    pub tolerance_mm: Option<f64>,
+    pub target_mm: Option<f64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct TuneParams {
+    pub session: Option<SessionId>,
+    #[schemars(
+        description = "Groups of nets to match: name, nets (names, * matches any text), tolerance_mm (default 0.5), target_mm (default: the longest net of the group)"
+    )]
+    pub groups: Vec<TuneGroupParams>,
+    #[schemars(
+        description = "Height of each copper layer from the top in mm, so via lengths count as in KiCad"
+    )]
+    pub layer_heights_mm: Option<Vec<f64>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct TraceParams {
     pub session: Option<SessionId>,
     pub net: String,
@@ -246,6 +268,9 @@ fn payload(response: Response) -> ToolResult {
         }
         Response::NetLengths { total, nets } => {
             text(&serde_json::json!({ "total": total, "nets": nets }))
+        }
+        Response::Tuned { results, diff } => {
+            text(&serde_json::json!({ "results": results, "diff": diff }))
         }
         Response::Submitted { job } => text(&serde_json::json!({ "job": job })),
         Response::Job { job } => text(&job),
@@ -451,6 +476,27 @@ impl OxtServer {
         let op = SessionOp::NetLengths {
             net: p.net,
             limit: p.limit,
+        };
+
+        self.session_tool(p.session, op).await
+    }
+
+    #[tool(
+        description = "Length matching: add serpentine meanders to the shorter nets of each group until they reach the target length. Each meander is kept only when it has no clearance violation. Undoable."
+    )]
+    async fn length_tune(&self, Parameters(p): Parameters<TuneParams>) -> ToolResult {
+        let op = SessionOp::Tune {
+            groups: p
+                .groups
+                .into_iter()
+                .map(|g| TuneGroupSpec {
+                    name: g.name,
+                    nets: g.nets,
+                    tolerance_mm: g.tolerance_mm,
+                    target_mm: g.target_mm,
+                })
+                .collect(),
+            layer_heights_mm: p.layer_heights_mm.unwrap_or_default(),
         };
 
         self.session_tool(p.session, op).await
