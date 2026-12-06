@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use oxitrace_board::drc::board_unit_to_um;
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_io::{
     AutorouteSettings, BoardReadResult, ParserInfo, kicad, read_board, read_rules,
@@ -292,6 +293,12 @@ pub fn apply_settings(
             "vias_allowed" => settings.vias_allowed = parse(key, value)?,
             "automatic_neckdown" => settings.automatic_neckdown = parse(key, value)?,
             "neck_width_um" => settings.neck_width_um = parse(key, value)?,
+            "min_trace_width_um" => {
+                let um: f64 = parse(key, value)?;
+                let half = (um / board_unit_to_um(board) / 2.0).ceil() as i32;
+                let current = board.rules.min_allowed_trace_half_width();
+                board.rules.set_min_allowed_trace_half_width(current.max(half));
+            }
             "copper_to_edge_clearance_um" => {
                 settings.copper_to_edge_clearance_um = Some(parse(key, value)?);
             }

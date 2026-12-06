@@ -15,3 +15,4 @@ pub mod post_load;
 pub mod searchtree;
 pub mod settings;
 pub mod step_slider;
+pub mod tune;

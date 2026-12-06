@@ -21,6 +21,7 @@ use oxitrace_protocol::{
 };
 use oxitrace_router::net_incompletes::{incomplete_count, maximum_connections};
 use oxitrace_router::pipeline::{JobControl, RoutePhase, RoutingSummary, StopReason};
+use oxitrace_router::tune::{parse_layer_heights, parse_tune_file, tune};
 use oxitrace_scheduler::{
     LoadedBoard, SchedulerConfig, SessionWriter, has_json_extension, unrouted_connections,
 };
@@ -55,6 +56,12 @@ struct Cli {
 
     #[arg(long, requires = "report")]
     diagnose: bool,
+
+    #[arg(long, value_name = "FILE")]
+    tune: Option<PathBuf>,
+
+    #[arg(long = "layer-heights", value_name = "MM,..")]
+    layer_heights: Option<String>,
 
     #[arg(long = "router.result_json", value_name = "JSON")]
     result_json: Option<PathBuf>,
@@ -382,6 +389,10 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
         incomplete_count(&loaded.board),
         summary.strategy.as_deref().unwrap_or("default"),
     );
+    let tuned = match &cli.tune {
+        Some(path) => tune_lengths(&mut loaded.board, path, cli.layer_heights.as_deref())?,
+        None => Vec::new(),
+    };
     loaded.board.communication.observers = BoardObservers::default();
 
     if let Some(path) = &cli.trace_events {
@@ -415,6 +426,7 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
             .collect();
         report["unrouted"] = serde_json::json!({ "total": total, "connections": connections });
         report["violations"] = serde_json::json!(violations);
+        report["tune"] = serde_json::json!(tuned);
         write_json(path, &report)?;
     }
 
@@ -941,4 +953,52 @@ fn interrupt_flag() -> Arc<AtomicBool> {
     }
 
     flag
+}
+
+fn tune_lengths(
+    board: &mut BasicBoard,
+    path: &Path,
+    layer_heights: Option<&str>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let groups = parse_tune_file(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let heights = layer_heights
+        .map(parse_layer_heights)
+        .transpose()?
+        .unwrap_or_default();
+    let results = tune(board, &groups, &heights);
+
+    Ok(results
+        .iter()
+        .map(|r| {
+            let tolerance = groups
+                .iter()
+                .find(|g| g.name == r.group)
+                .map_or(0.0, |g| g.tolerance_mm);
+            let missing = r.missing_mm(tolerance);
+
+            eprintln!(
+                "tune {}: {} {:.2} -> {:.2} mm of {:.2}{}",
+                r.group,
+                r.net,
+                r.before_mm,
+                r.after_mm,
+                r.target_mm,
+                if missing > 0.0 {
+                    format!(", {missing:.2} mm short (no room)")
+                } else {
+                    String::new()
+                },
+            );
+
+            serde_json::json!({
+                "group": r.group,
+                "net": r.net,
+                "target_mm": r.target_mm,
+                "before_mm": r.before_mm,
+                "after_mm": r.after_mm,
+                "missing_mm": missing,
+            })
+        })
+        .collect())
 }
