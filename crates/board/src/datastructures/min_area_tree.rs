@@ -34,6 +34,16 @@ pub fn regular_intersects(a: &RegularTileShape, b: &RegularTileShape) -> bool {
     }
 }
 
+pub const DRILL_MASK: u64 = 1 << 63;
+
+pub fn layer_mask(layer: i32) -> u64 {
+    if (0..63).contains(&layer) {
+        1 << layer
+    } else {
+        u64::MAX
+    }
+}
+
 fn regular_area(shape: &RegularTileShape) -> f64 {
     shape.tile().area()
 }
@@ -47,7 +57,7 @@ impl<T: Copy + Ord> MinAreaTree<T> {
 
     pub fn insert_object(&mut self, object: T, shapes: &[TileShape]) -> Vec<Option<TreeNodeId>> {
         (0..shapes.len())
-            .map(|i| self.insert_shape(object, i, &shapes[i]))
+            .map(|i| self.insert_shape(object, i, &shapes[i], u64::MAX))
             .collect()
     }
 
@@ -56,10 +66,12 @@ impl<T: Copy + Ord> MinAreaTree<T> {
         object: T,
         index: usize,
         shape: &TileShape,
+        mask: u64,
     ) -> Option<TreeNodeId> {
         let bounding_shape = shape.bounding_shape(self.bounding_directions)?;
         let leaf = self.alloc(TreeNode {
             bounding_shape,
+            mask,
             parent: None,
             kind: TreeNodeKind::Leaf {
                 object,
@@ -85,6 +97,15 @@ impl<T: Copy + Ord> MinAreaTree<T> {
     }
 
     pub fn collect_overlaps(&self, shape: &RegularTileShape, result: &mut Vec<TreeNodeId>) {
+        self.collect_overlaps_masked(shape, u64::MAX, result);
+    }
+
+    pub fn collect_overlaps_masked(
+        &self,
+        shape: &RegularTileShape,
+        mask: u64,
+        result: &mut Vec<TreeNodeId>,
+    ) {
         let Some(root) = self.root else {
             return;
         };
@@ -94,7 +115,7 @@ impl<T: Copy + Ord> MinAreaTree<T> {
         while let Some(current) = stack.pop() {
             let node = self.node(current);
 
-            if regular_intersects(&node.bounding_shape, shape) {
+            if node.mask & mask != 0 && regular_intersects(&node.bounding_shape, shape) {
                 match node.kind {
                     TreeNodeKind::Leaf { .. } => result.push(current),
                     TreeNodeKind::Inner {
@@ -124,8 +145,10 @@ impl<T: Copy + Ord> MinAreaTree<T> {
             .bounding_shape
             .union(&self.node(leaf_to_replace).bounding_shape);
         let current_parent = self.node(leaf_to_replace).parent;
+        let new_mask = self.node(leaf).mask | self.node(leaf_to_replace).mask;
         let new_node = self.alloc(TreeNode {
             bounding_shape: new_bounds,
+            mask: new_mask,
             parent: current_parent,
             kind: TreeNodeKind::Inner {
                 first_child: leaf_to_replace,
@@ -161,11 +184,13 @@ impl<T: Copy + Ord> MinAreaTree<T> {
 
     fn position_locate(&mut self, start: TreeNodeId, leaf_to_insert: TreeNodeId) -> TreeNodeId {
         let leaf_shape = self.node(leaf_to_insert).bounding_shape;
+        let leaf_mask = self.node(leaf_to_insert).mask;
         let mut current = start;
 
         while let Some((first, second)) = self.children(current) {
             let union = leaf_shape.union(&self.node(current).bounding_shape);
             self.node_mut(current).bounding_shape = union;
+            self.node_mut(current).mask |= leaf_mask;
 
             let first_shape = self.node(first).bounding_shape;
             let first_increase =
@@ -228,19 +253,30 @@ impl<T: Copy + Ord> MinAreaTree<T> {
         self.release(leaf);
 
         let mut to_recalculate = grand_parent;
+        let mut bounds_settled = false;
 
         while let Some(id) = to_recalculate {
             let (first, second) = self.children(id).expect("inner node");
-            let new_bounds = self
-                .node(second)
-                .bounding_shape
-                .union(&self.node(first).bounding_shape);
+            let new_mask = self.node(first).mask | self.node(second).mask;
+            let mask_settled = new_mask == self.node(id).mask;
 
-            if new_bounds.contains(&self.node(id).bounding_shape) {
+            if !bounds_settled {
+                let new_bounds = self
+                    .node(second)
+                    .bounding_shape
+                    .union(&self.node(first).bounding_shape);
+                bounds_settled = new_bounds.contains(&self.node(id).bounding_shape);
+
+                if !bounds_settled {
+                    self.node_mut(id).bounding_shape = new_bounds;
+                }
+            }
+
+            if bounds_settled && mask_settled {
                 break;
             }
 
-            self.node_mut(id).bounding_shape = new_bounds;
+            self.node_mut(id).mask = new_mask;
             to_recalculate = self.node(id).parent;
         }
     }

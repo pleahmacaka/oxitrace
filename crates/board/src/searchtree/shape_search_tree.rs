@@ -10,7 +10,7 @@ use oxitrace_geometry::{
 };
 
 use super::exact_copper::ExactCopper;
-use crate::datastructures::min_area_tree::regular_intersects;
+use crate::datastructures::min_area_tree::{layer_mask, regular_intersects};
 use crate::datastructures::{MinAreaTree, TreeNodeId, TreeNodeKind};
 use crate::facade::BasicBoard;
 use crate::items::{Item, ItemKind, ItemSet, insert_into};
@@ -175,7 +175,7 @@ impl ShapeSearchTree {
         self.entries.get(&id)?.shapes.get(index)?.as_ref()
     }
 
-    pub(crate) fn insert(&mut self, id: i32, shapes: Vec<Option<TileShape>>) {
+    pub(crate) fn insert(&mut self, id: i32, shapes: Vec<Option<TileShape>>, masks: &[u64]) {
         let leaves = if shapes.is_empty() {
             None
         } else {
@@ -185,7 +185,11 @@ impl ShapeSearchTree {
                     .enumerate()
                     .map(|(i, s)| {
                         s.as_ref()
-                            .and_then(|s| self.tree.insert_shape(TreeObject::item(id), i, s))
+                            .and_then(|s| {
+                            let mask = masks.get(i).copied().unwrap_or(u64::MAX);
+
+                            self.tree.insert_shape(TreeObject::item(id), i, s, mask)
+                        })
                     })
                     .collect(),
             )
@@ -212,10 +216,11 @@ impl ShapeSearchTree {
                 .leaves
                 .take()
                 .unwrap_or_else(|| vec![None; entries.shapes.len()]);
+            let mask = self.leaves_mask(&leaves[shape_index..=shape_index]);
             self.remove_leaf(leaves[shape_index]);
             leaves[shape_index] =
                 self.tree
-                    .insert_shape(TreeObject::item(id), shape_index, &new_shape);
+                    .insert_shape(TreeObject::item(id), shape_index, &new_shape, mask);
             entries.shapes[shape_index] = Some(new_shape);
             entries.leaves = Some(leaves);
         }
@@ -228,7 +233,9 @@ impl ShapeSearchTree {
     }
 
     pub fn insert_room(&mut self, id: i32, shape: TileShape, layer: i32) {
-        let leaf = self.tree.insert_shape(TreeObject::room(id), 0, &shape);
+        let leaf = self
+            .tree
+            .insert_shape(TreeObject::room(id), 0, &shape, layer_mask(layer));
         self.rooms.insert(id, RoomEntry { shape, layer, leaf });
     }
 
@@ -266,10 +273,21 @@ impl ShapeSearchTree {
         id: i32,
         index: usize,
         shapes: &[Option<TileShape>],
+        mask: u64,
     ) -> Option<TreeNodeId> {
         let shape = shapes.get(index)?.as_ref()?;
 
-        self.tree.insert_shape(TreeObject::item(id), index, shape)
+        self.tree.insert_shape(TreeObject::item(id), index, shape, mask)
+    }
+
+    fn leaves_mask(&self, leaves: &[Option<TreeNodeId>]) -> u64 {
+        leaves
+            .iter()
+            .flatten()
+            .filter(|&&leaf| self.tree.nodes.get(leaf).is_some_and(Option::is_some))
+            .map(|&leaf| self.tree.node(leaf).mask)
+            .reduce(|a, b| a | b)
+            .unwrap_or(u64::MAX)
     }
 
     fn relabel_leaf(&mut self, leaf: Option<TreeNodeId>, id: i32, index: usize) {
@@ -556,6 +574,31 @@ impl ShapeSearchTree {
         result
     }
 
+    pub fn any_overlapping_item(
+        &self,
+        board: &BasicBoard,
+        shape: &TileShape,
+        mask: u64,
+        mut accept: impl FnMut(&Arc<Item>) -> bool,
+    ) -> bool {
+        let Some(bounds) = shape.bounding_shape(self.tree.bounding_directions) else {
+            return false;
+        };
+        let is_45_degree = matches!(shape, TileShape::Octagon(_));
+        let mut leaves = Vec::new();
+        self.tree.collect_overlaps_masked(&bounds, mask, &mut leaves);
+
+        leaves.into_iter().any(|leaf| {
+            let (TreeObject(id, kind), shape_index) = self.tree.leaf(leaf);
+
+            matches!(kind, TreeObjectKind::Item)
+                && board.item(id).is_some_and(&mut accept)
+                && self.stored_shape(id, shape_index).is_some_and(|s| {
+                    (is_45_degree && matches!(s, TileShape::Octagon(_))) || s.intersects_tile(shape)
+                })
+        })
+    }
+
     pub fn overlapping_hits(
         &self,
         board: &BasicBoard,
@@ -569,7 +612,8 @@ impl ShapeSearchTree {
         };
         let is_45_degree = matches!(shape, TileShape::Octagon(_));
         let mut leaves = Vec::new();
-        self.tree.collect_overlaps(&bounds, &mut leaves);
+        self.tree
+            .collect_overlaps_masked(&bounds, layer_mask(layer), &mut leaves);
 
         let mut kept = Vec::with_capacity(leaves.len());
 
@@ -806,6 +850,7 @@ impl ShapeSearchTree {
         let to_entries = self.entries.remove(&to_trace.id).unwrap_or_default();
         let from_leaves = from_entries.leaves.unwrap_or_default();
         let to_leaves = to_entries.leaves.unwrap_or_default();
+        let mask = self.leaves_mask(&from_leaves) | self.leaves_mask(&to_leaves);
 
         self.remove_leaf(from_leaves[remove_no]);
         self.remove_leaf(to_leaves[0]);
@@ -840,7 +885,7 @@ impl ShapeSearchTree {
 
         for i in 0..link_shapes.len() {
             let current = from_shape_count_minus_1 + i;
-            new_leaves[current] = self.insert_leaf(to_trace.id, current, &new_shapes);
+            new_leaves[current] = self.insert_leaf(to_trace.id, current, &new_shapes, mask);
         }
 
         self.entries.insert(
@@ -868,6 +913,7 @@ impl ShapeSearchTree {
         let to_entries = self.entries.remove(&to_trace.id).unwrap_or_default();
         let from_leaves = from_entries.leaves.unwrap_or_default();
         let to_leaves = to_entries.leaves.unwrap_or_default();
+        let mask = self.leaves_mask(&from_leaves) | self.leaves_mask(&to_leaves);
         let to_shape_count_minus_1 = to.tile_shape_count() - 1;
 
         self.remove_leaf(to_leaves[to_shape_count_minus_1]);
@@ -908,7 +954,7 @@ impl ShapeSearchTree {
 
         for i in 0..link_shapes.len() {
             let current = to_shape_count_minus_1 + i;
-            new_leaves[current] = self.insert_leaf(to_trace.id, current, &new_shapes);
+            new_leaves[current] = self.insert_leaf(to_trace.id, current, &new_shapes, mask);
         }
 
         self.entries.insert(
@@ -1068,7 +1114,8 @@ impl ShapeSearchTree {
             )) as i32;
         let offset_bounds = bounds.offset(f64::from(max_clearance));
         let mut leaves = Vec::new();
-        self.tree.collect_overlaps(&offset_bounds, &mut leaves);
+        self.tree
+            .collect_overlaps_masked(&offset_bounds, layer_mask(layer), &mut leaves);
 
         let mut sorted_items = Vec::new();
 
@@ -1261,6 +1308,7 @@ impl ShapeSearchTree {
         );
         let old_entries = self.entries.remove(&id).unwrap_or_default();
         let old_leaves = old_entries.leaves.unwrap_or_default();
+        let mask = self.leaves_mask(&old_leaves);
         let old_shape_count = old_entries.shapes.len();
         let new_shape_count = changed_shapes.len() + keep_at_start_count + keep_at_end_count;
         let mut new_leaves = vec![None; new_shape_count];
@@ -1293,7 +1341,7 @@ impl ShapeSearchTree {
             .take(new_shape_count - keep_at_end_count)
             .skip(keep_at_start_count)
         {
-            *leaf = self.insert_leaf(id, i, &new_shapes);
+            *leaf = self.insert_leaf(id, i, &new_shapes, mask);
         }
 
         self.entries.insert(
@@ -1319,6 +1367,7 @@ impl ShapeSearchTree {
             .and_then(|e| e.leaves.take())
             .unwrap_or_default();
         let start_count = start_shapes.len();
+        let mask = self.leaves_mask(&from_leaves);
         let mut start_leaves = vec![None; start_count];
 
         for (i, slot) in start_leaves
@@ -1332,14 +1381,14 @@ impl ShapeSearchTree {
 
         if start_count > 0 {
             start_leaves[start_count - 1] =
-                self.insert_leaf(start_id, start_count - 1, &start_shapes);
+                self.insert_leaf(start_id, start_count - 1, &start_shapes, mask);
         }
 
         let end_count = end_shapes.len();
         let mut end_leaves = vec![None; end_count];
 
         if end_count > 0 {
-            end_leaves[0] = self.insert_leaf(end_id, 0, &end_shapes);
+            end_leaves[0] = self.insert_leaf(end_id, 0, &end_shapes, mask);
         }
 
         for (i, slot) in end_leaves.iter_mut().enumerate().skip(1) {

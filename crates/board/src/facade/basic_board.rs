@@ -9,6 +9,7 @@ use oxitrace_geometry::{
 };
 
 use crate::actions::ItemIdGenerator;
+use crate::datastructures::min_area_tree::{DRILL_MASK, layer_mask};
 use crate::datastructures::{SharedCache, UndoableObjects};
 use crate::drc::ClearanceBaseline;
 use crate::facade::AutorouteHook;
@@ -256,11 +257,16 @@ impl BasicBoard {
             .search_tree_manager
             .trees()
             .iter()
-            .map(|t| t.calculate_tree_shapes(self, &item))
+            .map(|t| {
+                let shapes = t.calculate_tree_shapes(self, &item);
+                let masks = shape_masks(self, &item, shapes.len());
+
+                (shapes, masks)
+            })
             .collect();
 
-        for (tree, shapes) in self.search_tree_manager.trees_mut().iter_mut().zip(shapes) {
-            tree.insert(id, shapes);
+        for (tree, (shapes, masks)) in self.search_tree_manager.trees_mut().iter_mut().zip(shapes) {
+            tree.insert(id, shapes, &masks);
         }
     }
 
@@ -391,7 +397,8 @@ impl BasicBoard {
 
         for item in items {
             let shapes = self.search_tree_manager.trees()[index].calculate_tree_shapes(self, &item);
-            self.search_tree_manager.trees_mut()[index].insert(item.id, shapes);
+            let masks = shape_masks(self, &item, shapes.len());
+            self.search_tree_manager.trees_mut()[index].insert(item.id, shapes, &masks);
         }
     }
 
@@ -1072,4 +1079,12 @@ impl BasicBoard {
 
         result
     }
+}
+
+pub fn shape_masks(board: &BasicBoard, item: &Item, count: usize) -> Vec<u64> {
+    let drill = if item.is_drill_item() { DRILL_MASK } else { 0 };
+
+    (0..count)
+        .map(|i| layer_mask(item.shape_layer(board, i)) | drill)
+        .collect()
 }

@@ -237,6 +237,35 @@ fn stop_alternatives(best: &Outcome, reason: Option<StopReason>) -> bool {
         || matches!(reason, Some(StopReason::TimedOut | StopReason::Cancelled))
 }
 
+fn prepared_attempt(
+    mut board: BasicBoard,
+    settings: RouterSettings,
+    keep_fanout_vias: bool,
+    name: &'static str,
+    job: Arc<JobBudget>,
+    pass_loop_starts: &HashSet<u64>,
+) -> Attempt {
+    let remove_unconnected_vias = !keep_fanout_vias && !settings.fanout_enabled;
+    let mut router = BatchAutorouter::new(&board, settings, remove_unconnected_vias, job);
+    router.strategy_name = Some(name.to_string());
+
+    if Strategy::find(name).is_some_and(|s| s.fanout_only) {
+        router.repeated_pass_loop_starts = Some(pass_loop_starts.clone());
+    }
+
+    router.run_batch_loop(&mut board);
+
+    let (outcome, baseline) = Outcome::of(name, &board);
+
+    Attempt {
+        id: 0,
+        outcome,
+        baseline,
+        board,
+        router,
+    }
+}
+
 struct FallbackRunner<'a> {
     settings: &'a RouterSettings,
     job: Arc<JobBudget>,
@@ -247,36 +276,72 @@ struct FallbackRunner<'a> {
 impl FallbackRunner<'_> {
     fn run_prepared(
         &mut self,
-        mut board: BasicBoard,
+        board: BasicBoard,
         settings: RouterSettings,
         keep_fanout_vias: bool,
         name: &'static str,
     ) -> Attempt {
-        let remove_unconnected_vias = !keep_fanout_vias && !settings.fanout_enabled;
-        let mut router = BatchAutorouter::new(
-            &board,
-            settings,
-            remove_unconnected_vias,
-            Arc::clone(&self.job),
-        );
-        router.strategy_name = Some(name.to_string());
-
-        if Strategy::find(name).is_some_and(|s| s.fanout_only) {
-            router.repeated_pass_loop_starts = Some(self.pass_loop_starts.clone());
-        }
-
-        router.run_batch_loop(&mut board);
-        self.next_id += 1;
-
-        let (outcome, baseline) = Outcome::of(name, &board);
-
-        Attempt {
-            id: self.next_id,
-            outcome,
-            baseline,
+        let mut attempt = prepared_attempt(
             board,
-            router,
+            settings,
+            keep_fanout_vias,
+            name,
+            Arc::clone(&self.job),
+            &self.pass_loop_starts,
+        );
+        self.next_id += 1;
+        attempt.id = self.next_id;
+
+        attempt
+    }
+
+    fn run_alternatives_in_parallel(
+        &mut self,
+        alternatives: &[Strategy],
+        input: &BasicBoard,
+    ) -> Vec<Attempt> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let starts = &self.pass_loop_starts;
+        let mut attempts = thread::scope(|scope| {
+            let handles = alternatives
+                .iter()
+                .map(|strategy| {
+                    let mut settings = self.settings.clone();
+                    strategy.apply(&mut settings);
+                    let control = RaceControl {
+                        parent: Arc::clone(&self.job),
+                        stop: Arc::clone(&stop),
+                        forward: false,
+                    };
+                    let job = Arc::new(JobBudget::new(&settings, Some(Arc::new(control))));
+                    let board = input.deep_copy();
+                    let stop = &stop;
+
+                    scope.spawn(move || {
+                        let attempt =
+                            prepared_attempt(board, settings, false, strategy.name, job, starts);
+
+                        if attempt.outcome.is_complete_and_clean() {
+                            stop.store(true, AtomicOrdering::Relaxed);
+                        }
+
+                        attempt
+                    })
+                })
+                .collect::<Vec<_>>();
+
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .collect::<Vec<_>>()
+        });
+
+        for attempt in &mut attempts {
+            self.next_id += 1;
+            attempt.id = self.next_id;
         }
+
+        attempts
     }
 
     fn run_continuations(&mut self, mut best: Attempt, continuations: &[Strategy]) -> Attempt {
@@ -346,7 +411,27 @@ impl FallbackRunner<'_> {
             continued_from = Some(best_attempt.id);
         }
 
-        for strategy in alternatives {
+        if !self.settings.deterministic
+            && alternatives.len() > 1
+            && !self.job.is_timed_out()
+            && !best_attempt.outcome.is_complete_and_clean()
+        {
+            for attempt in self.run_alternatives_in_parallel(&alternatives, input) {
+                if attempt.router.last_stop_reason != Some(StopReason::Repeated)
+                    && replaces(&attempt, &best_attempt)
+                {
+                    best_attempt = attempt;
+                }
+            }
+        }
+
+        let sequential = if self.settings.deterministic {
+            alternatives.as_slice()
+        } else {
+            &[]
+        };
+
+        for strategy in sequential {
             if self.job.is_timed_out() || best_attempt.outcome.is_complete_and_clean() {
                 break;
             }
@@ -512,7 +597,7 @@ struct RaceControl {
 
 impl JobControl for RaceControl {
     fn cancel_requested(&self) -> bool {
-        self.stop.load(AtomicOrdering::Relaxed) || self.parent.is_cancelled()
+        self.stop.load(AtomicOrdering::Relaxed) || self.parent.is_timed_out()
     }
 
     fn checkpoint(&self, board: &BasicBoard, phase: RoutePhase, pass: i32) {

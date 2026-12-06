@@ -1,6 +1,6 @@
 // ported from: board/searchtree/ShapeSearchTree45Degree.java
 
-use oxitrace_board::datastructures::min_area_tree::regular_intersects;
+use oxitrace_board::datastructures::min_area_tree::{layer_mask, regular_intersects};
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::searchtree::{ShapeSearchTree, TreeObject};
 use oxitrace_geometry::{IntOctagon, PolylineShapeOps, RegularTileShape, Side, TileShape};
@@ -108,12 +108,14 @@ pub fn complete_shape(
         layer: room_layer,
         contained: TileShape::Octagon(shape_to_be_contained),
     }];
+    let mask = layer_mask(room_layer);
     let mut stack = vec![root];
 
     while let Some(current) = stack.pop() {
         let node = tree.tree.node(current);
 
-        if !regular_intersects(
+        if node.mask & mask == 0
+            || !regular_intersects(
             &node.bounding_shape,
             &RegularTileShape::Octagon(bounding_shape),
         ) {

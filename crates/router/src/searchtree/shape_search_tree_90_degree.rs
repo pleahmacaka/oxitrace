@@ -1,6 +1,6 @@
 // ported from: board/searchtree/ShapeSearchTree90Degree.java
 
-use oxitrace_board::datastructures::min_area_tree::regular_intersects;
+use oxitrace_board::datastructures::min_area_tree::{layer_mask, regular_intersects};
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::searchtree::{ShapeSearchTree, TreeObject};
 use oxitrace_geometry::{IntBox, PolylineShapeOps, RegularTileShape, TileShape};
@@ -37,10 +37,12 @@ pub fn complete_shape(
     let mut bounding_shape = start_shape;
     let room_layer = room.layer;
     let mut result = vec![box_room(start_shape, room_layer, *shape_to_be_contained)];
+    let mask = layer_mask(room_layer);
     let mut stack = vec![root];
 
     while let Some(current) = stack.pop() {
-        if !regular_intersects(
+        if tree.tree.node(current).mask & mask == 0
+            || !regular_intersects(
             &tree.tree.node(current).bounding_shape,
             &RegularTileShape::Box(bounding_shape),
         ) {

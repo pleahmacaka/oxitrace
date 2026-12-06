@@ -26,7 +26,7 @@ fn overlaps_match_brute_force_after_removal() {
     let leaves: Vec<_> = boxes
         .iter()
         .enumerate()
-        .map(|(i, b)| tree.insert_shape(i, 0, &TileShape::Box(*b)).unwrap())
+        .map(|(i, b)| tree.insert_shape(i, 0, &TileShape::Box(*b), u64::MAX).unwrap())
         .collect();
 
     assert_eq!(tree.size(), boxes.len());

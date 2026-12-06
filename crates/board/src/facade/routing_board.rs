@@ -627,7 +627,9 @@ impl BasicBoard {
         let mut tree = ShapeSearchTree::new(TreeVariant::Plain, 0);
 
         for item in self.items() {
-            tree.insert(item.id, tree.calculate_tree_shapes(self, item));
+            let shapes = tree.calculate_tree_shapes(self, item);
+            let masks = crate::facade::shape_masks(self, item, shapes.len());
+            tree.insert(item.id, shapes, &masks);
         }
 
         self.search_tree_manager.add_tree(tree)

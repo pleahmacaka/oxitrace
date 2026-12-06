@@ -19,6 +19,7 @@ pub enum TreeNodeKind<T> {
 #[derive(Clone, Debug)]
 pub struct TreeNode<T> {
     pub bounding_shape: RegularTileShape,
+    pub mask: u64,
     pub parent: Option<TreeNodeId>,
     pub kind: TreeNodeKind<T>,
 }

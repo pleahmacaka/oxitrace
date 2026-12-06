@@ -1,6 +1,7 @@
 // ported from: board/searchtree/ShapeSearchTree.java
 
 use oxitrace_board::facade::BasicBoard;
+use oxitrace_board::datastructures::min_area_tree::layer_mask;
 use oxitrace_board::searchtree::{ShapeSearchTree, TreeObject, TreeVariant};
 use oxitrace_geometry::{IntBox, Line, LineSegment, PolylineShapeOps, Side, TileShape};
 
@@ -96,7 +97,8 @@ fn complete_plain_shape(
     }
 
     let mut leaves = Vec::new();
-    tree.tree.collect_overlaps(&bounding_shape, &mut leaves);
+    tree.tree
+        .collect_overlaps_masked(&bounding_shape, layer_mask(room.layer), &mut leaves);
     leaves.sort_by(|&a, &b| tree.tree.compare_leaves(a, b));
 
     for leaf in leaves {
