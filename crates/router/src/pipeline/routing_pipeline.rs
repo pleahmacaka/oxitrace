@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -675,7 +675,8 @@ fn autoroute(
         strategies.retain(|s| s.continue_best);
     }
 
-    let input = (!parse_strategies(&settings.fallback_strategies).is_empty()).then(|| board.clone());
+    let input =
+        (!parse_strategies(&settings.fallback_strategies).is_empty()).then(|| board.clone());
     router.run_batch_loop(board);
 
     if let Some(input) = input {
@@ -697,6 +698,8 @@ fn race(
     stop: &AtomicBool,
 ) -> BatchAutorouter {
     let winner = OnceLock::new();
+    let started = Instant::now();
+    let (done, finishes) = mpsc::channel();
     let mut finished = thread::scope(|scope| {
         let handles = racers
             .into_iter()
@@ -704,22 +707,26 @@ fn race(
             .map(|(i, racer)| {
                 let mut copy = board.clone();
                 let winner = &winner;
+                let done = done.clone();
 
                 scope.spawn(move || {
                     let racer = autoroute(&mut copy, racer, false);
                     let (outcome, _) = Outcome::of("race", &copy);
 
-                    if outcome.unrouted == 0
-                        && outcome.new_or_changed == 0
-                        && winner.set(i).is_ok()
+                    if outcome.unrouted == 0 && outcome.new_or_changed == 0 && winner.set(i).is_ok()
                     {
                         stop.store(true, AtomicOrdering::Relaxed);
                     }
+
+                    let _ = done.send(());
 
                     (outcome, copy, racer)
                 })
             })
             .collect::<Vec<_>>();
+
+        drop(done);
+        cut_stragglers(&finishes, handles.len(), started, stop);
 
         handles
             .into_iter()
@@ -736,4 +743,36 @@ fn race(
     *board = copy;
 
     racer
+}
+
+fn cut_stragglers(
+    finishes: &mpsc::Receiver<()>,
+    total: usize,
+    started: Instant,
+    stop: &AtomicBool,
+) {
+    let mut count = 0;
+    let mut deadline = None;
+
+    while count < total {
+        let wait = deadline.map_or(Duration::MAX, |d: Instant| {
+            d.saturating_duration_since(Instant::now())
+        });
+
+        match finishes.recv_timeout(wait) {
+            Ok(()) => {
+                count += 1;
+
+                if deadline.is_none() && count * 2 >= total {
+                    deadline = Some(Instant::now() + started.elapsed() / 2);
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                stop.store(true, AtomicOrdering::Relaxed);
+
+                return;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+    }
 }
