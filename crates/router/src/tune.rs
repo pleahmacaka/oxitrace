@@ -5,6 +5,7 @@ use oxitrace_board::drc::board_unit_to_um;
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind};
 use oxitrace_geometry::{FloatPoint, IntPoint, Point, Polyline};
+use rustc_hash::FxHashMap;
 
 const AMPLITUDES_MM: [f64; 8] = [2.0, 1.5, 1.0, 0.75, 0.45, 0.3, 0.2, 0.15];
 const PROBE_MARGIN_UM: f64 = 5.0;
@@ -413,14 +414,29 @@ pub(crate) fn replace_if_clear(
         )
     };
 
-    let clear = match insert(board, polyline.clone(), trace.half_width + margin) {
-        Some(probe) => {
-            let clear = probe.clearance_violations(board).is_empty();
-            board.remove_item(probe.id);
-            clear
+    let probe_gaps = |board: &mut BasicBoard, polyline: Polyline| {
+        let probe = insert(board, polyline, trace.half_width + margin)?;
+        let mut gaps: FxHashMap<i32, f64> = FxHashMap::default();
+
+        for v in probe.clearance_violations(board) {
+            let other = if v.first_item.id == probe.id {
+                &v.second_item
+            } else {
+                &v.first_item
+            };
+            let gap = gaps.entry(other.id).or_insert(f64::INFINITY);
+            *gap = gap.min(v.actual_clearance);
         }
-        None => false,
+
+        board.remove_item(probe.id);
+
+        Some(gaps)
     };
+    let existing = probe_gaps(board, trace.polyline.clone()).unwrap_or_default();
+    let clear = probe_gaps(board, polyline.clone()).is_some_and(|gaps| {
+        gaps.iter()
+            .all(|(id, gap)| existing.get(id).is_some_and(|before| *gap >= before - 1.0))
+    });
 
     if !clear {
         return None;
