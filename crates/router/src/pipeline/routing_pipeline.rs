@@ -655,6 +655,11 @@ fn race_variants(
         variants.push((variant, false, format!("shuffle-{seed}")));
     }
 
+    let single = variants.len() - 1;
+    let parallel = threads.saturating_sub(single).max(2);
+    variants[1].0.autoroute_max_threads = parallel;
+    variants[1].2 = format!("default-{parallel}-threads");
+
     variants
 }
 

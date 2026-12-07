@@ -1,17 +1,14 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 
-use oxitrace_board::drc::board_unit_to_um;
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind, ItemSet};
-use oxitrace_geometry::IntBox;
 
-use super::autoroute_connection_router::{ConnectionAttempt, ConnectionRouter, unconnected_set};
+use super::autoroute_connection_router::{ConnectionAttempt, ConnectionRouter};
 use super::batch_autorouter::BatchAutorouter;
 use crate::autoroute_attempt_result::AutorouteAttemptState;
 
-const FOOTPRINT_MARGIN_UM: f64 = 1_500.0;
 const MAX_RETRIES: u8 = 2;
 const IN_FLIGHT_PER_THREAD: usize = 2;
 const LOOKAHEAD_PER_THREAD: usize = 8;
@@ -71,40 +68,6 @@ fn same_content(a: &Item, b: &Item) -> bool {
         }
         _ => false,
     }
-}
-
-fn footprint(board: &BasicBoard, item: &Arc<Item>, net: i32, margin: f64) -> Option<IntBox> {
-    let unconnected = unconnected_set(board, item, net);
-
-    if unconnected.is_empty() {
-        return None;
-    }
-
-    let own = item.bounding_box(board);
-    let centre = |b: &IntBox| {
-        (
-            (f64::from(b.ll.x) + f64::from(b.ur.x)) / 2.0,
-            (f64::from(b.ll.y) + f64::from(b.ur.y)) / 2.0,
-        )
-    };
-    let (cx, cy) = centre(&own);
-    let nearest = unconnected
-        .values()
-        .filter(|i| !matches!(i.kind, ItemKind::ConductionArea(_)))
-        .map(|i| i.bounding_box(board))
-        .min_by(|a, b| {
-            let distance = |r: &IntBox| {
-                let (x, y) = centre(r);
-
-                (x - cx).powi(2) + (y - cy).powi(2)
-            };
-
-            distance(a).total_cmp(&distance(b))
-        });
-
-    let area = nearest.map_or(own, |n| own.union(&n));
-
-    Some(area.offset(margin))
 }
 
 fn route_on_snapshot(job: Job) -> Outcome {
@@ -241,7 +204,7 @@ impl BatchAutorouter {
     pub(crate) fn run_pass(&mut self, board: &mut BasicBoard, pass_no: i32) -> bool {
         let threads = self.settings.autoroute_max_threads;
 
-        if threads <= 1 || pass_no > 1 {
+        if threads <= 1 {
             return self.run_single_thread(board, pass_no);
         }
 
@@ -257,7 +220,6 @@ impl BatchAutorouter {
             return false;
         }
 
-        let margin = FOOTPRINT_MARGIN_UM / board_unit_to_um(board);
         let mut queue: VecDeque<Work> = items
             .iter()
             .flat_map(|item| {
@@ -302,41 +264,17 @@ impl BatchAutorouter {
 
             let mut snapshot = Arc::new(board.clone());
             let mut stale = false;
-            let mut in_flight: BTreeMap<u64, (Work, Option<IntBox>)> = BTreeMap::new();
-            let mut ready: HashMap<u64, Outcome> = HashMap::new();
-            let mut footprints: HashMap<(i32, i32), Option<IntBox>> = HashMap::new();
-            let mut footprint_version = board.item_list.content_version();
+            let mut in_flight: BTreeMap<u64, Work> = BTreeMap::new();
             let mut next_ticket = 0u64;
 
             loop {
                 let stopping = self.is_stop_requested();
 
-                if board.item_list.content_version() != footprint_version {
-                    footprints.clear();
-                    footprint_version = board.item_list.content_version();
-                }
-
                 while !stopping && in_flight.len() < threads * IN_FLIGHT_PER_THREAD {
                     let lookahead = queue.len().min(threads * LOOKAHEAD_PER_THREAD);
-                    let busy_nets: BTreeSet<i32> = in_flight.values().map(|(w, _)| w.net).collect();
-                    let busy_areas: Vec<IntBox> =
-                        in_flight.values().filter_map(|(_, area)| *area).collect();
-                    let pick = (0..lookahead).find_map(|i| {
-                        let work = &queue[i];
-
-                        if busy_nets.contains(&work.net) {
-                            return None;
-                        }
-
-                        let area = *footprints
-                            .entry((work.item.id, work.net))
-                            .or_insert_with(|| footprint(board, &work.item, work.net, margin));
-                        let free =
-                            area.is_none_or(|a| !busy_areas.iter().any(|b| b.intersects(&a)));
-
-                        free.then_some((i, area))
-                    });
-                    let Some((index, area)) = pick else {
+                    let busy_nets: BTreeSet<i32> = in_flight.values().map(|w| w.net).collect();
+                    let pick = (0..lookahead).find(|&i| !busy_nets.contains(&queue[i].net));
+                    let Some(index) = pick else {
                         break;
                     };
                     let Some(work) = queue.remove(index) else {
@@ -361,22 +299,18 @@ impl BatchAutorouter {
                         break;
                     }
 
-                    in_flight.insert(next_ticket, (work, area));
+                    in_flight.insert(next_ticket, work);
                     next_ticket += 1;
                 }
 
-                let Some(&oldest) = in_flight.keys().next() else {
+                if in_flight.is_empty() {
+                    break;
+                }
+
+                let Ok((ticket, outcome)) = results.recv() else {
                     break;
                 };
-                while !ready.contains_key(&oldest) {
-                    let Ok((ticket, outcome)) = results.recv() else {
-                        break;
-                    };
-                    ready.insert(ticket, outcome);
-                }
-                let (Some(outcome), Some((work, _))) =
-                    (ready.remove(&oldest), in_flight.remove(&oldest))
-                else {
+                let Some(work) = in_flight.remove(&ticket) else {
                     break;
                 };
 
