@@ -1,5 +1,6 @@
 // ported from: autoroute/maze/MazeSearchEngine.java
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -50,6 +51,7 @@ pub struct MazeSearchEngine<'a> {
     pub(super) expansion_list: JavaTreeSet<MazeListElement>,
     backtrack_visited: FxHashSet<(ExpandableObject, usize)>,
     pub(super) drill_checks: FxHashMap<(DrillId, i32), DrillCheck>,
+    pub(super) area_contacts: RefCell<FxHashMap<i32, FxHashSet<i32>>>,
     pub(super) destination_distance: DestinationDistance,
     pub(super) random_generator: JavaRandom,
     first_plane_drill: Option<MazeListElement>,
@@ -116,6 +118,7 @@ impl<'a> MazeSearchEngine<'a> {
             expansion_list: JavaTreeSet::new(),
             backtrack_visited: FxHashSet::default(),
             drill_checks: FxHashMap::default(),
+            area_contacts: RefCell::default(),
             destination_distance: DestinationDistance::new(
                 &ctrl.trace_costs,
                 &ctrl.layer_active,

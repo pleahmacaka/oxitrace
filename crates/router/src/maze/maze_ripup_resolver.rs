@@ -191,6 +191,26 @@ impl MazeSearchEngine<'_> {
         self.enter_through_small_door(list_element, item_id)
     }
 
+    fn contacts_include(&self, item: &Item, id: i32) -> bool {
+        if !matches!(item.kind, ItemKind::ConductionArea(_)) {
+            return item
+                .normal_contacts(self.board)
+                .values()
+                .any(|c| c.id == id);
+        }
+
+        self.area_contacts
+            .borrow_mut()
+            .entry(item.id)
+            .or_insert_with(|| {
+                item.normal_contacts(self.board)
+                    .values()
+                    .map(|c| c.id)
+                    .collect()
+            })
+            .contains(&id)
+    }
+
     fn enter_through_small_door(&self, list_element: &MazeListElement, ignore_id: i32) -> bool {
         let Some(next_room) = list_element.next_room else {
             return false;
@@ -257,11 +277,7 @@ impl MazeSearchEngine<'_> {
                 return false;
             }
 
-            if !current_item
-                .normal_contacts(self.board)
-                .values()
-                .any(|contact| contact.id == ignore_id)
-            {
+            if !self.contacts_include(current_item, ignore_id) {
                 return false;
             }
         }
