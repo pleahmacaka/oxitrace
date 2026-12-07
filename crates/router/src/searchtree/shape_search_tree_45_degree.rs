@@ -116,9 +116,10 @@ pub fn complete_shape(
 
         if node.mask & mask == 0
             || !regular_intersects(
-            &node.bounding_shape,
-            &RegularTileShape::Octagon(bounding_shape),
-        ) {
+                &node.bounding_shape,
+                &RegularTileShape::Octagon(bounding_shape),
+            )
+        {
             continue;
         }
 

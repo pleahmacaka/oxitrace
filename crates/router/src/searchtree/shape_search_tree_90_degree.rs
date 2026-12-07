@@ -43,9 +43,10 @@ pub fn complete_shape(
     while let Some(current) = stack.pop() {
         if tree.tree.node(current).mask & mask == 0
             || !regular_intersects(
-            &tree.tree.node(current).bounding_shape,
-            &RegularTileShape::Box(bounding_shape),
-        ) {
+                &tree.tree.node(current).bounding_shape,
+                &RegularTileShape::Box(bounding_shape),
+            )
+        {
             continue;
         }
 

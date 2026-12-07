@@ -1,7 +1,7 @@
 // ported from: board/searchtree/ShapeSearchTree.java
 
-use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::datastructures::min_area_tree::layer_mask;
+use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::searchtree::{ShapeSearchTree, TreeObject, TreeVariant};
 use oxitrace_geometry::{IntBox, Line, LineSegment, PolylineShapeOps, Side, TileShape};
 
