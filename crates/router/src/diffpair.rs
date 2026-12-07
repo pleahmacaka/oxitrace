@@ -673,17 +673,29 @@ fn blocking_pairs(board: &BasicBoard, held: &[(i32, i32)]) -> Vec<(i32, i32)> {
         })
         .collect();
 
+    let blocked = |(p, n): (i32, i32)| {
+        let boxes: Vec<IntBox> = board
+            .items()
+            .filter(|i| {
+                (i.contains_net(p) || i.contains_net(n))
+                    && matches!(i.kind, ItemKind::PolylineTrace(_) | ItemKind::Via(_))
+            })
+            .map(|i| i.bounding_box(board))
+            .collect();
+
+        corridors
+            .iter()
+            .filter(|c| boxes.iter().any(|b| c.intersects(b)))
+            .count()
+    };
+
     held.iter()
         .copied()
-        .filter(|(p, n)| {
-            board.items().any(|i| {
-                (i.contains_net(*p) || i.contains_net(*n))
-                    && matches!(i.kind, ItemKind::PolylineTrace(_) | ItemKind::Via(_))
-                    && corridors
-                        .iter()
-                        .any(|c| c.intersects(&i.bounding_box(board)))
-            })
-        })
+        .map(|pair| (blocked(pair), pair))
+        .filter(|(count, _)| *count > 0)
+        .max_by_key(|(count, _)| *count)
+        .map(|(_, pair)| pair)
+        .into_iter()
         .collect()
 }
 
