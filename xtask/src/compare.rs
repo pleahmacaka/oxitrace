@@ -82,6 +82,7 @@ fn compare_board(root: &Path, oxt: &Path, board: &Path) -> Result<Row> {
         .arg(root.join(format!("vendor/freerouting/{name}.dsn")))
         .arg("-do")
         .arg(&ses)
+        .arg("--deterministic")
         .args(AUTOROUTE_ONLY)
         .arg(format!("--router.job_timeout={JOB_TIMEOUT}"))
         .arg(prefixed("--router.result_json=", &result))
