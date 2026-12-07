@@ -19,6 +19,7 @@ use oxitrace_geometry::Point;
 use oxitrace_protocol::{
     JobId, JobInfo, JobState, Request, Response, RouteOptions, SessionId, ViolationSummary,
 };
+use oxitrace_router::diffpair::{DiffPair, PairResult, parse_pairs_file, route_with_pairs};
 use oxitrace_router::net_incompletes::{incomplete_count, maximum_connections};
 use oxitrace_router::pipeline::{JobControl, RoutePhase, RoutingSummary, StopReason};
 use oxitrace_router::tune::{parse_layer_heights, parse_tune_file, tune};
@@ -67,6 +68,12 @@ struct Cli {
 
     #[arg(long = "layer-heights", value_name = "MM,..")]
     layer_heights: Option<String>,
+
+    #[arg(long, value_name = "FILE")]
+    pairs: Option<PathBuf>,
+
+    #[arg(long = "pair-skew", value_name = "MM", default_value_t = 0.1)]
+    pair_skew: f64,
 
     #[arg(long = "router.result_json", value_name = "JSON")]
     result_json: Option<PathBuf>,
@@ -401,13 +408,28 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
         output: output.to_path_buf(),
         best: Mutex::new(i32::MAX),
     });
-    let summary = loaded.route(Some(progress.clone()));
+    let pairs = match &cli.pairs {
+        Some(path) => read_pairs(&loaded.board, path)?,
+        None => Vec::new(),
+    };
+    let (summary, paired) = if pairs.is_empty() {
+        (loaded.route(Some(progress.clone())), Vec::new())
+    } else {
+        route_with_pairs(
+            &mut loaded.board,
+            &loaded.settings,
+            Some(progress.clone()),
+            &pairs,
+            cli.pair_skew,
+        )
+    };
     eprintln!(
         "{:9.2}s done: {} unrouted, strategy {}",
         started.elapsed().as_secs_f64(),
         incomplete_count(&loaded.board),
         summary.strategy.as_deref().unwrap_or("default"),
     );
+    let paired: Vec<serde_json::Value> = paired.iter().map(pair_line).collect();
     let tuned = match &cli.tune {
         Some(path) => tune_lengths(&mut loaded.board, path, cli.layer_heights.as_deref())?,
         None => Vec::new(),
@@ -446,6 +468,7 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
         report["unrouted"] = serde_json::json!({ "total": total, "connections": connections });
         report["violations"] = serde_json::json!(violations);
         report["tune"] = serde_json::json!(tuned);
+        report["pairs"] = serde_json::json!(paired);
         write_json(path, &report)?;
     }
 
@@ -972,6 +995,35 @@ fn interrupt_flag() -> Arc<AtomicBool> {
     }
 
     flag
+}
+
+fn read_pairs(board: &BasicBoard, path: &Path) -> Result<Vec<DiffPair>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let pairs = parse_pairs_file(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+
+    for name in pairs.iter().flat_map(|p| [&p.p, &p.n]) {
+        if board.rules.nets.get_by_name(name).is_empty() {
+            return Err(format!("{}: unknown net {name}", path.display()));
+        }
+    }
+
+    Ok(pairs)
+}
+
+fn pair_line(r: &PairResult) -> serde_json::Value {
+    eprintln!(
+        "pair {} {}: coupled {:.2} of {:.2} mm, skew {:+.2} -> {:+.2} mm",
+        r.p, r.n, r.coupled_mm, r.length_mm, r.skew_before_mm, r.skew_after_mm,
+    );
+
+    serde_json::json!({
+        "p": r.p,
+        "n": r.n,
+        "coupled_mm": r.coupled_mm,
+        "length_mm": r.length_mm,
+        "skew_before_mm": r.skew_before_mm,
+        "skew_after_mm": r.skew_after_mm,
+    })
 }
 
 fn tune_lengths(

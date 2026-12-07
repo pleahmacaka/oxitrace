@@ -6,7 +6,7 @@ use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind};
 use oxitrace_geometry::{FloatPoint, IntPoint, Point, Polyline};
 
-const AMPLITUDES_MM: [f64; 5] = [2.0, 1.5, 1.0, 0.75, 0.45];
+const AMPLITUDES_MM: [f64; 8] = [2.0, 1.5, 1.0, 0.75, 0.45, 0.3, 0.2, 0.15];
 const PROBE_MARGIN_UM: f64 = 5.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -249,7 +249,31 @@ fn meander(board: &mut BasicBoard, trace_item: &Item, missing_mm: f64) -> f64 {
     let ItemKind::PolylineTrace(trace) = &trace_item.kind else {
         return 0.0;
     };
-    let Some((segment, _)) = longest_segment(trace_item) else {
+    let corners = trace.polyline.corner_approx_arr();
+    let mut segments: Vec<(usize, f64)> = (0..corners.len().saturating_sub(1))
+        .filter(|&i| step(corners[i], corners[i + 1]).is_some())
+        .map(|i| (i, corners[i].distance(corners[i + 1])))
+        .collect();
+    segments.sort_by(|a, b| b.1.total_cmp(&a.1));
+
+    for (segment, _) in segments {
+        let added = meander_segment(board, trace_item, segment, missing_mm);
+
+        if added > 0.0 {
+            return added;
+        }
+    }
+
+    0.0
+}
+
+fn meander_segment(
+    board: &mut BasicBoard,
+    trace_item: &Item,
+    segment: usize,
+    missing_mm: f64,
+) -> f64 {
+    let ItemKind::PolylineTrace(trace) = &trace_item.kind else {
         return 0.0;
     };
     let mm = board_unit_to_um(board) / 1000.0;
