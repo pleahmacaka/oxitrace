@@ -1,10 +1,13 @@
 // ported from: autoroute/maze/MazeSearchEngine.java
 
-use rustc_hash::FxHashSet;
+use std::sync::Arc;
 
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use oxitrace_board::actions::forced_pad_router::CheckDrillResult;
 use oxitrace_board::datastructures::TimeBudget;
 use oxitrace_board::facade::BasicBoard;
-use oxitrace_board::items::{ItemKind, ItemSet};
+use oxitrace_board::items::{Item, ItemKind, ItemSet};
 use oxitrace_board::optimize::trace_shover::ShoveTarget;
 use oxitrace_board::searchtree::ShapeSearchTree;
 use oxitrace_board::structure::{AngleRestriction, Unit};
@@ -18,6 +21,7 @@ use super::maze_list_element::MazeListElement;
 use super::maze_search_element::Adjustment;
 use super::maze_trace_shover::check_shove_trace_line;
 use crate::connectable::{is_connectable, trace_connection_shape};
+use crate::drill::DrillId;
 use crate::expansion::{DoorId, ExpandableObject, RoomId, TargetDoorId};
 use crate::failure_reason::{FailureContext, FailureReason, FailureType};
 use crate::java_tree_set::JavaTreeSet;
@@ -31,6 +35,13 @@ pub struct MazeSearchResult {
     pub section_no_of_door: usize,
 }
 
+pub(super) struct DrillCheck {
+    pub(super) shape: TileShape,
+    pub(super) result: CheckDrillResult,
+    pub(super) failing_obstacle: Option<Option<Arc<Item>>>,
+    pub(super) ids: i32,
+}
+
 pub struct MazeSearchEngine<'a> {
     pub engine: &'a mut AutorouteEngine,
     pub board: &'a mut BasicBoard,
@@ -38,6 +49,7 @@ pub struct MazeSearchEngine<'a> {
     budget: &'a dyn TimeBudget,
     pub(super) expansion_list: JavaTreeSet<MazeListElement>,
     backtrack_visited: FxHashSet<(ExpandableObject, usize)>,
+    pub(super) drill_checks: FxHashMap<(DrillId, i32), DrillCheck>,
     pub(super) destination_distance: DestinationDistance,
     pub(super) random_generator: JavaRandom,
     first_plane_drill: Option<MazeListElement>,
@@ -103,6 +115,7 @@ impl<'a> MazeSearchEngine<'a> {
             budget,
             expansion_list: JavaTreeSet::new(),
             backtrack_visited: FxHashSet::default(),
+            drill_checks: FxHashMap::default(),
             destination_distance: DestinationDistance::new(
                 &ctrl.trace_costs,
                 &ctrl.layer_active,

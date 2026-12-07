@@ -6,7 +6,7 @@ use oxitrace_geometry::{FloatLine, Point, TileShape};
 
 use super::autoroute_control::AutorouteControl;
 use super::maze_list_element::MazeListElement;
-use super::maze_search_engine::{MazeSearchEngine, middle};
+use super::maze_search_engine::{DrillCheck, MazeSearchEngine, middle};
 use crate::drill::{DrillId, DrillPageId, ExpansionDrill};
 use crate::expansion::ExpandableObject;
 use oxitrace_board::actions::forced_pad_router::CheckDrillResult;
@@ -383,15 +383,49 @@ impl MazeSearchEngine<'_> {
         let Some(room) = drill.room_arr[(layer - drill.first_layer) as usize] else {
             return CheckDrillResult::NotDrillable;
         };
+        let shape = &self.engine.rooms[room].shape;
 
-        check_layer_with_any_matching_via(
+        if let Some(cached) = self.drill_checks.get(&(drill_id, layer))
+            && cached.shape == *shape
+        {
+            let result = cached.result;
+            let ids = cached.ids;
+
+            for _ in 0..ids {
+                self.board.id_generator.new_id();
+            }
+
+            if let Some(obstacle) = cached.failing_obstacle.clone() {
+                self.board.set_shove_failing_obstacle(obstacle);
+            }
+
+            return result;
+        }
+
+        let writes = self.board.shove_failing_obstacle_writes;
+        let first_id = self.board.id_generator.max_generated_id();
+        let result = check_layer_with_any_matching_via(
             self.board,
             self.ctrl,
             &drill.location,
             layer,
-            &self.engine.rooms[room].shape,
+            shape,
             net_numbers,
-        )
+        );
+        let ids = self.board.id_generator.max_generated_id() - first_id;
+        let failing_obstacle = (self.board.shove_failing_obstacle_writes != writes)
+            .then(|| self.board.shove_failing_obstacle.clone());
+        self.drill_checks.insert(
+            (drill_id, layer),
+            DrillCheck {
+                shape: shape.clone(),
+                result,
+                failing_obstacle,
+                ids,
+            },
+        );
+
+        result
     }
 }
 

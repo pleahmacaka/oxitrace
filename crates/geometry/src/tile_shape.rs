@@ -17,7 +17,7 @@ use crate::shape::Shape;
 use crate::simplex::Simplex;
 use crate::vector::Vector;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TileShape {
     Box(IntBox),
     Octagon(IntOctagon),

@@ -14,7 +14,7 @@ use crate::polyline_shape::PolylineShapeOps;
 use crate::tile_shape::TileShape;
 use crate::vector::Vector;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Simplex {
     lines: Vec<Line>,
 }
