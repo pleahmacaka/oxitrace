@@ -8,6 +8,7 @@ use oxitrace_geometry::{FloatPoint, IntPoint, Point, Polyline};
 
 const AMPLITUDES_MM: [f64; 8] = [2.0, 1.5, 1.0, 0.75, 0.45, 0.3, 0.2, 0.15];
 const PROBE_MARGIN_UM: f64 = 5.0;
+const START_POSITIONS: usize = 6;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TuneGroup {
@@ -295,35 +296,42 @@ fn meander_segment(
 
     for amplitude_mm in AMPLITUDES_MM {
         let amplitude = amplitude_mm / mm;
-        let bumps = ((missing_mm / (2.0 * amplitude_mm)).ceil() as usize)
+        let most = ((missing_mm / (2.0 * amplitude_mm)).ceil() as usize)
             .min((available / (2.0 * pitch)).floor().max(0.0) as usize);
+        let mut counts = vec![most, most / 2, 1];
+        counts.retain(|&c| c > 0 && c <= most);
+        counts.dedup();
 
-        if bumps == 0 {
-            continue;
-        }
+        for bumps in counts {
+            let last_mm = ((missing_mm - 2.0 * amplitude_mm * (bumps - 1) as f64) / 2.0)
+                .clamp(0.0, amplitude_mm);
+            let slack = (available - 2.0 * pitch * bumps as f64).max(0.0);
 
-        let last_mm =
-            ((missing_mm - 2.0 * amplitude_mm * (bumps - 1) as f64) / 2.0).clamp(0.0, amplitude_mm);
+            for position in 0..START_POSITIONS {
+                let start = slack * position as f64 / (START_POSITIONS - 1) as f64;
 
-        for side in [1, -1] {
-            let normal = (-sy * side, sx * side);
-            let shape = Bumps {
-                base: rounded(from),
-                direction: (sx, sy),
-                unit,
-                normal,
-                pitch,
-                amplitude,
-                count: bumps,
-                last_amplitude: last_mm / mm,
-            };
-            let mut new_corners: Vec<IntPoint> =
-                corners[..=segment].iter().map(|c| rounded(*c)).collect();
-            new_corners.extend(shape.points());
-            new_corners.extend(corners[segment + 1..].iter().map(|c| rounded(*c)));
+                for side in [1, -1] {
+                    let normal = (-sy * side, sx * side);
+                    let shape = Bumps {
+                        base: rounded(from),
+                        direction: (sx, sy),
+                        unit,
+                        normal,
+                        pitch,
+                        amplitude,
+                        count: bumps,
+                        last_amplitude: last_mm / mm,
+                        start,
+                    };
+                    let mut new_corners: Vec<IntPoint> =
+                        corners[..=segment].iter().map(|c| rounded(*c)).collect();
+                    new_corners.extend(shape.points());
+                    new_corners.extend(corners[segment + 1..].iter().map(|c| rounded(*c)));
 
-            if replace_if_clear(board, trace_item, &new_corners).is_some() {
-                return 2.0 * amplitude_mm * (bumps - 1) as f64 + 2.0 * last_mm;
+                    if replace_if_clear(board, trace_item, &new_corners).is_some() {
+                        return 2.0 * amplitude_mm * (bumps - 1) as f64 + 2.0 * last_mm;
+                    }
+                }
             }
         }
     }
@@ -340,6 +348,7 @@ struct Bumps {
     amplitude: f64,
     count: usize,
     last_amplitude: f64,
+    start: f64,
 }
 
 impl Bumps {
@@ -353,7 +362,7 @@ impl Bumps {
         let last_amplitude = self.last_amplitude;
         let unit = self.unit;
         let mut points = Vec::new();
-        let mut offset = along;
+        let mut offset = along + (self.start / unit).round();
 
         for b in 0..bumps {
             let height = if b + 1 == bumps {

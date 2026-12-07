@@ -84,6 +84,7 @@ async fn submit(
             optimizer_threads: None,
             autoroute_threads: None,
             settings: Vec::new(),
+            ..Default::default()
         },
     };
 

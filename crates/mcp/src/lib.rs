@@ -7,8 +7,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use oxitrace_daemon::{Client, Endpoint};
 use oxitrace_protocol::{
-    EditCommand, ExportFormat, JobId, Request, Response, RouteOptions, SessionId, SessionOp,
-    TuneGroupSpec,
+    EditCommand, ExportFormat, JobId, PairSpec, Request, Response, RouteOptions, SessionId,
+    SessionOp, TuneGroupSpec,
 };
 use oxitrace_router::impedance::{Stackup, Target, geometry};
 use rmcp::handler::server::wrapper::Parameters;
@@ -49,6 +49,28 @@ pub struct RouteParams {
         description = "Router settings as key=value, e.g. autorouter.min_passes=20 or autorouter.ignore_net_classes=PWR"
     )]
     pub settings: Option<Vec<String>>,
+    #[schemars(
+        description = "Differential pairs: routed first, the second net following the first at the pair gap, then held while the rest is routed and length matched within skew_mm"
+    )]
+    pub pairs: Option<Vec<PairParams>>,
+    #[schemars(
+        description = "Allowed length difference inside a pair in mm when a pair gives none (default 0.1)"
+    )]
+    pub pair_skew_mm: Option<f64>,
+}
+
+#[derive(Clone, Deserialize, JsonSchema)]
+pub struct PairParams {
+    #[schemars(description = "Positive net name")]
+    pub p: String,
+    #[schemars(description = "Negative net name")]
+    pub n: String,
+    #[schemars(
+        description = "Gap between the two traces in mm (default: the clearance between them)"
+    )]
+    pub gap_mm: Option<f64>,
+    #[schemars(description = "Allowed length difference in mm")]
+    pub skew_mm: Option<f64>,
 }
 
 impl RouteParams {
@@ -62,6 +84,18 @@ impl RouteParams {
             optimizer_threads: None,
             autoroute_threads: None,
             settings: self.settings.clone().unwrap_or_default(),
+            pairs: self
+                .pairs
+                .iter()
+                .flatten()
+                .map(|p| PairSpec {
+                    p: p.p.clone(),
+                    n: p.n.clone(),
+                    gap_mm: p.gap_mm,
+                    skew_mm: p.skew_mm,
+                })
+                .collect(),
+            pair_skew_mm: self.pair_skew_mm,
         }
     }
 }

@@ -58,7 +58,10 @@ fn reason(board: &BasicBoard, settings: &RouterSettings, airline: &AirLine) -> S
         .map(|i| i.id)
         .collect();
 
-    if (Command::DeleteItems { ids: others }).apply(&mut alone).is_err() {
+    if (Command::DeleteItems { ids: others })
+        .apply(&mut alone)
+        .is_err()
+    {
         return "unknown".to_string();
     }
 

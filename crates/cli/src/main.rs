@@ -121,6 +121,7 @@ impl RouteArgs {
             optimizer_threads: self.optimizer_threads,
             autoroute_threads: self.autoroute_threads,
             settings: self.settings.clone(),
+            ..Default::default()
         }
     }
 }

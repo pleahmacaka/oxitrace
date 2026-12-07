@@ -14,13 +14,13 @@ use oxitrace_protocol::{
     ExportFormat, ItemSummary, NetLength, Response, RouteOptions, RouteStep, SessionId,
     SessionInfo, SessionOp, TuneGroupSpec, TunedNet, ViolationSummary,
 };
-use oxitrace_router::tune::{TuneGroup, tune};
 use oxitrace_router::net_incompletes::{incomplete_count, incomplete_counts, maximum_connections};
-use oxitrace_router::pipeline::{ConnectionAttempt, ConnectionRouter, route_board_with};
+use oxitrace_router::pipeline::{ConnectionAttempt, ConnectionRouter};
+use oxitrace_router::tune::{TuneGroup, tune};
 
 use crate::diagnosis::{net_name, unrouted_connections};
 use crate::render::render_png;
-use crate::routing::{LoadedBoard, apply_route_options};
+use crate::routing::{LoadedBoard, apply_route_options, diff_pairs, route_with};
 use crate::views::{board_view, diff_view};
 use crate::{JobHandle, JobOutput, Scheduler};
 
@@ -598,9 +598,16 @@ impl Session {
         let mut settings = self.loaded.settings.clone();
         apply_route_options(&mut settings, options);
 
+        let pairs = diff_pairs(&self.loaded.board, options)?;
         let board = &mut self.loaded.board;
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            route_board_with(board, &settings, Some(job.control()))
+            route_with(
+                board,
+                &settings,
+                Some(job.control()),
+                &pairs,
+                options.pair_skew_mm,
+            )
         }));
 
         let summary = match outcome {

@@ -22,6 +22,20 @@ pub struct RouteOptions {
     pub autoroute_threads: Option<usize>,
     #[serde(default)]
     pub settings: Vec<String>,
+    #[serde(default)]
+    pub pairs: Vec<PairSpec>,
+    #[serde(default)]
+    pub pair_skew_mm: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PairSpec {
+    pub p: String,
+    pub n: String,
+    #[serde(default)]
+    pub gap_mm: Option<f64>,
+    #[serde(default)]
+    pub skew_mm: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

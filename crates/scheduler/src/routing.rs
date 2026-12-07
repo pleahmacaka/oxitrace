@@ -7,6 +7,7 @@ use oxitrace_io::{
     read_rules_router_settings, replace_routes_with_session, write_ses,
 };
 use oxitrace_protocol::RouteOptions;
+use oxitrace_router::diffpair::{DiffPair, route_with_pairs};
 use oxitrace_router::pipeline::{JobControl, RoutingSummary, route_board_with};
 use oxitrace_router::post_load::{prepare_loaded_board, prepare_loaded_kicad_board};
 use oxitrace_router::settings::RouterSettings;
@@ -166,6 +167,51 @@ fn router_settings(
     apply_route_options(&mut settings, options);
 
     settings
+}
+
+const DEFAULT_PAIR_SKEW_MM: f64 = 0.1;
+
+pub fn diff_pairs(board: &BasicBoard, options: &RouteOptions) -> Result<Vec<DiffPair>, String> {
+    options
+        .pairs
+        .iter()
+        .map(|p| {
+            for name in [&p.p, &p.n] {
+                if board.rules.nets.get_by_name(name).is_empty() {
+                    return Err(format!("unknown net {name}"));
+                }
+            }
+
+            Ok(DiffPair {
+                p: p.p.clone(),
+                n: p.n.clone(),
+                gap_mm: p.gap_mm,
+                layer_gaps_mm: Vec::new(),
+                skew_mm: p.skew_mm,
+            })
+        })
+        .collect()
+}
+
+pub fn route_with(
+    board: &mut BasicBoard,
+    settings: &RouterSettings,
+    control: Option<Arc<dyn JobControl>>,
+    pairs: &[DiffPair],
+    skew_mm: Option<f64>,
+) -> RoutingSummary {
+    if pairs.is_empty() {
+        return route_board_with(board, settings, control);
+    }
+
+    route_with_pairs(
+        board,
+        settings,
+        control,
+        pairs,
+        skew_mm.unwrap_or(DEFAULT_PAIR_SKEW_MM),
+    )
+    .0
 }
 
 pub fn apply_route_options(settings: &mut RouterSettings, options: &RouteOptions) {

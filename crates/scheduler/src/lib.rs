@@ -20,7 +20,8 @@ use oxitrace_router::pipeline::{JobControl, RoutePhase};
 
 pub use diagnosis::unrouted_connections;
 pub use routing::{
-    LoadedBoard, SessionWriter, apply_route_options, apply_settings, has_json_extension,
+    LoadedBoard, SessionWriter, apply_route_options, apply_settings, diff_pairs,
+    has_json_extension, route_with,
 };
 pub use session::{Session, SessionHandle, Sessions, session_request};
 pub use views::{board_view, diff_view, item_view, metrics};
@@ -176,7 +177,14 @@ impl Scheduler {
             name,
             Box::new(move |handle: &JobHandle| {
                 let mut loaded = LoadedBoard::load(&dsn, &file_name, &options)?;
-                let summary = loaded.route(Some(handle.control()));
+                let pairs = diff_pairs(&loaded.board, &options)?;
+                let summary = route_with(
+                    &mut loaded.board,
+                    &loaded.settings,
+                    Some(handle.control()),
+                    &pairs,
+                    options.pair_skew_mm,
+                );
 
                 Ok(JobOutput {
                     stop_reason: summary.stop_reason.map(|r| format!("{r:?}")),
