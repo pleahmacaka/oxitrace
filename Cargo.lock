@@ -4241,6 +4241,7 @@ dependencies = [
  "base64 0.23.1",
  "oxitrace-daemon",
  "oxitrace-protocol",
+ "oxitrace-router",
  "rmcp",
  "schemars",
  "serde",

@@ -20,6 +20,7 @@ use oxitrace_protocol::{
     JobId, JobInfo, JobState, Request, Response, RouteOptions, SessionId, ViolationSummary,
 };
 use oxitrace_router::diffpair::{DiffPair, PairResult, parse_pairs_file, route_with_pairs};
+use oxitrace_router::impedance::{self, Stackup, geometry};
 use oxitrace_router::net_incompletes::{incomplete_count, maximum_connections};
 use oxitrace_router::pipeline::{JobControl, RoutePhase, RoutingSummary, StopReason};
 use oxitrace_router::tune::{parse_layer_heights, parse_tune_file, tune};
@@ -229,6 +230,37 @@ enum Command {
         #[command(flatten)]
         client: ClientArgs,
     },
+    Impedance(ImpedanceArgs),
+}
+
+#[derive(Args)]
+struct ImpedanceArgs {
+    #[arg(long)]
+    er: f64,
+
+    #[arg(long, value_name = "MM", conflicts_with_all = ["above", "below"])]
+    height: Option<f64>,
+
+    #[arg(long, value_name = "MM", requires = "below")]
+    above: Option<f64>,
+
+    #[arg(long, value_name = "MM", requires = "above")]
+    below: Option<f64>,
+
+    #[arg(long, value_name = "MM", default_value_t = 0.035)]
+    thickness: f64,
+
+    #[arg(long, value_name = "OHMS")]
+    ohms: Option<f64>,
+
+    #[arg(long, value_name = "OHMS")]
+    diff: Option<f64>,
+
+    #[arg(long, value_name = "MM")]
+    width: Option<f64>,
+
+    #[arg(long, value_name = "MM")]
+    gap: Option<f64>,
 }
 
 #[derive(Args, Clone, Default)]
@@ -794,6 +826,28 @@ fn detach(command: &mut std::process::Command) {
     command.process_group(0);
 }
 
+fn impedance(args: &ImpedanceArgs) -> Result<(), String> {
+    let stackup = Stackup {
+        geometry: geometry(args.height, args.above, args.below)?,
+        permittivity: args.er,
+        thickness_mm: args.thickness,
+    };
+    let design = stackup.design(&impedance::Target {
+        width_mm: args.width,
+        ohms: args.ohms,
+        diff_ohms: args.diff,
+        gap_mm: args.gap,
+    })?;
+
+    println!("width {:.4} mm: {:.2} ohm", design.width_mm, design.ohms);
+
+    if let (Some(gap), Some(diff)) = (design.gap_mm, design.diff_ohms) {
+        println!("gap {gap:.4} mm: {diff:.2} ohm differential");
+    }
+
+    Ok(())
+}
+
 fn daemon(action: &DaemonAction) -> Result<(), String> {
     match action {
         DaemonAction::Start {
@@ -917,6 +971,7 @@ fn run_command(command: &Command) -> Result<(), String> {
 
             outcome.map_err(|e| e.to_string())
         }
+        Command::Impedance(args) => impedance(args),
         Command::Api { addr, client } => {
             start_daemon(None, &AnalyticsArgs::default(), client)?;
             eprintln!("api listening on http://{addr}/api/v1");

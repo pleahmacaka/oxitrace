@@ -10,6 +10,7 @@ axum = "0.8.9"
 base64 = "0.23.1"
 oxitrace-daemon = { version = "0.1.0", path = "../daemon" }
 oxitrace-protocol = { version = "0.1.0", path = "../protocol" }
+oxitrace-router = { version = "0.1.0", path = "../router" }
 rmcp = { version = "3.12.1", features = ["server", "macros", "transport-io", "transport-streamable-http-server"] }
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }

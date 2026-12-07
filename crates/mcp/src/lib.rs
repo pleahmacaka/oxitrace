@@ -10,6 +10,7 @@ use oxitrace_protocol::{
     EditCommand, ExportFormat, JobId, Request, Response, RouteOptions, SessionId, SessionOp,
     TuneGroupSpec,
 };
+use oxitrace_router::impedance::{Stackup, Target, geometry};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -170,6 +171,32 @@ pub struct TuneGroupParams {
     pub nets: Vec<String>,
     pub tolerance_mm: Option<f64>,
     pub target_mm: Option<f64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ImpedanceParams {
+    #[schemars(description = "Relative permittivity of the dielectric, for example 4.3 for FR4")]
+    pub er: f64,
+    #[schemars(
+        description = "Microstrip: dielectric height between the trace and its plane in mm"
+    )]
+    pub height_mm: Option<f64>,
+    #[schemars(description = "Stripline: dielectric between the trace and the plane above in mm")]
+    pub above_mm: Option<f64>,
+    #[schemars(description = "Stripline: dielectric between the trace and the plane below in mm")]
+    pub below_mm: Option<f64>,
+    #[schemars(description = "Copper thickness in mm (default 0.035, 1 oz)")]
+    pub thickness_mm: Option<f64>,
+    #[schemars(description = "Target single-ended impedance in ohms")]
+    pub ohms: Option<f64>,
+    #[schemars(description = "Target differential impedance in ohms")]
+    pub diff_ohms: Option<f64>,
+    #[schemars(description = "Fixed trace width in mm; the result then reports its impedance")]
+    pub width_mm: Option<f64>,
+    #[schemars(
+        description = "Fixed pair gap in mm; with diff_ohms the width is solved for this gap"
+    )]
+    pub gap_mm: Option<f64>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -479,6 +506,37 @@ impl OxtServer {
         };
 
         self.session_tool(p.session, op).await
+    }
+
+    #[tool(
+        description = "Controlled impedance: trace width for a target single-ended impedance, and the gap (or width) for a differential target. Microstrip for outer layers (height above the plane), stripline for inner layers (dielectric above and below). Computes from the given stackup; does not touch a board."
+    )]
+    async fn impedance(&self, Parameters(p): Parameters<ImpedanceParams>) -> ToolResult {
+        let geometry = match geometry(p.height_mm, p.above_mm, p.below_mm) {
+            Ok(g) => g,
+            Err(e) => return failure(e),
+        };
+        let stackup = Stackup {
+            geometry,
+            permittivity: p.er,
+            thickness_mm: p.thickness_mm.unwrap_or(0.035),
+        };
+        let target = Target {
+            width_mm: p.width_mm,
+            ohms: p.ohms,
+            diff_ohms: p.diff_ohms,
+            gap_mm: p.gap_mm,
+        };
+
+        match stackup.design(&target) {
+            Ok(d) => text(&serde_json::json!({
+                "width_mm": d.width_mm,
+                "ohms": d.ohms,
+                "gap_mm": d.gap_mm,
+                "diff_ohms": d.diff_ohms,
+            })),
+            Err(e) => failure(e),
+        }
     }
 
     #[tool(
