@@ -618,8 +618,12 @@ fn build_racers(
     job: &Arc<JobBudget>,
     stop: &Arc<AtomicBool>,
 ) -> (Vec<BatchAutorouter>, Arc<TailWatch>) {
-    let tail = Arc::new(TailWatch::default());
-    let racers = race_variants(settings, board)
+    let variants = race_variants(settings, board);
+    let tail = Arc::new(TailWatch {
+        racers: variants.len(),
+        ..TailWatch::default()
+    });
+    let racers = variants
         .into_iter()
         .map(|(variant, forward, name)| {
             let control = RaceControl {
@@ -645,6 +649,8 @@ fn build_racers(
 #[derive(Default)]
 pub struct TailWatch {
     reached: Mutex<Option<Instant>>,
+    settled: Mutex<Vec<BTreeSet<i32>>>,
+    racers: usize,
 }
 
 impl TailWatch {
@@ -655,6 +661,17 @@ impl TailWatch {
                 .unwrap_or_else(PoisonError::into_inner)
                 .get_or_insert_with(Instant::now);
         }
+    }
+
+    fn settle(&self, open: &BTreeSet<i32>) -> bool {
+        if open.is_empty() {
+            return false;
+        }
+
+        let mut settled = self.settled.lock().unwrap_or_else(PoisonError::into_inner);
+        settled.push(open.clone());
+
+        settled.iter().filter(|s| *s == open).count() * 2 >= self.racers
     }
 
     fn deadline(&self, started: Instant) -> Option<Instant> {
@@ -674,6 +691,16 @@ struct RaceControl {
 impl JobControl for RaceControl {
     fn cancel_requested(&self) -> bool {
         self.stop.load(AtomicOrdering::Relaxed) || self.parent.is_timed_out()
+    }
+
+    fn settled(&self, open: &BTreeSet<i32>) -> bool {
+        let settled = self.tail.as_ref().is_some_and(|t| t.settle(open));
+
+        if settled {
+            self.stop.store(true, AtomicOrdering::Relaxed);
+        }
+
+        settled
     }
 
     fn checkpoint(&self, board: &BasicBoard, phase: RoutePhase, pass: i32) {
@@ -752,7 +779,9 @@ fn autoroute(
         (!parse_strategies(&settings.fallback_strategies).is_empty()).then(|| board.clone());
     router.run_batch_loop(board);
 
-    if let Some(input) = input {
+    if let Some(input) = input
+        && !router.job.settled(&open_nets(board))
+    {
         let mut runner = FallbackRunner {
             settings: &settings,
             job: Arc::clone(&router.job),

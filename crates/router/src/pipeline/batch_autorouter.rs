@@ -51,6 +51,10 @@ pub trait JobControl: Send + Sync {
     fn cancel_requested(&self) -> bool;
 
     fn checkpoint(&self, board: &BasicBoard, phase: RoutePhase, pass: i32);
+
+    fn settled(&self, _open: &BTreeSet<i32>) -> bool {
+        false
+    }
 }
 
 pub struct JobBudget {
@@ -93,6 +97,10 @@ impl JobBudget {
         if let Some(control) = &self.control {
             control.checkpoint(board, phase, pass);
         }
+    }
+
+    pub fn settled(&self, open: &BTreeSet<i32>) -> bool {
+        self.control.as_ref().is_some_and(|c| c.settled(open))
     }
 
     pub fn is_timed_out(&self) -> bool {
