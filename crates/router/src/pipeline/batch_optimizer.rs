@@ -80,6 +80,7 @@ pub struct BatchOptimizer<'a> {
     min_cumulative_trace_length: f64,
     total_items_optimized: i32,
     deadline: Option<Instant>,
+    last_evaluation: Duration,
 }
 
 impl<'a> BatchOptimizer<'a> {
@@ -92,6 +93,7 @@ impl<'a> BatchOptimizer<'a> {
             min_cumulative_trace_length: 0.0,
             total_items_optimized: 0,
             deadline: None,
+            last_evaluation: Duration::ZERO,
         }
     }
 
@@ -134,6 +136,7 @@ impl<'a> BatchOptimizer<'a> {
         while (optimizer.max_passes <= 0 || current_pass < optimizer.max_passes)
             && self.total_items_optimized < optimizer.max_items
             && !self.is_stop_requested()
+            && !self.next_pass_misses_deadline()
         {
             current_pass += 1;
             self.job
@@ -214,6 +217,11 @@ impl<'a> BatchOptimizer<'a> {
             items_optimized: self.total_items_optimized,
             skipped_by_preflight: false,
         }
+    }
+
+    fn next_pass_misses_deadline(&self) -> bool {
+        self.deadline
+            .is_some_and(|d| d.saturating_duration_since(Instant::now()) < self.last_evaluation)
     }
 
     fn slide_steps(&self, board: &mut BasicBoard) {
@@ -310,6 +318,7 @@ impl<'a> BatchOptimizer<'a> {
             );
         }
 
+        self.last_evaluation = pass_started.elapsed();
         self.total_items_optimized += tally.consumed;
         let stopped = tally.stopped;
 
