@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashSet};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -20,7 +20,7 @@ use super::batch_optimizer::{BatchOptimizer, OptimizerSummary};
 use super::dangling_copper::remove_dangling_copper;
 use super::design_blocks::blocked_airline_count;
 use super::exit_stubs;
-use crate::net_incompletes::all_airlines;
+use crate::net_incompletes::{all_airlines, incomplete_count};
 use crate::settings::RouterSettings;
 
 const AUTO_NECK_WIDTH_UM: f64 = 150.0;
@@ -312,6 +312,7 @@ impl FallbackRunner<'_> {
                         parent: Arc::clone(&self.job),
                         stop: Arc::clone(&stop),
                         forward: false,
+                        tail: None,
                     };
                     let job = Arc::new(JobBudget::new(&settings, Some(Arc::new(control))));
                     let board = input.deep_copy();
@@ -491,6 +492,10 @@ impl FallbackRunner<'_> {
     }
 }
 
+const MAX_RACE_ROUNDS: usize = 4;
+const TAIL_OPEN_LIMIT: i32 = 3;
+const MIN_TAIL_GRACE: Duration = Duration::from_secs(8);
+const TAIL_POLL: Duration = Duration::from_millis(100);
 const MIN_OPTIMIZER_TIME: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug)]
@@ -531,28 +536,37 @@ pub fn route_board_with(
         Arc::clone(&job),
     );
     let stop = Arc::new(AtomicBool::new(false));
-    let racers = race_variants(settings, board)
-        .into_iter()
-        .map(|(variant, forward, name)| {
-            let control = RaceControl {
-                parent: Arc::clone(&job),
-                stop: Arc::clone(&stop),
-                forward,
-            };
-            let budget = Arc::new(JobBudget::new(&variant, Some(Arc::new(control))));
-
-            let remove = !variant.fanout_enabled;
-
-            let mut racer = BatchAutorouter::new(board, variant, remove, budget);
-            racer.strategy_name = Some(name);
-
-            racer
-        })
-        .collect::<Vec<_>>();
+    let (racers, tail) = build_racers(settings, board, &job, &stop);
     let exit_stub_items = exit_stubs::apply(settings, board);
 
     if router_enabled && !job.is_timed_out() && racers.len() > 1 {
-        router = race(board, racers, &stop);
+        let mut round = (racers, tail);
+        let mut rounds = 1;
+
+        loop {
+            let entry = (rounds > 1).then(|| board.clone());
+            let (winner, cut) = race(board, round.0, &stop, &round.1);
+
+            if let Some(entry) = entry
+                && !Outcome::of("race", board)
+                    .0
+                    .compare(&Outcome::of("race", &entry).0)
+                    .is_lt()
+            {
+                *board = entry;
+
+                break;
+            }
+
+            router = winner;
+
+            if !cut || rounds >= MAX_RACE_ROUNDS || job.is_timed_out() {
+                break;
+            }
+
+            rounds += 1;
+            round = build_racers(settings, board, &job, &stop);
+        }
     } else if router_enabled && !job.is_timed_out() {
         router = autoroute(board, router, true);
     } else if settings.fanout_enabled && !job.is_timed_out() {
@@ -598,10 +612,63 @@ pub fn route_board_with(
     }
 }
 
+fn build_racers(
+    settings: &RouterSettings,
+    board: &BasicBoard,
+    job: &Arc<JobBudget>,
+    stop: &Arc<AtomicBool>,
+) -> (Vec<BatchAutorouter>, Arc<TailWatch>) {
+    let tail = Arc::new(TailWatch::default());
+    let racers = race_variants(settings, board)
+        .into_iter()
+        .map(|(variant, forward, name)| {
+            let control = RaceControl {
+                parent: Arc::clone(job),
+                stop: Arc::clone(stop),
+                forward,
+                tail: Some(Arc::clone(&tail)),
+            };
+            let budget = Arc::new(JobBudget::new(&variant, Some(Arc::new(control))));
+
+            let remove = !variant.fanout_enabled;
+
+            let mut racer = BatchAutorouter::new(board, variant, remove, budget);
+            racer.strategy_name = Some(name);
+
+            racer
+        })
+        .collect();
+
+    (racers, tail)
+}
+
+#[derive(Default)]
+pub struct TailWatch {
+    reached: Mutex<Option<Instant>>,
+}
+
+impl TailWatch {
+    fn observe(&self, open: i32) {
+        if open > 0 && open <= TAIL_OPEN_LIMIT {
+            self.reached
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_or_insert_with(Instant::now);
+        }
+    }
+
+    fn deadline(&self, started: Instant) -> Option<Instant> {
+        let reached = *self.reached.lock().unwrap_or_else(PoisonError::into_inner);
+
+        reached.map(|t| t + (t.saturating_duration_since(started) / 2).max(MIN_TAIL_GRACE))
+    }
+}
+
 struct RaceControl {
     parent: Arc<JobBudget>,
     stop: Arc<AtomicBool>,
     forward: bool,
+    tail: Option<Arc<TailWatch>>,
 }
 
 impl JobControl for RaceControl {
@@ -610,6 +677,12 @@ impl JobControl for RaceControl {
     }
 
     fn checkpoint(&self, board: &BasicBoard, phase: RoutePhase, pass: i32) {
+        if phase == RoutePhase::Autoroute
+            && let Some(tail) = &self.tail
+        {
+            tail.observe(incomplete_count(board));
+        }
+
         if self.forward {
             self.parent.checkpoint(board, phase, pass);
         }
@@ -696,11 +769,12 @@ fn race(
     board: &mut BasicBoard,
     racers: Vec<BatchAutorouter>,
     stop: &AtomicBool,
-) -> BatchAutorouter {
+    tail: &TailWatch,
+) -> (BatchAutorouter, bool) {
     let winner = OnceLock::new();
     let started = Instant::now();
     let (done, finishes) = mpsc::channel();
-    let mut finished = thread::scope(|scope| {
+    let (cut, mut finished) = thread::scope(|scope| {
         let handles = racers
             .into_iter()
             .enumerate()
@@ -727,12 +801,13 @@ fn race(
             .collect::<Vec<_>>();
 
         drop(done);
-        cut_stragglers(&finishes, handles.len(), started, stop);
-
-        handles
+        let cut = cut_stragglers(&finishes, handles.len(), started, stop, tail);
+        let finished = handles
             .into_iter()
             .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+
+        (cut, finished)
     });
 
     let pick = winner.get().copied().unwrap_or_else(|| {
@@ -742,8 +817,9 @@ fn race(
     });
     let (_, copy, racer) = finished.swap_remove(pick);
     *board = copy;
+    stop.store(false, AtomicOrdering::Relaxed);
 
-    racer
+    (racer, cut && winner.get().is_none())
 }
 
 fn open_nets(board: &BasicBoard) -> BTreeSet<i32> {
@@ -755,16 +831,22 @@ fn cut_stragglers(
     total: usize,
     started: Instant,
     stop: &AtomicBool,
-) {
+    tail: &TailWatch,
+) -> bool {
     let mut count = 0;
-    let mut deadline = None;
+    let mut deadline: Option<Instant> = None;
     let mut shared: Option<BTreeSet<i32>> = None;
     let mut agreed = true;
 
     while count < total {
-        let wait = deadline.map_or(Duration::MAX, |d: Instant| {
-            d.saturating_duration_since(Instant::now())
-        });
+        let tail_deadline = tail.deadline(started);
+        let wait = [deadline, tail_deadline]
+            .into_iter()
+            .flatten()
+            .min()
+            .map_or(TAIL_POLL, |d| {
+                d.saturating_duration_since(Instant::now()).min(TAIL_POLL)
+            });
 
         match finishes.recv_timeout(wait) {
             Ok(open) => {
@@ -781,18 +863,30 @@ fn cut_stragglers(
                     if agreed {
                         stop.store(true, AtomicOrdering::Relaxed);
 
-                        return;
+                        return false;
                     }
 
                     deadline = Some(Instant::now() + started.elapsed() / 2);
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                stop.store(true, AtomicOrdering::Relaxed);
+                let now = Instant::now();
 
-                return;
+                if tail_deadline.is_some_and(|d| now >= d) {
+                    stop.store(true, AtomicOrdering::Relaxed);
+
+                    return true;
+                }
+
+                if deadline.is_some_and(|d| now >= d) {
+                    stop.store(true, AtomicOrdering::Relaxed);
+
+                    return false;
+                }
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return false,
         }
     }
+
+    false
 }
