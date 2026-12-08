@@ -1,7 +1,7 @@
 // ported from: autoroute/pipeline/RoutingPipeline.java, autoroute/pipeline/RoutingFallback.java, autoroute/pipeline/RoutingFallbackRunner.java, autoroute/pipeline/RoutingSupervisor.java
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, OnceLock, mpsc};
@@ -718,7 +718,8 @@ fn race(
                         stop.store(true, AtomicOrdering::Relaxed);
                     }
 
-                    let _ = done.send(());
+                    let open = (!racer.job.is_cancelled()).then(|| open_nets(&copy));
+                    let _ = done.send(open);
 
                     (outcome, copy, racer)
                 })
@@ -745,14 +746,20 @@ fn race(
     racer
 }
 
+fn open_nets(board: &BasicBoard) -> BTreeSet<i32> {
+    all_airlines(board).iter().map(|l| l.net).collect()
+}
+
 fn cut_stragglers(
-    finishes: &mpsc::Receiver<()>,
+    finishes: &mpsc::Receiver<Option<BTreeSet<i32>>>,
     total: usize,
     started: Instant,
     stop: &AtomicBool,
 ) {
     let mut count = 0;
     let mut deadline = None;
+    let mut shared: Option<BTreeSet<i32>> = None;
+    let mut agreed = true;
 
     while count < total {
         let wait = deadline.map_or(Duration::MAX, |d: Instant| {
@@ -760,10 +767,23 @@ fn cut_stragglers(
         });
 
         match finishes.recv_timeout(wait) {
-            Ok(()) => {
+            Ok(open) => {
                 count += 1;
 
+                match open {
+                    Some(o) if !o.is_empty() && shared.as_ref().is_none_or(|s| *s == o) => {
+                        shared = Some(o);
+                    }
+                    _ => agreed = false,
+                }
+
                 if deadline.is_none() && count * 2 >= total {
+                    if agreed {
+                        stop.store(true, AtomicOrdering::Relaxed);
+
+                        return;
+                    }
+
                     deadline = Some(Instant::now() + started.elapsed() / 2);
                 }
             }
