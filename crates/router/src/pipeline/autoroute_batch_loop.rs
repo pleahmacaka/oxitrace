@@ -12,6 +12,8 @@ use super::batch_autorouter::{
 };
 use super::batch_fanout::{fanout_board, smd_pins};
 
+const IMPROVED_STAGNATION_PASS_LIMIT: i32 = 4;
+
 impl BatchAutorouter {
     pub fn run_batch_loop(&mut self, board: &mut BasicBoard) -> bool {
         let any_routable = (0..self.settings.layer_count())
@@ -56,7 +58,13 @@ impl BatchAutorouter {
         let mut last_best_score = f32::NEG_INFINITY;
         let mut global_best_score = f32::NEG_INFINITY;
         let mut pass_of_best_score = 0;
-        let stagnation_pass_limit = self.settings.stagnation_pass_limit;
+        let stagnation_pass_limit = if self.settings.deterministic {
+            self.settings.stagnation_pass_limit
+        } else {
+            self.settings
+                .stagnation_pass_limit
+                .min(IMPROVED_STAGNATION_PASS_LIMIT)
+        };
 
         while continue_autorouting && !self.is_stop_requested() {
             self.job
