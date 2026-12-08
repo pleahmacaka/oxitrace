@@ -23,6 +23,7 @@ struct Reader<'a> {
     lexer: Lexer,
     scale: f64,
     net: Option<(i32, usize)>,
+    wires: Vec<(Wire, (i32, usize))>,
 }
 
 pub fn replace_routes_with_session(board: &mut BasicBoard, ses: &[u8]) -> Result<(), String> {
@@ -42,9 +43,16 @@ pub fn replace_routes_with_session(board: &mut BasicBoard, ses: &[u8]) -> Result
         lexer: Lexer::from_bytes(ses),
         scale: 1.0,
         net: None,
+        wires: Vec::new(),
     };
 
-    reader.read().map_err(|e| format!("session: {e}"))
+    reader.read().map_err(|e| format!("session: {e}"))?;
+
+    for (wire, net) in std::mem::take(&mut reader.wires) {
+        reader.insert_wire(&wire, net);
+    }
+
+    Ok(())
 }
 
 impl Reader<'_> {
@@ -134,9 +142,9 @@ impl Reader<'_> {
             prev = token;
         }
 
-        if let Some(mut wire) = wire {
+        if let (Some(mut wire), Some(net)) = (wire, self.net) {
             wire.fixed = fixed;
-            self.insert_wire(&wire);
+            self.wires.push((wire, net));
         }
 
         Ok(())
@@ -217,10 +225,7 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn insert_wire(&mut self, wire: &Wire) {
-        let Some((net, net_class)) = self.net else {
-            return;
-        };
+    fn insert_wire(&mut self, wire: &Wire, (net, net_class): (i32, usize)) {
         let Some(layer) = self
             .board
             .layer_structure
