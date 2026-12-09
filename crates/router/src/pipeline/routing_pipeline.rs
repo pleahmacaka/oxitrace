@@ -500,6 +500,7 @@ impl FallbackRunner<'_> {
 }
 
 const MAX_RACE_ROUNDS: usize = 4;
+const RESIDUAL_ROUNDS: u32 = 3;
 const MEMORY_DROP_INTERVAL: Duration = Duration::from_millis(500);
 const TAIL_OPEN_LIMIT: i32 = 3;
 const MIN_TAIL_GRACE: Duration = Duration::from_secs(8);
@@ -550,30 +551,48 @@ pub fn route_board_with(
     if router_enabled && !job.is_timed_out() && racers.len() > 1 {
         let mut round = (racers, tail);
         let mut rounds = 1;
+        let mut residual_rounds = 0;
+        let input = board.clone();
+        let mut restarted_from: Option<BasicBoard> = None;
 
         loop {
-            let entry = (rounds > 1).then(|| board.clone());
+            let entry = restarted_from
+                .take()
+                .or_else(|| (rounds > 1).then(|| board.clone()));
             let (winner, cut) = race(board, round.0, &stop, &round.1);
 
-            if let Some(entry) = entry
-                && !Outcome::of("race", board)
-                    .0
-                    .compare(&Outcome::of("race", &entry).0)
-                    .is_lt()
-            {
-                *board = entry;
+            let improved = match entry {
+                Some(entry)
+                    if !Outcome::of("race", board)
+                        .0
+                        .compare(&Outcome::of("race", &entry).0)
+                        .is_lt() =>
+                {
+                    *board = entry;
 
+                    false
+                }
+                _ => {
+                    router = winner;
+
+                    true
+                }
+            };
+            let retry = !(improved && cut)
+                && residual_rounds < RESIDUAL_ROUNDS
+                && residual(settings, incomplete_count(board));
+
+            if !(retry || improved && cut && rounds < MAX_RACE_ROUNDS) || job.is_timed_out() {
                 break;
             }
 
-            router = winner;
-
-            if !cut || rounds >= MAX_RACE_ROUNDS || job.is_timed_out() {
-                break;
+            if retry {
+                residual_rounds += 1;
+                restarted_from = Some(std::mem::replace(board, input.clone()));
             }
 
             rounds += 1;
-            round = build_racers(settings, board, &job, &stop);
+            round = build_racers(&perturbed(settings, residual_rounds), board, &job, &stop);
         }
     } else if router_enabled && !job.is_timed_out() {
         router = autoroute(board, router, true);
@@ -793,7 +812,7 @@ fn race_variants(
     for seed in 1..settings.multi_start {
         let mut variant = settings.clone();
         variant.autoroute_max_threads = 1;
-        variant.shuffle_seed = seed as u64;
+        variant.shuffle_seed = settings.shuffle_seed * 1000 + seed as u64;
         variants.push((variant, false, format!("shuffle-{seed}")));
     }
 
@@ -970,4 +989,15 @@ fn cut_stragglers(
     }
 
     false
+}
+
+fn perturbed(settings: &RouterSettings, residual_rounds: u32) -> RouterSettings {
+    let mut next = settings.clone();
+
+    if residual_rounds > 0 {
+        next.via_costs = settings.via_costs * (1 + residual_rounds as i32);
+        next.shuffle_seed = settings.shuffle_seed + u64::from(residual_rounds);
+    }
+
+    next
 }
