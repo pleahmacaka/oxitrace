@@ -21,6 +21,7 @@ use crate::maze::{AutorouteControl, AutorouteDatabase, AutorouteEngine, Connecti
 use crate::settings::RouterSettings;
 
 const STAGNATION_PASS_LIMIT: i32 = 3;
+const CHURN_PASS_LIMIT: i32 = 2;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FanoutRunSummary {
@@ -293,6 +294,8 @@ pub fn fanout_board(router: &mut BatchAutorouter, board: &mut BasicBoard) -> Fan
     let mut previous_board_state = i64::MIN;
     let mut identical_passes = 0;
     let mut last_board_hash = board_hash(board);
+    let mut fewest_routed = i32::MAX;
+    let mut churn_passes = 0;
 
     for pass_no in 0..settings.fanout_max_passes {
         if deadline.as_ref().is_some_and(|d| d.limit_exceeded()) {
@@ -309,6 +312,17 @@ pub fn fanout_board(router: &mut BatchAutorouter, board: &mut BasicBoard) -> Fan
 
         if routed_count == 0 {
             break;
+        }
+
+        if routed_count < fewest_routed {
+            fewest_routed = routed_count;
+            churn_passes = 0;
+        } else {
+            churn_passes += 1;
+
+            if !settings.deterministic && churn_passes >= CHURN_PASS_LIMIT {
+                break;
+            }
         }
 
         let via_count = board.items().filter(|i| i.is_via()).count() as i64;
