@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashSet};
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,6 +20,7 @@ use super::batch_optimizer::{BatchOptimizer, OptimizerSummary};
 use super::dangling_copper::remove_dangling_copper;
 use super::design_blocks::blocked_airline_count;
 use super::exit_stubs;
+use super::memory_pressure::memory_low;
 use crate::net_incompletes::{all_airlines, incomplete_count};
 use crate::settings::RouterSettings;
 
@@ -313,6 +314,7 @@ impl FallbackRunner<'_> {
                         stop: Arc::clone(&stop),
                         forward: false,
                         tail: None,
+                        rank: 0,
                     };
                     let job = Arc::new(JobBudget::new(&settings, Some(Arc::new(control))));
                     let board = input.deep_copy();
@@ -375,7 +377,7 @@ impl FallbackRunner<'_> {
         board: &mut BasicBoard,
         default: BatchAutorouter,
         strategies: &[Strategy],
-        input: &BasicBoard,
+        input: Option<&BasicBoard>,
     ) -> BatchAutorouter {
         let (best, best_baseline) = Outcome::of("default", board);
 
@@ -412,7 +414,8 @@ impl FallbackRunner<'_> {
             continued_from = Some(best_attempt.id);
         }
 
-        if !self.settings.deterministic
+        if let Some(input) = input
+            && !self.settings.deterministic
             && alternatives.len() > 1
             && !self.job.is_timed_out()
             && !best_attempt.outcome.is_complete_and_clean()
@@ -433,6 +436,10 @@ impl FallbackRunner<'_> {
         };
 
         for strategy in sequential {
+            let Some(input) = input else {
+                break;
+            };
+
             if self.job.is_timed_out() || best_attempt.outcome.is_complete_and_clean() {
                 break;
             }
@@ -493,6 +500,7 @@ impl FallbackRunner<'_> {
 }
 
 const MAX_RACE_ROUNDS: usize = 4;
+const MEMORY_DROP_INTERVAL: Duration = Duration::from_millis(500);
 const TAIL_OPEN_LIMIT: i32 = 3;
 const MIN_TAIL_GRACE: Duration = Duration::from_secs(8);
 const TAIL_POLL: Duration = Duration::from_millis(100);
@@ -621,16 +629,19 @@ fn build_racers(
     let variants = race_variants(settings, board);
     let tail = Arc::new(TailWatch {
         racers: variants.len(),
+        survivors: AtomicUsize::new(variants.len()),
         ..TailWatch::default()
     });
     let racers = variants
         .into_iter()
-        .map(|(variant, forward, name)| {
+        .enumerate()
+        .map(|(rank, (variant, forward, name))| {
             let control = RaceControl {
                 parent: Arc::clone(job),
                 stop: Arc::clone(stop),
                 forward,
                 tail: Some(Arc::clone(&tail)),
+                rank,
             };
             let budget = Arc::new(JobBudget::new(&variant, Some(Arc::new(control))));
 
@@ -651,9 +662,37 @@ pub struct TailWatch {
     reached: Mutex<Option<Instant>>,
     settled: Mutex<Vec<BTreeSet<i32>>>,
     racers: usize,
+    survivors: AtomicUsize,
+    last_drop: Mutex<Option<Instant>>,
 }
 
 impl TailWatch {
+    fn dropped(&self, rank: usize) -> bool {
+        if rank > 0 && memory_low() {
+            self.drop_one_racer();
+        }
+
+        rank >= self.survivors.load(AtomicOrdering::Relaxed)
+    }
+
+    fn drop_one_racer(&self) {
+        let Ok(mut last) = self.last_drop.try_lock() else {
+            return;
+        };
+        let now = Instant::now();
+
+        if last.is_some_and(|t| now - t < MEMORY_DROP_INTERVAL) {
+            return;
+        }
+
+        *last = Some(now);
+        let _ = self
+            .survivors
+            .try_update(AtomicOrdering::Relaxed, AtomicOrdering::Relaxed, |n| {
+                (n > 1).then(|| n - 1)
+            });
+    }
+
     fn observe(&self, open: i32) {
         if open > 0 && open <= TAIL_OPEN_LIMIT {
             self.reached
@@ -686,11 +725,14 @@ struct RaceControl {
     stop: Arc<AtomicBool>,
     forward: bool,
     tail: Option<Arc<TailWatch>>,
+    rank: usize,
 }
 
 impl JobControl for RaceControl {
     fn cancel_requested(&self) -> bool {
-        self.stop.load(AtomicOrdering::Relaxed) || self.parent.is_timed_out()
+        self.stop.load(AtomicOrdering::Relaxed)
+            || self.parent.is_timed_out()
+            || self.tail.as_ref().is_some_and(|t| t.dropped(self.rank))
     }
 
     fn settled(&self, open: &BTreeSet<i32>) -> bool {
@@ -775,20 +817,18 @@ fn autoroute(
         strategies.retain(|s| s.continue_best);
     }
 
-    let input =
-        (!parse_strategies(&settings.fallback_strategies).is_empty()).then(|| board.clone());
+    let fallback = !parse_strategies(&settings.fallback_strategies).is_empty();
+    let input = (fallback && strategies.iter().any(|s| !s.continue_best)).then(|| board.clone());
     router.run_batch_loop(board);
 
-    if let Some(input) = input
-        && !router.job.settled(&open_nets(board))
-    {
+    if fallback && !router.job.settled(&open_nets(board)) {
         let mut runner = FallbackRunner {
             settings: &settings,
             job: Arc::clone(&router.job),
             next_id: 0,
             pass_loop_starts: HashSet::new(),
         };
-        router = runner.run(board, router, &strategies, &input);
+        router = runner.run(board, router, &strategies, input.as_ref());
     }
 
     router
@@ -814,6 +854,14 @@ fn race(
 
                 scope.spawn(move || {
                     let racer = autoroute(&mut copy, racer, false);
+                    let cancelled = racer.job.is_cancelled();
+
+                    if cancelled && tail.dropped(i) {
+                        let _ = done.send(None);
+
+                        return None;
+                    }
+
                     let (outcome, _) = Outcome::of("race", &copy);
 
                     if outcome.unrouted == 0 && outcome.new_or_changed == 0 && winner.set(i).is_ok()
@@ -821,10 +869,10 @@ fn race(
                         stop.store(true, AtomicOrdering::Relaxed);
                     }
 
-                    let open = (!racer.job.is_cancelled()).then(|| open_nets(&copy));
-                    let _ = done.send(open);
+                    let open = (!cancelled).then(|| open_nets(&copy));
+                    let _ = done.send(Some(open));
 
-                    (outcome, copy, racer)
+                    Some((i, outcome, copy, racer))
                 })
             })
             .collect::<Vec<_>>();
@@ -833,18 +881,21 @@ fn race(
         let cut = cut_stragglers(&finishes, handles.len(), started, stop, tail);
         let finished = handles
             .into_iter()
-            .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .filter_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
             .collect::<Vec<_>>();
 
         (cut, finished)
     });
 
-    let pick = winner.get().copied().unwrap_or_else(|| {
-        (0..finished.len())
-            .min_by(|&a, &b| finished[a].0.compare(&finished[b].0))
-            .unwrap_or_default()
-    });
-    let (_, copy, racer) = finished.swap_remove(pick);
+    let pick = winner
+        .get()
+        .and_then(|&w| finished.iter().position(|f| f.0 == w))
+        .unwrap_or_else(|| {
+            (0..finished.len())
+                .min_by(|&a, &b| finished[a].1.compare(&finished[b].1))
+                .unwrap_or_default()
+        });
+    let (_, _, copy, racer) = finished.swap_remove(pick);
     *board = copy;
     stop.store(false, AtomicOrdering::Relaxed);
 
@@ -856,8 +907,8 @@ fn open_nets(board: &BasicBoard) -> BTreeSet<i32> {
 }
 
 fn cut_stragglers(
-    finishes: &mpsc::Receiver<Option<BTreeSet<i32>>>,
-    total: usize,
+    finishes: &mpsc::Receiver<Option<Option<BTreeSet<i32>>>>,
+    mut total: usize,
     started: Instant,
     stop: &AtomicBool,
     tail: &TailWatch,
@@ -878,7 +929,8 @@ fn cut_stragglers(
             });
 
         match finishes.recv_timeout(wait) {
-            Ok(open) => {
+            Ok(None) => total -= 1,
+            Ok(Some(open)) => {
                 count += 1;
 
                 match open {

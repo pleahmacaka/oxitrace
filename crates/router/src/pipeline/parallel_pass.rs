@@ -4,9 +4,11 @@ use std::thread;
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind, ItemSet};
+use rustc_hash::FxHashSet;
 
 use super::autoroute_connection_router::{ConnectionAttempt, ConnectionRouter};
 use super::batch_autorouter::BatchAutorouter;
+use super::memory_pressure::memory_low;
 use crate::autoroute_attempt_result::AutorouteAttemptState;
 
 const MAX_RETRIES: u8 = 2;
@@ -79,7 +81,9 @@ fn route_on_snapshot(job: Job) -> Outcome {
         pass_no,
         ..
     } = job;
-    let mut board = (*snapshot).clone();
+    let before: Vec<Arc<Item>> = snapshot.items().cloned().collect();
+    let before_ids: FxHashSet<i32> = before.iter().map(|i| i.id).collect();
+    let mut board = Arc::try_unwrap(snapshot).unwrap_or_else(|shared| (*shared).clone());
     let item = board
         .item(work.item.id)
         .cloned()
@@ -102,7 +106,7 @@ fn route_on_snapshot(job: Job) -> Outcome {
     let mut inserted = Vec::new();
     let mut copyable = true;
 
-    for base in snapshot.items() {
+    for base in &before {
         match board.item(base.id) {
             Some(now) if Arc::ptr_eq(now, base) => {}
             Some(now) => {
@@ -121,7 +125,7 @@ fn route_on_snapshot(job: Job) -> Outcome {
         }
     }
 
-    for now in board.items().filter(|i| !snapshot.is_on_board(i.id)) {
+    for now in board.items().filter(|i| !before_ids.contains(&i.id)) {
         copyable &= is_copyable(now);
         inserted.push((
             (**now).clone(),
@@ -270,7 +274,10 @@ impl BatchAutorouter {
             loop {
                 let stopping = self.is_stop_requested();
 
-                while !stopping && in_flight.len() < threads * IN_FLIGHT_PER_THREAD {
+                while !stopping
+                    && in_flight.len() < threads * IN_FLIGHT_PER_THREAD
+                    && (in_flight.is_empty() || !memory_low())
+                {
                     let lookahead = queue.len().min(threads * LOOKAHEAD_PER_THREAD);
                     let busy_nets: BTreeSet<i32> = in_flight.values().map(|w| w.net).collect();
                     let pick = (0..lookahead).find(|&i| !busy_nets.contains(&queue[i].net));
