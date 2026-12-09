@@ -5,6 +5,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+oxitrace-board = { version = "0.1.0", path = "../crates/board" }
+oxitrace-geometry = { version = "0.1.0", path = "../crates/geometry" }
 oxitrace-io = { version = "0.1.0", path = "../crates/io" }
 oxitrace-router = { version = "0.1.0", path = "../crates/router" }
 serde_json = "1.0.154"

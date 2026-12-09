@@ -4,6 +4,7 @@ use std::process::{Command, Stdio};
 
 use super::{Result, workspace_root};
 use crate::quality::{Metrics, build_oxt, metrics, run_sampled};
+use crate::tscircuit;
 
 const MAX_SECONDS: u64 = 30 * 60;
 
@@ -58,7 +59,7 @@ impl Side {
     }
 }
 
-fn run(mut command: Command, dsn: &Path, ses: &Path, log: &Path) -> Result<Side> {
+fn run(mut command: Command, ses: &Path, log: &Path) -> Result<(f64, f64)> {
     if ses.exists() {
         fs::remove_file(ses)?;
     }
@@ -69,11 +70,15 @@ fn run(mut command: Command, dsn: &Path, ses: &Path, log: &Path) -> Result<Side>
         .stderr(File::create(log)?);
     let (seconds, peak_mb, _) = run_sampled(&mut command)?;
 
-    Ok(Side {
+    Ok((seconds, peak_mb))
+}
+
+fn side(dsn: &Path, ses: &Path, (seconds, peak_mb): (f64, f64)) -> Side {
+    Side {
         seconds,
         peak_mb,
         metrics: metrics(dsn, ses).ok(),
-    })
+    }
 }
 
 fn reach_seconds(log: &Path, open: i64) -> Option<f64> {
@@ -89,29 +94,57 @@ fn reach_seconds(log: &Path, open: i64) -> Option<f64> {
     })
 }
 
-const USAGE: &str = "usage: bench [--fastroute PATH] [--topola PATH] [FILTER]";
+const USAGE: &str = "usage: bench [--fastroute PATH] [--topola PATH] [--tscircuit PATH] [FILTER]";
 
 fn competitor(tool: &str, path: &str, dsn: &Path, ses: &Path) -> Command {
     let mut command = Command::new(path);
 
-    if tool == "fr" {
-        command
+    match tool {
+        "fr" => command
             .arg("-de")
             .arg(dsn)
             .arg("-do")
             .arg(ses)
-            .arg(format!("--max-time={MAX_SECONDS}"));
-    } else {
-        command
+            .arg(format!("--max-time={MAX_SECONDS}")),
+        "tsc" => command
+            .arg(ses.with_extension("srj.json"))
+            .arg(ses.with_extension("out.json"))
+            .arg(MAX_SECONDS.to_string()),
+        _ => command
             .arg(dsn)
             .arg("-o")
             .arg(ses)
             .arg("--multilayer")
             .arg("--skip-nets=")
-            .arg(format!("--wall-timeout={MAX_SECONDS}"));
-    }
+            .arg(format!("--wall-timeout={MAX_SECONDS}")),
+    };
 
     command
+}
+
+fn run_competitor(tool: &str, bin: &str, dsn: &Path, ses: &Path, log: &Path) -> Result<Side> {
+    if tool != "tsc" {
+        return Ok(side(
+            dsn,
+            ses,
+            run(competitor(tool, bin, dsn, ses), ses, log)?,
+        ));
+    }
+
+    let routed = ses.with_extension("out.json");
+
+    if routed.exists() {
+        fs::remove_file(&routed)?;
+    }
+
+    tscircuit::export(dsn, &ses.with_extension("srj.json"))?;
+    let timing = run(competitor(tool, bin, dsn, ses), ses, log)?;
+
+    if let Err(error) = tscircuit::import(dsn, &routed, ses) {
+        eprintln!("{}: {error}", routed.display());
+    }
+
+    Ok(side(dsn, ses, timing))
 }
 
 fn columns(tool: &str) -> String {
@@ -129,6 +162,7 @@ pub fn bench(args: &[String]) -> Result<()> {
         let tool = match arg.as_str() {
             "--fastroute" => "fr",
             "--topola" => "topola",
+            "--tscircuit" => "tsc",
             other => {
                 filter = other;
                 continue;
@@ -172,15 +206,19 @@ pub fn bench(args: &[String]) -> Result<()> {
             .arg("-do")
             .arg(path("oxt.ses"))
             .arg(format!("--router.job_timeout=00:{}:00", MAX_SECONDS / 60));
-        let our_side = run(ours, &dsn, &path("oxt.ses"), &path("oxt.log"))?;
+        let our_side = side(
+            &dsn,
+            &path("oxt.ses"),
+            run(ours, &path("oxt.ses"), &path("oxt.log"))?,
+        );
         let mut cells = vec![name.to_string(), our_side.cells()];
 
         for (tool, bin) in &tools {
             let ses = path(&format!("{tool}.ses"));
             let log = path(&format!("{tool}.log"));
 
-            let side = run(competitor(tool, bin, &dsn, &ses), &dsn, &ses, &log)?;
-            let reach = side.metrics.and_then(|m| {
+            let theirs = run_competitor(tool, bin, &dsn, &ses, &log)?;
+            let reach = theirs.metrics.and_then(|m| {
                 reach_seconds(&path("oxt.log"), m.unrouted).or_else(|| {
                     our_side
                         .metrics
@@ -189,7 +227,7 @@ pub fn bench(args: &[String]) -> Result<()> {
                 })
             });
 
-            cells.push(side.cells());
+            cells.push(theirs.cells());
             cells.push(reach.map_or("-".into(), |s| format!("{s:.1}")));
         }
 

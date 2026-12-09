@@ -12,6 +12,7 @@ mod compare;
 mod package_kicad;
 mod quality;
 mod route_trace;
+mod tscircuit;
 
 use bench::bench;
 use compare::compare;

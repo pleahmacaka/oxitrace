@@ -8,7 +8,10 @@ use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use oxitrace_io::{BoardReadResult, read_board, read_rules, replace_routes_with_session};
+use oxitrace_board::facade::BasicBoard;
+use oxitrace_io::{
+    BoardReadResult, ParserInfo, read_board, read_rules, replace_routes_with_session,
+};
 use oxitrace_router::board_statistics::{BoardStatistics, Bounds};
 use oxitrace_router::post_load::prepare_loaded_board;
 use oxitrace_router::settings::RouterSettings;
@@ -178,10 +181,13 @@ fn hash_file(path: &Path) -> Result<u64> {
     Ok(hash_bytes(&fs::read(path)?))
 }
 
-pub(crate) fn metrics(dsn: &Path, ses: &Path) -> Result<Metrics> {
+pub(crate) fn load(dsn: &Path) -> Result<(Box<BasicBoard>, ParserInfo, String)> {
     let bytes = fs::read(dsn)?;
     let BoardReadResult::Success {
-        mut board, parser, ..
+        mut board,
+        parser,
+        design_name,
+        ..
     } = read_board(&bytes, None)
     else {
         return Err(format!("{}: not loadable", dsn.display()).into());
@@ -194,6 +200,12 @@ pub(crate) fn metrics(dsn: &Path, ses: &Path) -> Result<Metrics> {
     let mut settings = RouterSettings::default();
     settings.set_layer_count(board.layer_count().max(0) as usize);
     prepare_loaded_board(&mut board, &mut settings);
+
+    Ok((board, parser, design_name))
+}
+
+pub(crate) fn metrics(dsn: &Path, ses: &Path) -> Result<Metrics> {
+    let (mut board, ..) = load(dsn)?;
     replace_routes_with_session(&mut board, &fs::read(ses)?)?;
     let stats = BoardStatistics::new(&board, Bounds::default());
 
