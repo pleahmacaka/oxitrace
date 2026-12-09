@@ -76,6 +76,19 @@ fn run(mut command: Command, dsn: &Path, ses: &Path, log: &Path) -> Result<Side>
     })
 }
 
+fn reach_seconds(log: &Path, open: i64) -> Option<f64> {
+    fs::read_to_string(log).ok()?.lines().find_map(|line| {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let [first, .., count, "unrouted"] = words.as_slice() else {
+            return None;
+        };
+        let seconds: f64 = first.strip_suffix('s')?.parse().ok()?;
+        let count: i64 = count.parse().ok()?;
+
+        (count <= open).then_some(seconds)
+    })
+}
+
 const USAGE: &str = "usage: bench [--fastroute PATH] [--topola PATH] [FILTER]";
 
 fn competitor(tool: &str, path: &str, dsn: &Path, ses: &Path) -> Command {
@@ -136,7 +149,11 @@ pub fn bench(args: &[String]) -> Result<()> {
     let out = root.join("target/bench");
     let header = ["board".to_string(), columns("oxt")]
         .into_iter()
-        .chain(tools.iter().map(|(tool, _)| columns(tool)))
+        .chain(
+            tools
+                .iter()
+                .map(|(tool, _)| format!("{}\toxt_s_at_{tool}_open", columns(tool))),
+        )
         .collect::<Vec<_>>();
     let mut lines = vec![header.join("\t")];
 
@@ -155,16 +172,25 @@ pub fn bench(args: &[String]) -> Result<()> {
             .arg("-do")
             .arg(path("oxt.ses"))
             .arg(format!("--router.job_timeout=00:{}:00", MAX_SECONDS / 60));
-        let mut cells = vec![
-            name.to_string(),
-            run(ours, &dsn, &path("oxt.ses"), &path("oxt.log"))?.cells(),
-        ];
+        let our_side = run(ours, &dsn, &path("oxt.ses"), &path("oxt.log"))?;
+        let mut cells = vec![name.to_string(), our_side.cells()];
 
         for (tool, bin) in &tools {
             let ses = path(&format!("{tool}.ses"));
             let log = path(&format!("{tool}.log"));
 
-            cells.push(run(competitor(tool, bin, &dsn, &ses), &dsn, &ses, &log)?.cells());
+            let side = run(competitor(tool, bin, &dsn, &ses), &dsn, &ses, &log)?;
+            let reach = side.metrics.and_then(|m| {
+                reach_seconds(&path("oxt.log"), m.unrouted).or_else(|| {
+                    our_side
+                        .metrics
+                        .filter(|o| o.unrouted <= m.unrouted)
+                        .map(|_| our_side.seconds)
+                })
+            });
+
+            cells.push(side.cells());
+            cells.push(reach.map_or("-".into(), |s| format!("{s:.1}")));
         }
 
         let line = cells.join("\t");
