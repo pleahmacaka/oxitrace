@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::{Result, workspace_root};
-use crate::quality::{Metrics, build_oxt, metrics, run_sampled};
+use oxitrace_router::net_incompletes::incomplete_count;
+
+use crate::quality::{Metrics, build_oxt, load, metrics, run_sampled};
 use crate::tscircuit;
 
 const MAX_SECONDS: u64 = 30 * 60;
@@ -79,6 +81,12 @@ fn side(dsn: &Path, ses: &Path, (seconds, peak_mb): (f64, f64)) -> Side {
         peak_mb,
         metrics: metrics(dsn, ses).ok(),
     }
+}
+
+fn input_open(dsn: &Path) -> Result<i64> {
+    let (board, ..) = load(dsn)?;
+
+    Ok(i64::from(incomplete_count(&board)))
 }
 
 fn reach_seconds(log: &Path, open: i64) -> Option<f64> {
@@ -199,6 +207,7 @@ pub fn bench(args: &[String]) -> Result<()> {
             .to_string_lossy();
         let path = |suffix: &str| -> PathBuf { out.join(format!("{name}.{suffix}")) };
         fs::create_dir_all(&out)?;
+        let input_open = input_open(&dsn).ok();
 
         let mut ours = Command::new(&oxt);
         ours.arg("-de")
@@ -219,6 +228,10 @@ pub fn bench(args: &[String]) -> Result<()> {
 
             let theirs = run_competitor(tool, bin, &dsn, &ses, &log)?;
             let reach = theirs.metrics.and_then(|m| {
+                if input_open.is_some_and(|open| open <= m.unrouted) {
+                    return Some(0.0);
+                }
+
                 reach_seconds(&path("oxt.log"), m.unrouted).or_else(|| {
                     our_side
                         .metrics
