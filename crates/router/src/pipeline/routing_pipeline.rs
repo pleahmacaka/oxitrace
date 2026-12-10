@@ -185,6 +185,12 @@ impl Outcome {
         self.unrouted - self.design_blocked == 0 && self.new_or_changed == 0
     }
 
+    fn rank(&self, other: &Outcome) -> Ordering {
+        self.new_or_changed
+            .cmp(&other.new_or_changed)
+            .then_with(|| self.compare(other))
+    }
+
     fn compare(&self, other: &Outcome) -> Ordering {
         self.unrouted
             .cmp(&other.unrouted)
@@ -569,7 +575,7 @@ pub fn route_board_with(
                 Some(entry)
                     if !Outcome::of("race", board)
                         .0
-                        .compare(&Outcome::of("race", &entry).0)
+                        .rank(&Outcome::of("race", &entry).0)
                         .is_lt() =>
                 {
                     *board = entry;
@@ -688,7 +694,7 @@ fn repair_new_violations(board: &mut BasicBoard, settings: &RouterSettings, job:
 
         let improved = Outcome::of("repair", board)
             .0
-            .compare(&Outcome::of("repair", &before).0)
+            .rank(&Outcome::of("repair", &before).0)
             .is_lt();
 
         if !improved {
@@ -977,7 +983,7 @@ fn race(
         .and_then(|&w| finished.iter().position(|f| f.0 == w))
         .unwrap_or_else(|| {
             (0..finished.len())
-                .min_by(|&a, &b| finished[a].1.compare(&finished[b].1))
+                .min_by(|&a, &b| finished[a].1.rank(&finished[b].1))
                 .unwrap_or_default()
         });
     let (_, _, copy, racer) = finished.swap_remove(pick);
