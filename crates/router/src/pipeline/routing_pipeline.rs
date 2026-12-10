@@ -21,7 +21,7 @@ use super::batch_optimizer::{BatchOptimizer, OptimizerSummary};
 use super::dangling_copper::remove_dangling_copper;
 use super::design_blocks::blocked_airline_count;
 use super::exit_stubs;
-use super::memory_pressure::memory_low;
+use super::memory_pressure::{memory_low, racer_capacity};
 use crate::net_incompletes::{all_airlines, incomplete_count};
 use crate::settings::RouterSettings;
 
@@ -886,6 +886,10 @@ fn race_variants(
         variant.autoroute_max_threads = 1;
         variant.shuffle_seed = settings.shuffle_seed * 1000 + seed as u64;
         variants.push((variant, false, format!("shuffle-{seed}")));
+    }
+
+    if let Some(capacity) = racer_capacity() {
+        variants.truncate(capacity.max(2));
     }
 
     let single = variants.len() - 1;
