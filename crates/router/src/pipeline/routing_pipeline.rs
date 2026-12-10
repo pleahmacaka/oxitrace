@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use oxitrace_board::drc::{ClearanceBaseline, ClearanceViolation, all_clearance_violations};
 use oxitrace_board::facade::BasicBoard;
+use oxitrace_board::items::ItemSet;
 
 use super::ball_grid::apply_two_layer_bga;
 use super::batch_autorouter::{
@@ -506,6 +507,9 @@ const TAIL_OPEN_LIMIT: i32 = 3;
 const MIN_TAIL_GRACE: Duration = Duration::from_secs(8);
 const TAIL_POLL: Duration = Duration::from_millis(100);
 const MIN_OPTIMIZER_TIME: Duration = Duration::from_secs(5);
+const REPAIR_ROUNDS: usize = 2;
+const REPAIR_PASSES: i32 = 4;
+const REPAIR_SECONDS: u64 = 30;
 
 #[derive(Clone, Debug)]
 pub struct RoutingSummary {
@@ -613,6 +617,10 @@ pub fn route_board_with(
             .run_batch_loop(board)
     });
 
+    if router_enabled && !settings.deterministic {
+        repair_new_violations(board, settings, &job);
+    }
+
     if !exit_stub_items.is_empty() {
         exit_stubs::release(board, &exit_stub_items);
     }
@@ -636,6 +644,58 @@ pub fn route_board_with(
         strategy: router.strategy_name,
         passes: router.passes,
         optimizer,
+    }
+}
+
+fn repair_new_violations(board: &mut BasicBoard, settings: &RouterSettings, job: &Arc<JobBudget>) {
+    let Some(baseline) = board.clearance_baseline.clone() else {
+        return;
+    };
+
+    let mut repair = settings.clone();
+    repair.max_passes = REPAIR_PASSES;
+    repair.job_timeout_seconds = REPAIR_SECONDS;
+    let budget = Arc::new(JobBudget::new(&repair, None));
+
+    for _ in 0..REPAIR_ROUNDS {
+        if job.is_cancelled() || budget.is_timed_out() {
+            return;
+        }
+
+        let violations = all_clearance_violations(board);
+        let culprits: ItemSet = baseline
+            .new_or_changed(board, &violations)
+            .into_iter()
+            .flat_map(|v| [&v.first_item, &v.second_item])
+            .filter(|item| item.is_routable())
+            .map(|item| (item.key(), Arc::clone(item)))
+            .collect();
+
+        if culprits.is_empty() {
+            return;
+        }
+
+        let before = board.clone();
+        board.remove_items(&culprits);
+
+        BatchAutorouter::new(
+            board,
+            repair.clone(),
+            !settings.fanout_enabled,
+            Arc::clone(&budget),
+        )
+        .run_batch_loop(board);
+
+        let improved = Outcome::of("repair", board)
+            .0
+            .compare(&Outcome::of("repair", &before).0)
+            .is_lt();
+
+        if !improved {
+            *board = before;
+
+            return;
+        }
     }
 }
 

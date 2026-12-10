@@ -749,20 +749,36 @@ impl ClearanceBaseline {
         board: &BasicBoard,
         violations: &[ClearanceViolation],
     ) -> i32 {
+        self.new_or_changed(board, violations).len() as i32
+    }
+
+    pub fn new_or_changed<'a>(
+        &self,
+        board: &BasicBoard,
+        violations: &'a [ClearanceViolation],
+    ) -> Vec<&'a ClearanceViolation> {
         if self.entries.is_empty() {
-            return violations.len() as i32;
+            return violations.iter().collect();
         }
 
         let mut used = vec![false; self.entries.len()];
-        let mut count = 0;
 
-        for current in capture(board, violations) {
-            match (0..self.entries.len()).find(|&i| !used[i] && self.entries[i].matches(&current)) {
-                Some(i) => used[i] = true,
-                None => count += 1,
-            }
-        }
+        capture(board, violations)
+            .into_iter()
+            .zip(violations)
+            .filter(|(current, _)| {
+                match (0..self.entries.len())
+                    .find(|&i| !used[i] && self.entries[i].matches(current))
+                {
+                    Some(i) => {
+                        used[i] = true;
 
-        count
+                        false
+                    }
+                    None => true,
+                }
+            })
+            .map(|(_, violation)| violation)
+            .collect()
     }
 }
