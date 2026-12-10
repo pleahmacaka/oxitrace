@@ -126,6 +126,8 @@ pub struct PadJson {
     pub position: Option<Point2D>,
     pub drill: f64,
     pub layers: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub primitives: Vec<Vec<Point2D>>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

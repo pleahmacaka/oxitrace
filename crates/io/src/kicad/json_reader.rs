@@ -9,8 +9,8 @@ use oxitrace_board::state::Communication;
 use oxitrace_board::structure::{FixedState, Layer, LayerStructure, Unit};
 use oxitrace_geometry::java::round_i32;
 use oxitrace_geometry::{
-    Area, Circle, FloatPoint, IntBox, IntOctagon, IntPoint, Point, PolygonShape, Polyline,
-    PolylineShape, Shape, TileShape, Vector,
+    Area, Circle, FloatPoint, IntBox, IntOctagon, IntPoint, PlacementTransform, Point, Polygon,
+    PolygonShape, Polyline, PolylineArea, PolylineShape, Shape, TileShape, Vector,
 };
 
 use super::board_json::{KiCadBoardJson, NetClassJson, PadJson, Point2D};
@@ -323,9 +323,11 @@ fn build_board(json: &KiCadBoardJson) -> Result<(BasicBoard, bool), String> {
 
     for comp in &json.components {
         let mut pins = Vec::with_capacity(comp.pads.len());
+        let mut padstack_ids = Vec::with_capacity(comp.pads.len());
 
         for pad in &comp.pads {
             let padstack_id = pad_padstack(&mut board, &layer_structure, pad, sf);
+            padstack_ids.push(padstack_id);
             let location = FloatPoint::new(pad.offset.x * sf, -pad.offset.y * sf);
             pins.push(PackagePin::new(
                 pad.name.clone().unwrap_or_default(),
@@ -362,6 +364,14 @@ fn build_board(json: &KiCadBoardJson) -> Result<(BasicBoard, bool), String> {
         for (pad_index, pad) in comp.pads.iter().enumerate() {
             let nets = net_numbers(&board, pad.net_name.as_deref());
             board.insert_pin(component_id, pad_index, &nets, 1, FixedState::SystemFixed);
+            insert_custom_pad_areas(
+                &mut board,
+                component_id,
+                pad,
+                padstack_ids[pad_index],
+                &nets,
+                sf,
+            );
         }
     }
 
@@ -471,6 +481,104 @@ fn net_numbers(board: &BasicBoard, name: Option<&str>) -> Vec<i32> {
         .filter(|n| *n > 0)
         .into_iter()
         .collect()
+}
+
+fn insert_custom_pad_areas(
+    board: &mut BasicBoard,
+    component_id: i32,
+    pad: &PadJson,
+    padstack_id: i32,
+    nets: &[i32],
+    sf: f64,
+) {
+    let Some(padstack) = board
+        .library
+        .padstacks
+        .as_ref()
+        .and_then(|p| p.get(padstack_id))
+        .filter(|p| p.has_auxiliary_shapes())
+        .cloned()
+    else {
+        return;
+    };
+    let pin_placement = PlacementTransform::new(
+        FloatPoint::ZERO,
+        0.0,
+        false,
+        board.components.flip_style_rotate_first(),
+    );
+    let offset = FloatPoint::new(pad.offset.x * sf, -pad.offset.y * sf);
+    let name = format!("{}_aux", pad.name.as_deref().unwrap_or_default());
+
+    for layer in 0..padstack.board_layer_count() as i32 {
+        for aux in padstack.auxiliary_shapes(layer).unwrap_or_default() {
+            let Ok(shape) = pin_placement.shape(&aux.shape(), offset, pad.rotation) else {
+                continue;
+            };
+            let area = match shape.polyline_shape() {
+                Some(poly) => Area::Polyline(PolylineArea::new(poly, Vec::new())),
+                None => Area::Shape(shape),
+            };
+
+            if area.is_empty() {
+                continue;
+            }
+
+            let mut obstacle =
+                ObstacleArea::new(area, layer, Vector::ZERO, 0.0, false, Some(name.clone()));
+            obstacle.pad_copper = true;
+            board.insert_obstacle_area(
+                ObstacleKind::Obstacle,
+                obstacle,
+                nets,
+                1,
+                component_id,
+                FixedState::SystemFixed,
+            );
+        }
+    }
+}
+
+fn primitive_pieces(primitives: &[Vec<Point2D>], sf: f64) -> Vec<ConvexShape> {
+    let mut pieces = Vec::new();
+
+    for primitive in primitives {
+        let corners: Vec<Point> = primitive
+            .iter()
+            .map(|p| Point::Int(IntPoint::new(round_i32(p.x * sf), round_i32(-p.y * sf))))
+            .collect();
+        let shape = PolygonShape::new(&Polygon::new(&corners));
+        let convex = shape
+            .split_to_convex()
+            .map(<[TileShape]>::to_vec)
+            .unwrap_or_else(|| {
+                shape
+                    .convex_hull()
+                    .split_to_convex()
+                    .unwrap_or_default()
+                    .to_vec()
+            });
+
+        pieces.extend(
+            convex
+                .into_iter()
+                .filter(|t| t.dimension() == 2)
+                .map(ConvexShape::Tile),
+        );
+    }
+
+    pieces
+}
+
+fn primitives_hash(primitives: &[Vec<Point2D>]) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+
+    for point in primitives.iter().flatten() {
+        std::hash::Hash::hash(&point.x.to_bits(), &mut hasher);
+        std::hash::Hash::hash(&point.y.to_bits(), &mut hasher);
+    }
+
+    std::hash::Hasher::finish(&hasher)
 }
 
 fn find_or_add_padstack(
@@ -631,7 +739,31 @@ fn pad_padstack(
 
     let name = descriptive_padstack_name(pad, layer_count, start_layer, end_layer);
 
-    find_or_add_padstack(board, name, shapes, drillable)
+    if pad.primitives.is_empty() {
+        return find_or_add_padstack(board, name, shapes, drillable);
+    }
+
+    let pieces = primitive_pieces(&pad.primitives, sf);
+    let mut auxiliary = vec![None; layer_count];
+
+    for layer in &mut auxiliary[start_layer..=end_layer] {
+        *layer = Some(pieces.clone());
+    }
+
+    let name = format!("{name}_custom_{:016x}", primitives_hash(&pad.primitives));
+    let padstacks = board
+        .library
+        .padstacks
+        .get_or_insert_with(|| Padstacks::new(layer_count));
+
+    if let Some(existing) = padstacks.get_by_name(&name) {
+        return existing.id;
+    }
+
+    let padstack = padstacks.add(name, shapes, Some(auxiliary), drillable, true);
+    padstack.has_non_convex_geometry = true;
+
+    padstack.id
 }
 
 fn descriptive_padstack_name(

@@ -92,6 +92,7 @@ pub fn read_kicad_pcb(
     let mut net_names = net_table.values().cloned().collect::<Vec<_>>();
     net_names.sort();
     net_names.append(&mut reader.net_names);
+    join_track_junctions(&mut json);
     let mut seen = std::collections::HashSet::new();
     net_names.retain(|n| !n.is_empty() && seen.insert(n.clone()));
 
@@ -350,11 +351,19 @@ impl BoardReader<'_> {
                 d.number(first, 0.0)
             });
             let mut layers = self.copper_of(pad.child("layers"));
-            let mut shape = match pad.atom(2) {
-                "circle" => "circle",
-                "oval" => "oval",
+            let anchor = pad
+                .child("options")
+                .and_then(|o| o.child("anchor"))
+                .map_or("rect", |a| a.atom(0));
+            let mut shape = match (pad.atom(2), anchor) {
+                ("circle", _) | ("custom", "circle") => "circle",
+                ("oval", _) => "oval",
                 _ => "rect",
             };
+            let primitives = pad
+                .child("primitives")
+                .map(|p| pad_primitives(p, back))
+                .unwrap_or_default();
             let mut size = size;
 
             if drill > 0.0 && layers.is_empty() {
@@ -378,6 +387,7 @@ impl BoardReader<'_> {
                 position: Some(Point2D::new(round6(absolute.x), round6(absolute.y))),
                 drill,
                 layers,
+                primitives,
             });
         }
 
@@ -388,7 +398,8 @@ impl BoardReader<'_> {
                 .or_else(|| {
                     node.children_named("fp_text")
                         .find(|t| t.atom(0) == legacy)
-                        .map(|t| t.atom(1).to_string())
+                        .and_then(|t| t.atoms().skip(1).find(|a| *a != "locked"))
+                        .map(str::to_string)
                 })
                 .unwrap_or_default()
         };
@@ -485,6 +496,88 @@ impl BoardReader<'_> {
             }
         }
     }
+}
+
+fn pad_primitives(node: &SexprNode, back: bool) -> Vec<Vec<Point2D>> {
+    let mut result = Vec::new();
+
+    for primitive in node.lists() {
+        let width = primitive.child("width").map_or(0.0, |w| w.number(0, 0.0));
+        let start = xy(primitive.child("start"));
+        let end = xy(primitive.child("end"));
+
+        match primitive.keyword.as_str() {
+            "gr_line" => result.push(capsule(start, end, width)),
+            "gr_arc" => {
+                let points = match primitive.child("mid") {
+                    Some(mid) => arc_points(start, xy(Some(mid)), end),
+                    None => legacy_arc(primitive),
+                };
+
+                result.extend(points.windows(2).map(|w| capsule(w[0], w[1], width)));
+            }
+            "gr_circle" => {
+                let center = primitive.child("center").map_or(start, |c| xy(Some(c)));
+                let radius = (end.x - center.x).hypot(end.y - center.y) + width / 2.0;
+
+                result.push(circle_polygon(center, radius));
+            }
+            "gr_rect" => {
+                let half = width / 2.0;
+                let (x0, x1) = (start.x.min(end.x) - half, start.x.max(end.x) + half);
+                let (y0, y1) = (start.y.min(end.y) - half, start.y.max(end.y) + half);
+
+                result.push(vec![
+                    Point2D::new(x0, y0),
+                    Point2D::new(x1, y0),
+                    Point2D::new(x1, y1),
+                    Point2D::new(x0, y1),
+                ]);
+            }
+            "gr_poly" => {
+                let points = pts(primitive.child("pts"));
+
+                if width > 0.0 {
+                    let closed = points.iter().zip(points.iter().cycle().skip(1));
+
+                    result.extend(closed.map(|(a, b)| capsule(*a, *b, width)));
+                }
+
+                if points.len() > 2 {
+                    result.push(points);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if back {
+        for point in result.iter_mut().flatten() {
+            point.x = -point.x;
+        }
+    }
+
+    result
+}
+
+fn capsule(a: Point2D, b: Point2D, width: f64) -> Vec<Point2D> {
+    let radius = (width / 2.0).max(ENDPOINT_TOLERANCE_MM);
+    let heading = (b.y - a.y).atan2(b.x - a.x);
+    let steps = 8;
+    let mut points = Vec::with_capacity(2 * (steps + 1));
+
+    for (center, from) in [(b, heading - PI / 2.0), (a, heading + PI / 2.0)] {
+        for i in 0..=steps {
+            let angle = from + PI * i as f64 / steps as f64;
+
+            points.push(Point2D::new(
+                center.x + radius * angle.cos(),
+                center.y + radius * angle.sin(),
+            ));
+        }
+    }
+
+    points
 }
 
 fn xy(node: Option<&SexprNode>) -> Point2D {
@@ -700,8 +793,128 @@ fn legacy_arc(node: &SexprNode) -> Vec<Point2D> {
         .collect()
 }
 
+struct Anchor {
+    first_layer: i32,
+    last_layer: i32,
+    point: Point2D,
+}
+
+fn near(a: Point2D, b: Point2D) -> bool {
+    (a.x - b.x).hypot(a.y - b.y) <= ENDPOINT_TOLERANCE_MM
+}
+
+fn join_track_junctions(json: &mut KiCadBoardJson) {
+    let vias = &json.vias;
+
+    for trace in &mut json.traces {
+        let last = trace.points.len().saturating_sub(1);
+
+        for end in [0, last] {
+            let Some(&point) = trace.points.get(end) else {
+                continue;
+            };
+            let via = vias.iter().find(|v| {
+                v.net_name == trace.net_name
+                    && (v.start_layer_index..=v.end_layer_index).contains(&trace.layer_index)
+                    && near(v.position, point)
+            });
+
+            if let Some(via) = via {
+                trace.points[end] = via.position;
+            }
+        }
+    }
+
+    let mut anchors: HashMap<String, Vec<Anchor>> = HashMap::new();
+
+    for trace in &json.traces {
+        let net = trace.net_name.clone().unwrap_or_default();
+
+        for point in [trace.points.first(), trace.points.last()]
+            .into_iter()
+            .flatten()
+        {
+            anchors.entry(net.clone()).or_default().push(Anchor {
+                first_layer: trace.layer_index,
+                last_layer: trace.layer_index,
+                point: *point,
+            });
+        }
+    }
+
+    for via in vias {
+        anchors
+            .entry(via.net_name.clone().unwrap_or_default())
+            .or_default()
+            .push(Anchor {
+                first_layer: via.start_layer_index,
+                last_layer: via.end_layer_index,
+                point: via.position,
+            });
+    }
+
+    let traces = std::mem::take(&mut json.traces);
+
+    for trace in traces {
+        let net_anchors = anchors
+            .get(trace.net_name.as_deref().unwrap_or_default())
+            .map_or(&[][..], Vec::as_slice);
+
+        for points in split_at_anchors(&trace, net_anchors) {
+            json.traces.push(TraceJson {
+                id: json.traces.len() as i32 + 1,
+                points,
+                ..trace.clone()
+            });
+        }
+    }
+}
+
+fn split_at_anchors(trace: &TraceJson, anchors: &[Anchor]) -> Vec<Vec<Point2D>> {
+    let Some(&start) = trace.points.first() else {
+        return Vec::new();
+    };
+    let mut pieces = Vec::new();
+    let mut piece = vec![start];
+
+    for w in trace.points.windows(2) {
+        let mut cuts: Vec<(f64, Point2D)> = anchors
+            .iter()
+            .filter(|a| (a.first_layer..=a.last_layer).contains(&trace.layer_index))
+            .filter_map(|a| interior_position(w[0], w[1], a.point).map(|t| (t, a.point)))
+            .collect();
+
+        cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        cuts.dedup_by(|a, b| near(a.1, b.1));
+
+        for (_, point) in cuts {
+            piece.push(point);
+            pieces.push(std::mem::replace(&mut piece, vec![point]));
+        }
+
+        piece.push(w[1]);
+    }
+
+    pieces.push(piece);
+
+    pieces
+}
+
+fn interior_position(a: Point2D, b: Point2D, p: Point2D) -> Option<f64> {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let length_squared = dx * dx + dy * dy;
+
+    if length_squared == 0.0 || near(p, a) || near(p, b) {
+        return None;
+    }
+
+    let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / length_squared;
+    let foot = Point2D::new(a.x + t * dx, a.y + t * dy);
+
+    (t > 0.0 && t < 1.0 && near(p, foot)).then_some(t)
+}
+
 fn chain(mut pieces: Vec<Vec<Point2D>>) -> Vec<Vec<Point2D>> {
-    let near = |a: Point2D, b: Point2D| (a.x - b.x).hypot(a.y - b.y) <= ENDPOINT_TOLERANCE_MM;
     let mut loops = Vec::new();
 
     while let Some(mut path) = pieces.pop() {
@@ -761,7 +974,7 @@ pub fn append_routing(
             .and_then(|l| l.name.clone())
             .unwrap_or_default()
     };
-    let same = |a: Point2D, b: Point2D| (a.x - b.x).hypot(a.y - b.y) <= ENDPOINT_TOLERANCE_MM;
+    let same = near;
     let existing_segment = |t: &TraceJson, a: Point2D, b: Point2D| {
         original.traces.iter().any(|o| {
             o.layer_index == t.layer_index
@@ -775,7 +988,7 @@ pub fn append_routing(
 
     for trace in &routed.traces {
         for w in trace.points.windows(2) {
-            if same(w[0], w[1]) || existing_segment(trace, w[0], w[1]) {
+            if w[0] == w[1] || existing_segment(trace, w[0], w[1]) {
                 continue;
             }
 

@@ -110,7 +110,9 @@ impl Item {
 
                 !other.shares_net(self)
             }
-            ItemKind::ObstacleArea(_) => self.obstacle_area_is_obstacle(other),
+            ItemKind::ObstacleArea(area) => {
+                !(area.pad_copper && non_obstacle_plane) && self.obstacle_area_is_obstacle(other)
+            }
             ItemKind::ConductionArea(c) => c.is_obstacle && self.obstacle_area_is_obstacle(other),
             ItemKind::ViaObstacleArea(_) => !other.shares_net(self) && other.is_via(),
             ItemKind::WireObstacleArea(_) => {

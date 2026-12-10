@@ -627,5 +627,6 @@ fn serialize_pad(
         position: Some(point(Some(&position))),
         drill,
         layers,
+        primitives: Vec::new(),
     }
 }

@@ -15,6 +15,7 @@ pub struct ObstacleArea {
     pub translation: Vector,
     pub rotation_in_degree: f64,
     pub side_changed: bool,
+    pub pad_copper: bool,
     absolute_area: OnceLock<Option<Area>>,
 }
 
@@ -34,6 +35,7 @@ impl ObstacleArea {
             translation,
             rotation_in_degree,
             side_changed,
+            pad_copper: false,
             absolute_area: OnceLock::new(),
         }
     }
