@@ -16,7 +16,8 @@ pub use json_writer::{write, write_json};
 pub use kicad_project::{KiCadProject, ProjectNetClass};
 pub use net_class_names::{KICAD_DSN_DEFAULT, is_kicad_default_net_class_name};
 pub use pcb_file::{
-    append_routing, arc_points, is_kicad_pcb, pad_offset, pad_rotation, read_kicad_pcb,
+    PadPrimitive, append_routing, arc_points, is_kicad_pcb, pad_offset, pad_rotation,
+    primitive_outlines, read_kicad_pcb,
 };
 pub use sexpr::{Sexpr, SexprNode};
 

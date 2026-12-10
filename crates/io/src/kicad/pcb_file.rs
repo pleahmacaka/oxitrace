@@ -498,31 +498,62 @@ impl BoardReader<'_> {
     }
 }
 
-fn pad_primitives(node: &SexprNode, back: bool) -> Vec<Vec<Point2D>> {
-    let mut result = Vec::new();
+pub enum PadPrimitive {
+    Segment(Point2D, Point2D, f64),
+    Arc(Vec<Point2D>, f64),
+    Circle(Point2D, Point2D, f64),
+    Rect(Point2D, Point2D, f64),
+    Polygon(Vec<Point2D>, f64),
+}
 
-    for primitive in node.lists() {
+fn pad_primitives(node: &SexprNode, back: bool) -> Vec<Vec<Point2D>> {
+    let primitives = node.lists().filter_map(|primitive| {
         let width = primitive.child("width").map_or(0.0, |w| w.number(0, 0.0));
         let start = xy(primitive.child("start"));
         let end = xy(primitive.child("end"));
 
         match primitive.keyword.as_str() {
-            "gr_line" => result.push(capsule(start, end, width)),
+            "gr_line" => Some(PadPrimitive::Segment(start, end, width)),
             "gr_arc" => {
                 let points = match primitive.child("mid") {
                     Some(mid) => arc_points(start, xy(Some(mid)), end),
                     None => legacy_arc(primitive),
                 };
 
-                result.extend(points.windows(2).map(|w| capsule(w[0], w[1], width)));
+                Some(PadPrimitive::Arc(points, width))
             }
             "gr_circle" => {
                 let center = primitive.child("center").map_or(start, |c| xy(Some(c)));
-                let radius = (end.x - center.x).hypot(end.y - center.y) + width / 2.0;
+
+                Some(PadPrimitive::Circle(center, end, width))
+            }
+            "gr_rect" => Some(PadPrimitive::Rect(start, end, width)),
+            "gr_poly" => Some(PadPrimitive::Polygon(pts(primitive.child("pts")), width)),
+            _ => None,
+        }
+    });
+
+    primitive_outlines(primitives, back)
+}
+
+pub fn primitive_outlines(
+    primitives: impl IntoIterator<Item = PadPrimitive>,
+    back: bool,
+) -> Vec<Vec<Point2D>> {
+    let mut result = Vec::new();
+
+    for primitive in primitives {
+        match primitive {
+            PadPrimitive::Segment(start, end, width) => result.push(capsule(start, end, width)),
+            PadPrimitive::Arc(points, width) => {
+                result.extend(points.windows(2).map(|w| capsule(w[0], w[1], width)));
+            }
+            PadPrimitive::Circle(center, rim, width) => {
+                let radius = (rim.x - center.x).hypot(rim.y - center.y) + width / 2.0;
 
                 result.push(circle_polygon(center, radius));
             }
-            "gr_rect" => {
+            PadPrimitive::Rect(start, end, width) => {
                 let half = width / 2.0;
                 let (x0, x1) = (start.x.min(end.x) - half, start.x.max(end.x) + half);
                 let (y0, y1) = (start.y.min(end.y) - half, start.y.max(end.y) + half);
@@ -534,9 +565,7 @@ fn pad_primitives(node: &SexprNode, back: bool) -> Vec<Vec<Point2D>> {
                     Point2D::new(x0, y1),
                 ]);
             }
-            "gr_poly" => {
-                let points = pts(primitive.child("pts"));
-
+            PadPrimitive::Polygon(points, width) => {
                 if width > 0.0 {
                     let closed = points.iter().zip(points.iter().cycle().skip(1));
 
@@ -547,7 +576,6 @@ fn pad_primitives(node: &SexprNode, back: bool) -> Vec<Vec<Point2D>> {
                     result.push(points);
                 }
             }
-            _ => {}
         }
     }
 

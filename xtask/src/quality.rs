@@ -83,12 +83,16 @@ impl Row {
             failures.push("unrouted");
         }
 
-        if rust.vias > java.vias {
-            failures.push("vias");
-        }
-
         if rust.violations > java.violations {
             failures.push("drc");
+        }
+
+        if rust.unrouted < java.unrouted {
+            return failures;
+        }
+
+        if rust.vias > java.vias {
+            failures.push("vias");
         }
 
         if rust.length_mm > java.length_mm * (1.0 + LENGTH_TOLERANCE) {

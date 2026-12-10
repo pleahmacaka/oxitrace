@@ -5,8 +5,8 @@ use std::path::Path;
 
 use oxitrace_io::kicad::{
     ComponentJson, ConductionAreaJson, KiCadBoardJson, KiCadProject, LayerJson, NetClassJson,
-    NetJson, OutlineJson, PadJson, Point2D, TraceJson, ViaJson, arc_points, pad_offset,
-    pad_rotation, read_kicad_pcb,
+    NetJson, OutlineJson, PadJson, PadPrimitive, Point2D, TraceJson, ViaJson, arc_points,
+    pad_offset, pad_rotation, primitive_outlines, read_kicad_pcb,
 };
 use prost::Name;
 use prost_types::Any;
@@ -515,6 +515,54 @@ fn polyline_points(
         .collect()
 }
 
+fn custom_primitives(shapes: &[BoardGraphicShape], back: bool) -> Vec<Vec<Point2D>> {
+    let primitives = shapes
+        .iter()
+        .filter_map(|s| s.shape.as_ref())
+        .flat_map(|shape| {
+            let width = shape
+                .attributes
+                .as_ref()
+                .and_then(|a| a.stroke.as_ref())
+                .and_then(|s| s.width.as_ref())
+                .map_or(0.0, |w| mm(w.value_nm));
+
+            match &shape.geometry {
+                Some(Geometry::Segment(s)) => vec![PadPrimitive::Segment(
+                    point(s.start.as_ref()),
+                    point(s.end.as_ref()),
+                    width,
+                )],
+                Some(Geometry::Arc(a)) => vec![PadPrimitive::Arc(
+                    arc_points(
+                        point(a.start.as_ref()),
+                        point(a.mid.as_ref()),
+                        point(a.end.as_ref()),
+                    ),
+                    width,
+                )],
+                Some(Geometry::Circle(c)) => vec![PadPrimitive::Circle(
+                    point(c.center.as_ref()),
+                    point(c.radius_point.as_ref()),
+                    width,
+                )],
+                Some(Geometry::Rectangle(r)) => vec![PadPrimitive::Rect(
+                    point(r.top_left.as_ref()),
+                    point(r.bottom_right.as_ref()),
+                    width,
+                )],
+                Some(Geometry::Polygon(set)) => set
+                    .polygons
+                    .iter()
+                    .map(|p| PadPrimitive::Polygon(polyline_points(p.outline.as_ref()), width))
+                    .collect(),
+                _ => Vec::new(),
+            }
+        });
+
+    primitive_outlines(primitives, back)
+}
+
 fn circle_points(center: Point2D, rim: Point2D) -> Vec<Point2D> {
     const SIDES: usize = 32;
     let radius = (rim.x - center.x).hypot(rim.y - center.y);
@@ -568,6 +616,7 @@ fn serialize_pad(
     let mut size = Point2D::new(1.0, 1.0);
     let mut drill = 0.0;
     let mut layers = vec!["F.Cu".to_string()];
+    let mut primitives = Vec::new();
 
     if let Some(stack) = &pad.pad_stack {
         drill = drill_nm(stack).map_or(0.0, mm);
@@ -581,11 +630,22 @@ fn serialize_pad(
 
         match stack.copper_layers.first() {
             Some(first) if has_copper => {
-                shape = match PadStackShape::try_from(first.shape) {
+                let custom = first.shape == PadStackShape::PssCustom as i32;
+                let anchor = if custom {
+                    first.custom_anchor_shape
+                } else {
+                    first.shape
+                };
+
+                shape = match PadStackShape::try_from(anchor) {
                     Ok(PadStackShape::PssCircle) => "circle",
                     Ok(PadStackShape::PssOval) => "oval",
                     _ => "rect",
                 };
+
+                if custom {
+                    primitives = custom_primitives(&first.custom_shapes, back);
+                }
 
                 if let Some(s) = &first.size {
                     size = Point2D::new(mm(s.x_nm), mm(s.y_nm));
@@ -627,6 +687,6 @@ fn serialize_pad(
         position: Some(point(Some(&position))),
         drill,
         layers,
-        primitives: Vec::new(),
+        primitives,
     }
 }
