@@ -159,7 +159,7 @@ impl Item {
         match &self.kind {
             ItemKind::ComponentObstacleArea(_) | ItemKind::ViaObstacleArea(_) => false,
             ItemKind::ConductionArea(c) => c.is_obstacle && !self.contains_net(net_number),
-            ItemKind::BoardOutline(_) => true,
+            ItemKind::BoardOutline(outline) => outline.is_trace_obstacle(net_number),
             _ => !self.contains_net(net_number),
         }
     }
@@ -574,6 +574,37 @@ impl Item {
         insert_into(&mut result, self);
         self.connected_set_recu(board, &mut result, net_number);
         Item::add_later_reached_islands(board, &mut result, net_number);
+
+        result
+    }
+
+    pub fn connected_set_stopping_at_planes(
+        self: &Arc<Self>,
+        board: &BasicBoard,
+        net_number: i32,
+    ) -> ItemSet {
+        let mut result = ItemSet::new();
+
+        if net_number > 0 && !self.contains_net(net_number) {
+            return result;
+        }
+
+        insert_into(&mut result, self);
+        let mut pending = vec![Arc::clone(self)];
+
+        while let Some(current) = pending.pop() {
+            for contact in board.cached_normal_contacts(&current).values() {
+                let plane = contact.is_conduction_area() && contact.component_id <= 0;
+
+                if plane || (net_number > 0 && !contact.contains_net(net_number)) {
+                    continue;
+                }
+
+                if result.insert(contact.key(), Arc::clone(contact)).is_none() {
+                    pending.push(Arc::clone(contact));
+                }
+            }
+        }
 
         result
     }

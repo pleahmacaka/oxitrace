@@ -40,16 +40,14 @@ pub fn clear(
 
     let mut checked = FxHashMap::default();
 
-    !board.search_tree_manager.default_tree().any_overlapping_item(
-        board,
-        &probe.search_box(board),
-        DRILL_MASK,
-        |other| {
+    !board
+        .search_tree_manager
+        .default_tree()
+        .any_overlapping_item(board, &probe.search_box(board), DRILL_MASK, |other| {
             *checked
                 .entry(other.id)
                 .or_insert_with(|| probe.gap(board, other).is_some())
-        },
-    )
+        })
 }
 
 pub fn too_close(
@@ -74,11 +72,7 @@ pub fn too_close(
         .default_tree()
         .overlapping_tree_entries(board, &probe.search_box(board), -1, &[])
         .into_iter()
-        .filter_map(|entry| {
-            probe
-                .gap(board, &entry.item)
-                .map(|gap| (entry.item, gap))
-        })
+        .filter_map(|entry| probe.gap(board, &entry.item).map(|gap| (entry.item, gap)))
         .collect()
 }
 

@@ -36,6 +36,7 @@ pub struct BoardModel {
     pub bounds: [i32; 4],
     pub outline: Vec<Vec<[i32; 2]>>,
     pub items: BTreeMap<i32, ItemView>,
+    pub net_names: Vec<String>,
 }
 
 impl BoardModel {
@@ -45,7 +46,16 @@ impl BoardModel {
             bounds: board.bounds,
             outline: board.outline,
             items: board.items.into_iter().map(|i| (i.id, i)).collect(),
+            net_names: board.net_names,
         }
+    }
+
+    pub fn net_name(&self, net: i32) -> Option<&str> {
+        usize::try_from(net)
+            .ok()
+            .and_then(|n| self.net_names.get(n))
+            .map(String::as_str)
+            .filter(|name| !name.is_empty())
     }
 
     pub fn apply(&mut self, diff: DiffView) {

@@ -775,6 +775,12 @@ impl JobControl for RaceControl {
             self.parent.checkpoint(board, phase, pass);
         }
     }
+
+    fn progress(&self, board: &BasicBoard) {
+        if self.forward {
+            self.parent.progress(board);
+        }
+    }
 }
 
 fn race_variants(

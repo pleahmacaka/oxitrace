@@ -7,6 +7,7 @@ use std::sync::Arc;
 use oxitrace_geometry::{IntBox, Point};
 
 use crate::actions::forced_via_inserter;
+use crate::command::CommandError;
 use crate::facade::{BasicBoard, java_hash_map_order};
 use crate::items::{Item, ItemKind};
 use crate::rules::Nets;
@@ -54,7 +55,12 @@ fn pins_overlap_copper(board: &BasicBoard, p1: &Item, p2: &Item) -> bool {
 }
 
 impl BasicBoard {
-    fn modify_item(&mut self, id: i32, save_for_undo: bool, change: impl FnOnce(&mut Item)) {
+    pub(crate) fn modify_item(
+        &mut self,
+        id: i32,
+        save_for_undo: bool,
+        change: impl FnOnce(&mut Item),
+    ) {
         if save_for_undo {
             self.item_list.save_for_undo(&Reverse(id));
         }
@@ -99,6 +105,103 @@ impl BasicBoard {
 
         self.modify_item(id, true, |item| item.net_numbers = net_numbers.to_vec());
         self.net_assignment_changed(id);
+    }
+
+    pub fn swappable_pins(&self, pin_id: i32) -> Vec<i32> {
+        let Some(item) = self.item(pin_id) else {
+            return Vec::new();
+        };
+        let ItemKind::Pin(pin) = &item.kind else {
+            return Vec::new();
+        };
+
+        if item.component_id <= 0 || item.component_id as usize > self.components.count() {
+            return Vec::new();
+        }
+
+        let Some(part) = self
+            .components
+            .get(item.component_id)
+            .logical_part()
+            .and_then(|id| self.library.logical_parts.get(id))
+        else {
+            return Vec::new();
+        };
+        let Some(own) = part.pin(pin.pin_index).filter(|p| p.gate_pin_swap_code > 0) else {
+            return Vec::new();
+        };
+        let partners: BTreeSet<usize> = (0..part.pin_count())
+            .filter_map(|i| part.pin(i))
+            .filter(|p| {
+                p.gate_pin_swap_code == own.gate_pin_swap_code
+                    && p.gate_name == own.gate_name
+                    && p.pin_index as usize != pin.pin_index
+            })
+            .map(|p| p.pin_index as usize)
+            .collect();
+
+        self.items()
+            .filter(|i| {
+                i.component_id == item.component_id
+                    && matches!(&i.kind, ItemKind::Pin(p) if partners.contains(&p.pin_index))
+            })
+            .map(|i| i.id)
+            .collect()
+    }
+
+    pub fn can_change_net(&self, id: i32, net_number: i32) -> bool {
+        let Some(item) = self.item(id) else {
+            return false;
+        };
+
+        (0..item.tile_shape_count(self)).all(|index| {
+            let Some(shape) = item.tile_shape(self, index) else {
+                return true;
+            };
+
+            self.overlapping_items_with_clearance(
+                &shape,
+                item.shape_layer(self, index),
+                &[net_number],
+                item.clearance_class as i32,
+            )
+            .values()
+            .all(|other| {
+                other.id == id || !other.is_connectable() || other.contains_net(net_number)
+            })
+        })
+    }
+
+    pub fn swap_pins(&mut self, first: i32, second: i32) -> Result<(), CommandError> {
+        if !self.swappable_pins(first).contains(&second) {
+            return Err(CommandError::PinsNotSwappable);
+        }
+
+        let nets = |board: &BasicBoard, id: i32| {
+            board
+                .item(id)
+                .map(|i| i.net_numbers.clone())
+                .unwrap_or_default()
+        };
+        let (first_nets, second_nets) = (nets(self, first), nets(self, second));
+
+        if first_nets.len() > 1 || second_nets.len() > 1 {
+            return Err(CommandError::PinsNotSwappable);
+        }
+
+        let first_net = first_nets.first().copied().unwrap_or(-1);
+        let second_net = second_nets.first().copied().unwrap_or(-1);
+
+        if !self.can_change_net(first, second_net) || !self.can_change_net(second, first_net) {
+            return Err(CommandError::PinConnected);
+        }
+
+        self.modify_item(first, true, |item| item.net_numbers = second_nets);
+        self.modify_item(second, true, |item| item.net_numbers = first_nets);
+        self.net_assignment_changed(first);
+        self.net_assignment_changed(second);
+
+        Ok(())
     }
 
     pub fn remove_from_net(&mut self, id: i32, net_number: i32) -> bool {

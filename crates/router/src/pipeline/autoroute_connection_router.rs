@@ -1,12 +1,13 @@
 // ported from: autoroute/pipeline/AutorouteConnectionRouter.java, autoroute/pipeline/BatchAutorouter.java, board/model/items/Item.java, board/model/items/ConductionArea.java, board/facade/BasicBoard.java
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use oxitrace_board::datastructures::{TimeBudget, TimeLimit, WorkLimit};
 use oxitrace_board::facade::{BasicBoard, OptChangedAreaRequest};
 use oxitrace_board::items::{Item, ItemKind, ItemSet};
-use oxitrace_geometry::FloatLine;
+use oxitrace_board::structure::Unit;
+use oxitrace_geometry::{FloatLine, IntBox};
 
 use super::autoroute_airline_calculator::calculate_airline;
 use super::batch_autorouter::JobBudget;
@@ -332,15 +333,37 @@ impl ConnectionRouter {
         }
 
         let connected = attempt.item.connected_set(board, net_number);
+        let mut escape_obstacles = HashSet::new();
         let (start_set, dest_set) = if contains_plane {
             if covers_all_planes_of_net(board, &connected, &unconnected, net_number) {
                 return AutorouteAttemptResult::new(AutorouteAttemptState::ConnectedToPlane);
             }
 
-            let planes = power_layer_planes(board, &unconnected);
+            let mut planes = power_layer_planes(board, &unconnected);
 
             if plane_only && !planes.is_empty() {
                 self.aimed_at_plane_only = true;
+
+                if self.settings.plane_as_priority {
+                    add_sharable_pads(
+                        board,
+                        attempt.item,
+                        net_number,
+                        self.settings.plane_share_gap_um,
+                        &mut planes,
+                    );
+
+                    if attempt.item.is_pin() {
+                        escape_obstacles = plane_escape_obstacles(
+                            board,
+                            attempt.item,
+                            net_number,
+                            &connected,
+                            &planes,
+                        );
+                    }
+                }
+
                 (connected, planes)
             } else {
                 (connected, unconnected)
@@ -364,8 +387,10 @@ impl ConnectionRouter {
             time_limit: &time_limit,
         };
         let neck_width_um = self.settings.neck_width_um();
+        let escaping = !escape_obstacles.is_empty();
 
         if self.start_necked
+            && !escaping
             && neck_width_um > 0.0
             && self.necked_route_nets.contains(&net_number)
             && let Some(started) =
@@ -374,7 +399,18 @@ impl ConnectionRouter {
             return started;
         }
 
-        let result = self.autoroute(board, attempt, &ctrl, endpoints);
+        let result = if escaping {
+            board.plane_escape_obstacles = escape_obstacles;
+            let retain = std::mem::replace(&mut self.retain_autoroute_database, false);
+            let result = self.autoroute(board, attempt, &ctrl, endpoints);
+            self.retain_autoroute_database = retain;
+            board.plane_escape_obstacles.clear();
+            self.database.finish_autoroute(board);
+
+            result
+        } else {
+            self.autoroute(board, attempt, &ctrl, endpoints)
+        };
 
         if result.state == AutorouteAttemptState::Routed {
             self.pull_tight(board, &ctrl);
@@ -383,7 +419,8 @@ impl ConnectionRouter {
         if matches!(
             result.state,
             AutorouteAttemptState::Failed | AutorouteAttemptState::InsertError
-        ) && neck_width_um > 0.0
+        ) && !escaping
+            && neck_width_um > 0.0
             && let Some(necked) =
                 self.retry_connection_necked(board, attempt, &ctrl, via_costs, endpoints, false)
         {
@@ -437,4 +474,89 @@ impl ConnectionRouter {
 
         Some(result)
     }
+}
+
+fn add_sharable_pads(
+    board: &BasicBoard,
+    item: &Item,
+    net_number: i32,
+    share_gap_um: Option<f64>,
+    destinations: &mut ItemSet,
+) {
+    if !item.is_pin() || item.first_layer(board) != item.last_layer(board) {
+        return;
+    }
+
+    let share_gap_um = share_gap_um.unwrap_or(500.0);
+
+    if share_gap_um <= 0.0 {
+        return;
+    }
+
+    let resolution = board.communication.resolution.max(1);
+    let max_gap = Unit::scale(
+        share_gap_um * f64::from(resolution),
+        Unit::Um,
+        board.communication.unit,
+    );
+    let bounds = item.bounding_box(board);
+    let layer = item.first_layer(board);
+    let in_plane: ItemSet = destinations
+        .values()
+        .flat_map(|plane| plane.connected_set(board, net_number))
+        .collect();
+
+    for other in in_plane.values() {
+        if other.is_pin()
+            && other.id != item.id
+            && (other.first_layer(board)..=other.last_layer(board)).contains(&layer)
+            && box_gap(&bounds, &other.bounding_box(board)) <= max_gap
+        {
+            destinations.insert(other.key(), Arc::clone(other));
+        }
+    }
+}
+
+fn box_gap(a: &IntBox, b: &IntBox) -> f64 {
+    let dx = 0.max((b.ll.x - a.ur.x).max(a.ll.x - b.ur.x));
+    let dy = 0.max((b.ll.y - a.ur.y).max(a.ll.y - b.ur.y));
+
+    f64::from(dx).hypot(f64::from(dy))
+}
+
+pub(crate) fn plane_escape_obstacles(
+    board: &BasicBoard,
+    pin: &Item,
+    net_number: i32,
+    connected: &ItemSet,
+    destinations: &ItemSet,
+) -> HashSet<i32> {
+    let mut open: HashSet<i32> = connected.values().map(|i| i.id).collect();
+    open.extend(destinations.values().map(|i| i.id));
+
+    for destination in destinations.values().filter(|d| d.is_pin()) {
+        open.extend(
+            destination
+                .connected_set_stopping_at_planes(board, net_number)
+                .values()
+                .map(|i| i.id),
+        );
+    }
+
+    for other in board.pins() {
+        if other.component_id == pin.component_id && other.contains_net(net_number) {
+            open.extend(
+                other
+                    .connected_set_stopping_at_planes(board, net_number)
+                    .values()
+                    .map(|i| i.id),
+            );
+        }
+    }
+
+    board
+        .items()
+        .filter(|i| i.contains_net(net_number) && !i.is_conduction_area() && !open.contains(&i.id))
+        .map(|i| i.id)
+        .collect()
 }

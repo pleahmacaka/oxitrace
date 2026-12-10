@@ -5,8 +5,8 @@ use std::path::Path;
 
 use oxitrace_io::kicad::{
     ComponentJson, ConductionAreaJson, KiCadBoardJson, KiCadProject, LayerJson, NetClassJson,
-    NetJson, OutlineJson, PadJson, Point2D, TraceJson, ViaJson, pad_offset, pad_rotation,
-    read_kicad_pcb,
+    NetJson, OutlineJson, PadJson, Point2D, TraceJson, ViaJson, arc_points, pad_offset,
+    pad_rotation, read_kicad_pcb,
 };
 use prost::Name;
 use prost_types::Any;
@@ -17,8 +17,8 @@ use crate::proto::kiapi::board::commands::{
     BoardStackupResponse, GetBoardStackup, GetNets, NetsResponse,
 };
 use crate::proto::kiapi::board::types::{
-    BoardGraphicShape, BoardLayer, Field, FootprintInstance, Pad, PadStack, PadStackShape, Track,
-    Via, Zone, ZoneType,
+    Arc as ArcTrack, BoardGraphicShape, BoardLayer, Field, FootprintInstance, Pad, PadStack,
+    PadStackShape, Track, Via, Zone, ZoneType,
 };
 use crate::proto::kiapi::common::commands::{
     GetItems, GetItemsResponse, GetNetClasses, GetOpenDocuments, GetOpenDocumentsResponse,
@@ -115,6 +115,14 @@ pub fn mm(nm: i64) -> f64 {
 
 fn round6(value: f64) -> f64 {
     (value * 1e6).round() / 1e6
+}
+
+pub(crate) fn arc_samples(arc: &ArcTrack) -> Vec<Point2D> {
+    arc_points(
+        point(arc.start.as_ref()),
+        point(arc.mid.as_ref()),
+        point(arc.end.as_ref()),
+    )
 }
 
 fn point(v: Option<&Vector2>) -> Point2D {
@@ -350,11 +358,14 @@ impl Reader<'_> {
         let Some(project) = &self.document.project else {
             return KiCadProject::default();
         };
-        let path = Path::new(&project.path).join(format!("{}.kicad_pro", project.name));
+        let file = |extension: &str| {
+            Path::new(&project.path).join(format!("{}.{extension}", project.name))
+        };
 
-        std::fs::read_to_string(path)
+        std::fs::read_to_string(file("kicad_pro"))
             .ok()
             .and_then(|text| KiCadProject::parse(&text, &project.name).ok())
+            .and_then(|p| p.with_custom_rules_from(&file("kicad_dru")).ok())
             .unwrap_or_default()
     }
 
@@ -406,6 +417,18 @@ impl Reader<'_> {
                 width: width.map_or(0.25, mm),
                 layer_index: self.layer_index(track.layer).unwrap_or(0),
                 points: vec![point(track.start.as_ref()), point(track.end.as_ref())],
+            });
+        }
+
+        for arc in self.items::<ArcTrack>(KiCadObjectType::KotPcbArc)? {
+            let width = arc.width.map(|w| w.value_nm).filter(|w| *w != 0);
+
+            json.traces.push(TraceJson {
+                id: json.traces.len() as i32 + 1,
+                net_name: Some(arc.net.as_ref().map(|n| n.name.clone()).unwrap_or_default()),
+                width: width.map_or(0.25, mm),
+                layer_index: self.layer_index(arc.layer).unwrap_or(0),
+                points: arc_samples(&arc),
             });
         }
 

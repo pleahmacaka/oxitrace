@@ -1089,7 +1089,7 @@ fn via_clear(
         let blocked = board
             .overlapping_items_with_clearance(&tile, layer, nets, clearance_class)
             .values()
-            .any(|i| i.is_pin() || !is_drillable(i, net_no));
+            .any(|i| i.is_pin() || !is_drillable(board, i, net_no));
 
         if blocked {
             return false;

@@ -1,7 +1,7 @@
 // ported from: board/facade/BasicBoard.java
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use oxitrace_geometry::{
@@ -49,6 +49,7 @@ pub struct BasicBoard {
     pub shove_checks: ShoveCheckCache,
     pub autoroute_hook: Option<Arc<Mutex<dyn AutorouteHook + Send>>>,
     pub normalize_suppressed_net_nos: HashSet<i32>,
+    pub plane_escape_obstacles: HashSet<i32>,
     pub deterministic_limits: bool,
     max_trace_half_width: i32,
     min_trace_half_width: i32,
@@ -93,6 +94,7 @@ impl BasicBoard {
             shove_checks: ShoveCheckCache::default(),
             autoroute_hook: None,
             normalize_suppressed_net_nos: HashSet::new(),
+            plane_escape_obstacles: HashSet::new(),
             deterministic_limits: false,
             max_trace_half_width: 1000,
             min_trace_half_width: 10000,
@@ -179,9 +181,11 @@ impl BasicBoard {
 
         if item.is_pin()
             && let Some(outline) = self.outline().cloned()
-            && outline
-                .board_outline()
-                .is_some_and(|o| o.needs_edge_window(&outline, self, &item))
+            && outline.board_outline().is_some_and(|o| {
+                o.keepout_outside()
+                    || o.edge_pin_nets_cross()
+                    || o.needs_edge_window(&outline, self, &item)
+            })
         {
             self.update_outline_slices();
         }
@@ -357,6 +361,7 @@ impl BasicBoard {
         copy.shove_failing_layer = -1;
         copy.autoroute_hook = None;
         copy.normalize_suppressed_net_nos.clear();
+        copy.plane_escape_obstacles.clear();
         copy.normal_contact_cache = SharedCache::new((u64::MAX, HashMap::new()));
         copy.net_incomplete_cache = SharedCache::new(HashMap::new());
         // the original rebuilds the search tree from the item list on every copy; query order follows it
@@ -402,6 +407,28 @@ impl BasicBoard {
         }
     }
 
+    pub fn set_outline_keepout(&mut self, keepout_outside: bool, edge_pin_nets_cross: bool) {
+        let Some(outline_item) = self.outline().cloned() else {
+            return;
+        };
+        let Some(outline) = outline_item.board_outline() else {
+            return;
+        };
+        let edge_pin_nets = if keepout_outside || edge_pin_nets_cross {
+            outline.edge_pin_nets(self)
+        } else {
+            BTreeSet::new()
+        };
+
+        self.search_tree_manager_remove(outline_item.id);
+        self.modify_item(outline_item.id, false, |item| {
+            if let ItemKind::BoardOutline(outline) = &mut item.kind {
+                outline.set_keepout(keepout_outside, edge_pin_nets_cross, edge_pin_nets);
+            }
+        });
+        self.search_tree_manager_insert(outline_item.id);
+    }
+
     pub fn update_outline_slices(&mut self) {
         let Some(outline_item) = self.outline().cloned() else {
             return;
@@ -409,6 +436,12 @@ impl BasicBoard {
         let Some(outline) = outline_item.board_outline() else {
             return;
         };
+
+        if outline.keepout_outside() || outline.edge_pin_nets_cross() {
+            self.set_outline_keepout(outline.keepout_outside(), outline.edge_pin_nets_cross());
+
+            return;
+        }
 
         if outline.slices_up_to_date(&outline_item, self) {
             return;

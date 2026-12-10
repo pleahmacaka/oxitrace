@@ -137,6 +137,15 @@ pub struct MoveParams {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct SwapParams {
+    pub session: Option<SessionId>,
+    #[schemars(description = "Id of the first pin")]
+    pub first: i32,
+    #[schemars(description = "Id of the second pin, in the same gate with the same pin swap code")]
+    pub second: i32,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct ConnectionParams {
     pub session: Option<SessionId>,
     #[schemars(description = "Id of a pin, via or trace to connect to the rest of its net")]
@@ -320,9 +329,15 @@ fn payload(response: Response) -> ToolResult {
             diff,
             unrouted,
         } => text(&serde_json::json!({ "attempts": attempts, "diff": diff, "unrouted": unrouted })),
-        Response::Drc { total, violations } => {
-            text(&serde_json::json!({ "total": total, "violations": violations }))
-        }
+        Response::Drc {
+            total,
+            violations,
+            zone_islands,
+        } => text(&serde_json::json!({
+            "total": total,
+            "violations": violations,
+            "zone_islands": zone_islands,
+        })),
         Response::Metrics { metrics } => text(&metrics),
         Response::Unrouted { total, connections } => {
             text(&serde_json::json!({ "total": total, "connections": connections }))
@@ -454,6 +469,19 @@ impl OxtServer {
             to: [p.x, p.y],
             rotation: p.rotation.unwrap_or(0.0),
             flip: p.flip.unwrap_or(false),
+        };
+
+        self.session_tool(p.session, SessionOp::Edit { command })
+            .await
+    }
+
+    #[tool(
+        description = "Swap the nets of two equivalent pins of one component, as allowed by the library gate pin swap codes. Rejected when a pin is already connected. Undoable."
+    )]
+    async fn pin_swap(&self, Parameters(p): Parameters<SwapParams>) -> ToolResult {
+        let command = EditCommand::SwapPins {
+            first: p.first,
+            second: p.second,
         };
 
         self.session_tool(p.session, SessionOp::Edit { command })

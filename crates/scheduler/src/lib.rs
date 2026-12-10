@@ -24,7 +24,7 @@ pub use routing::{
     has_json_extension, route_with,
 };
 pub use session::{Session, SessionHandle, Sessions, session_request};
-pub use views::{board_view, diff_view, item_view, metrics};
+pub use views::{board_view, diff_view, item_view, metrics, zone_island_summaries};
 
 #[derive(Clone, Debug)]
 pub struct SchedulerConfig {
@@ -82,6 +82,7 @@ impl JobHandle {
             job: Arc::clone(&self.0),
             base: Mutex::new(None),
             checkpoints: AtomicU32::new(0),
+            last_progress: Mutex::new(Instant::now()),
         })
     }
 
@@ -452,10 +453,13 @@ fn fail(status: &mut JobStatus, message: String) {
     status.set_state(JobState::Failed);
 }
 
+const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+
 struct Control {
     job: Arc<Job>,
     base: Mutex<Option<ItemSnapshot>>,
     checkpoints: AtomicU32,
+    last_progress: Mutex<Instant>,
 }
 
 impl Control {
@@ -478,8 +482,10 @@ impl Control {
         job.changed.notify_all();
     }
 
-    fn board_event(&self, board: &BasicBoard) -> Option<EventKind> {
-        if self.job.subscribers.load(Ordering::SeqCst) == 0 {
+    fn board_event(&self, board: &BasicBoard, done: bool) -> Option<EventKind> {
+        if done {
+            self.job.snapshot_requested.store(true, Ordering::SeqCst);
+        } else if self.job.subscribers.load(Ordering::SeqCst) == 0 {
             self.base
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -517,6 +523,39 @@ impl JobControl for Control {
         self.job.cancel.load(Ordering::SeqCst)
     }
 
+    fn progress(&self, board: &BasicBoard) {
+        if self.job.subscribers.load(Ordering::SeqCst) == 0 {
+            return;
+        }
+
+        {
+            let mut last = self
+                .last_progress
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+
+            if last.elapsed() < PROGRESS_INTERVAL {
+                return;
+            }
+
+            *last = Instant::now();
+        }
+
+        let Some(event) = self.board_event(board, false) else {
+            return;
+        };
+
+        let snapshot = matches!(event, EventKind::Snapshot { .. });
+
+        self.job.update(|s| {
+            let seq = s.push(event);
+
+            if snapshot {
+                s.chain_start = Some(seq);
+            }
+        });
+    }
+
     fn checkpoint(&self, board: &BasicBoard, phase: RoutePhase, pass: i32) {
         self.wait_while_paused();
 
@@ -526,7 +565,7 @@ impl JobControl for Control {
             RoutePhase::Done => Phase::Done,
         };
         let unrouted = incomplete_count(board);
-        let board_event = self.board_event(board);
+        let board_event = self.board_event(board, phase == Phase::Done);
         let metrics = metrics(board);
         self.checkpoints.fetch_add(1, Ordering::SeqCst);
 

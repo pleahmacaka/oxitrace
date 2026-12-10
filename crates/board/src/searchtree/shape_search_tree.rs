@@ -184,8 +184,7 @@ impl ShapeSearchTree {
                     .iter()
                     .enumerate()
                     .map(|(i, s)| {
-                        s.as_ref()
-                            .and_then(|s| {
+                        s.as_ref().and_then(|s| {
                             let mask = masks.get(i).copied().unwrap_or(u64::MAX);
 
                             self.tree.insert_shape(TreeObject::item(id), i, s, mask)
@@ -277,7 +276,8 @@ impl ShapeSearchTree {
     ) -> Option<TreeNodeId> {
         let shape = shapes.get(index)?.as_ref()?;
 
-        self.tree.insert_shape(TreeObject::item(id), index, shape, mask)
+        self.tree
+            .insert_shape(TreeObject::item(id), index, shape, mask)
     }
 
     fn leaves_mask(&self, leaves: &[Option<TreeNodeId>]) -> u64 {
@@ -365,6 +365,26 @@ impl ShapeSearchTree {
                 self.regularize(self.obstacle_tree_shapes(board, item))
             }
             ItemKind::ComponentOutline(_) => Vec::new(),
+            ItemKind::BoardOutline(outline) if outline.keepout_outside() => {
+                let tiles = outline.keepout_tiles(board);
+                let mut result = Vec::new();
+
+                for layer in 0..board.layer_count() {
+                    let compensation = self.clearance_compensation_value(
+                        board,
+                        item.clearance_class as i32,
+                        layer,
+                    );
+
+                    result.extend(
+                        tiles
+                            .iter()
+                            .map(|tile| Some(tile.enlarge(f64::from(compensation)))),
+                    );
+                }
+
+                self.regularize(result)
+            }
             ItemKind::BoardOutline(outline) => {
                 let mut result = Vec::new();
                 let half_width = outline.half_width();
@@ -586,7 +606,8 @@ impl ShapeSearchTree {
         };
         let is_45_degree = matches!(shape, TileShape::Octagon(_));
         let mut leaves = Vec::new();
-        self.tree.collect_overlaps_masked(&bounds, mask, &mut leaves);
+        self.tree
+            .collect_overlaps_masked(&bounds, mask, &mut leaves);
 
         leaves.into_iter().any(|leaf| {
             let (TreeObject(id, kind), shape_index) = self.tree.leaf(leaf);

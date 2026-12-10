@@ -6,7 +6,7 @@ use std::thread;
 use oxitrace_protocol::transport::{Client, Endpoint};
 use oxitrace_protocol::{
     ComponentSummary, EditCommand, ExportFormat, Geometry, ItemView, Request, Response, SessionId,
-    SessionOp,
+    SessionOp, TuneGroupSpec,
 };
 
 use crate::attach::{BoardModel, ViewState};
@@ -58,6 +58,7 @@ enum Job {
     Via(i32),
     Components,
     Save,
+    Tune(Vec<String>),
 }
 
 impl Job {
@@ -69,8 +70,12 @@ impl Job {
                 Some("Cannot move the part. Check whether it is fixed and the clearance rules.")
             }
             Job::Edit(EditCommand::DeleteItems { .. }) => Some("Cannot delete the items."),
+            Job::Edit(EditCommand::SwapPins { .. }) => {
+                Some("Cannot swap the pins. Select two equivalent, unconnected pins.")
+            }
             Job::Edit(EditCommand::Undo) => Some("Nothing to undo."),
             Job::Edit(EditCommand::Redo) => Some("Nothing to redo."),
+            Job::Tune(_) => Some("Cannot match the lengths. Select traces of two or more nets."),
             _ => None,
         }
     }
@@ -162,8 +167,16 @@ impl Editor {
         state.revision += 1;
     }
 
-    pub fn delete(&self, id: i32) {
-        self.send(Job::Edit(EditCommand::DeleteItems { ids: vec![id] }));
+    pub fn swap_pins(&self, first: i32, second: i32) {
+        self.send(Job::Edit(EditCommand::SwapPins { first, second }));
+    }
+
+    pub fn tune(&self, nets: Vec<String>) {
+        self.send(Job::Tune(nets));
+    }
+
+    pub fn delete(&self, ids: Vec<i32>) {
+        self.send(Job::Edit(EditCommand::DeleteItems { ids }));
     }
 
     pub fn move_component(&self, name: &str, delta: [i32; 2], rotation: f64, flip: bool) {
@@ -238,6 +251,7 @@ impl Worker {
             Job::Via(layer) => self.via(layer),
             Job::Components => self.components().map(|_| None),
             Job::Save => self.save(),
+            Job::Tune(nets) => self.tune(nets),
         };
 
         let mut state = lock(&self.edit);
@@ -335,6 +349,37 @@ impl Worker {
         }
 
         Ok(None)
+    }
+
+    fn tune(&self, nets: Vec<String>) -> Result<Option<String>, String> {
+        let Response::Tuned { results, .. } = self.request(SessionOp::Tune {
+            groups: vec![TuneGroupSpec {
+                name: "selection".to_string(),
+                nets,
+                tolerance_mm: None,
+                target_mm: None,
+            }],
+            layer_heights_mm: Vec::new(),
+        })?
+        else {
+            return Err("No length matching result received.".to_string());
+        };
+
+        if let Response::Board { board } = self.request(SessionOp::View)? {
+            let mut view = lock(&self.view);
+            view.board = Some(Arc::new(BoardModel::from_view(board)));
+            view.revision += 1;
+        }
+
+        let longest = results.iter().map(|r| r.after_mm).fold(0.0, f64::max);
+        let shortest = results.iter().map(|r| r.after_mm).fold(f64::MAX, f64::min);
+
+        Ok(Some(format!(
+            "Matched {} nets: {:.2} to {:.2} mm",
+            results.len(),
+            shortest,
+            longest
+        )))
     }
 
     fn components(&self) -> Result<(), String> {

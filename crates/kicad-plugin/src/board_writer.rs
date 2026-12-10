@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use oxitrace_io::kicad::{KiCadBoardJson, Point2D};
 use prost_types::Any;
 
-use crate::board_reader::{OpenBoard, layer_name};
+use crate::board_reader::{OpenBoard, arc_samples, layer_name};
 use crate::ipc::KiCadClient;
 use crate::proto::kiapi::board::commands::{GetNets, NetsResponse};
 use crate::proto::kiapi::board::types::{
-    BoardLayer, DrillProperties, Net, PadStack, PadStackLayer, PadStackShape, PadStackType, Track,
-    Via, ViaType,
+    Arc as ArcTrack, BoardLayer, DrillProperties, Net, PadStack, PadStackLayer, PadStackShape,
+    PadStackType, Track, Via, ViaType,
 };
 use crate::proto::kiapi::common::commands::{
     BeginCommit, BeginCommitResponse, CommitAction, CreateItems, CreateItemsResponse, DeleteItems,
@@ -64,6 +64,19 @@ pub fn write_routed_board(
                 counts.removed_vias += 1;
             } else {
                 kept.vias.push(via);
+            }
+        }
+
+        for arc in items::<ArcTrack>(client, board, KiCadObjectType::KotPcbArc)? {
+            let samples: Vec<Vector2> = arc_samples(&arc).iter().map(vector).collect();
+            let unlocked = arc.locked != LockedState::LsLocked as i32;
+
+            if replace_unfixed && unlocked && !routed_has_path(routed, &layers, arc.layer, &samples)
+            {
+                removed.extend(arc.id);
+                counts.removed_tracks += 1;
+            } else {
+                kept.arcs.push((arc.layer, samples));
             }
         }
 
@@ -210,6 +223,7 @@ pub fn write_routed_board(
 #[derive(Default)]
 struct Kept {
     tracks: Vec<Track>,
+    arcs: Vec<(i32, Vec<Vector2>)>,
     vias: Vec<Via>,
 }
 
@@ -220,8 +234,12 @@ impl Kept {
                 return false;
             };
 
-            t.layer == layer as i32
-                && ((near(a, start) && near(b, end)) || (near(a, end) && near(b, start)))
+            t.layer == layer as i32 && same_segment(a, b, start, end)
+        }) || self.arcs.iter().any(|(arc_layer, samples)| {
+            *arc_layer == layer as i32
+                && samples
+                    .windows(2)
+                    .any(|w| same_segment(&w[0], &w[1], start, end))
         })
     }
 
@@ -230,6 +248,34 @@ impl Kept {
             .iter()
             .any(|v| v.position.as_ref().is_some_and(|p| near(p, position)))
     }
+}
+
+fn same_segment(a: &Vector2, b: &Vector2, start: &Vector2, end: &Vector2) -> bool {
+    (near(a, start) && near(b, end)) || (near(a, end) && near(b, start))
+}
+
+fn routed_has_path(
+    routed: &KiCadBoardJson,
+    layers: &HashMap<i32, BoardLayer>,
+    layer: i32,
+    samples: &[Vector2],
+) -> bool {
+    let segments: Vec<(Vector2, Vector2)> = routed
+        .traces
+        .iter()
+        .filter(|t| {
+            layers
+                .get(&t.layer_index)
+                .is_some_and(|l| *l as i32 == layer)
+        })
+        .flat_map(|t| t.points.windows(2).map(|w| (vector(&w[0]), vector(&w[1]))))
+        .collect();
+
+    samples.windows(2).all(|w| {
+        segments
+            .iter()
+            .any(|(a, b)| same_segment(a, b, &w[0], &w[1]))
+    })
 }
 
 fn near(a: &Vector2, b: &Vector2) -> bool {

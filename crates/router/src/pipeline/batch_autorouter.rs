@@ -52,6 +52,8 @@ pub trait JobControl: Send + Sync {
 
     fn checkpoint(&self, board: &BasicBoard, phase: RoutePhase, pass: i32);
 
+    fn progress(&self, _board: &BasicBoard) {}
+
     fn settled(&self, _open: &BTreeSet<i32>) -> bool {
         false
     }
@@ -96,6 +98,12 @@ impl JobBudget {
     pub fn checkpoint(&self, board: &BasicBoard, phase: RoutePhase, pass: i32) {
         if let Some(control) = &self.control {
             control.checkpoint(board, phase, pass);
+        }
+    }
+
+    pub fn progress(&self, board: &BasicBoard) {
+        if let Some(control) = &self.control {
+            control.progress(board);
         }
     }
 

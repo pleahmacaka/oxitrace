@@ -325,6 +325,7 @@ impl BatchAutorouter {
                     continue;
                 }
                 let (state, ripped) = if outcome.copyable && apply(board, &outcome) {
+                    self.job.progress(board);
                     self.connection_router
                         .necked_route_nets
                         .extend(&outcome.necked_nets);

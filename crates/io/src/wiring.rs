@@ -365,7 +365,7 @@ fn read_wire_scope(p: &mut ReadScopeParameter) -> Result<(), DsnError> {
         }
         None => return Ok(()),
     };
-    board.insert_trace_without_cleaning(
+    let inserted = board.insert_trace_without_cleaning(
         polyline,
         layer,
         half_width,
@@ -374,7 +374,27 @@ fn read_wire_scope(p: &mut ReadScopeParameter) -> Result<(), DsnError> {
         fixed,
     );
 
+    if let Some(trace) = inserted.filter(|t| t.net_numbers.is_empty()) {
+        try_correct_net(board, &trace);
+    }
+
     Ok(())
+}
+
+fn try_correct_net(board: &mut BasicBoard, trace: &Arc<Item>) {
+    let Some(polyline) = trace.trace() else {
+        return;
+    };
+    let mut contacts = trace.trace_normal_contacts_at(board, &polyline.first_corner(), true);
+    contacts.extend(trace.trace_normal_contacts_at(board, &polyline.last_corner(), true));
+
+    if let Some(net) = contacts
+        .values()
+        .find(|c| c.net_numbers.len() == 1)
+        .map(|c| c.net_numbers[0])
+    {
+        board.assign_net_no(trace.id, net);
+    }
 }
 
 fn via_exists(

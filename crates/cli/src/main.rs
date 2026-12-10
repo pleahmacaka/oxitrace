@@ -25,7 +25,7 @@ use oxitrace_router::net_incompletes::{incomplete_count, maximum_connections};
 use oxitrace_router::pipeline::{JobControl, RoutePhase, RoutingSummary, StopReason};
 use oxitrace_router::tune::{parse_layer_heights, parse_tune_file, tune};
 use oxitrace_scheduler::{
-    LoadedBoard, SchedulerConfig, SessionWriter, has_json_extension, unrouted_connections,
+    LoadedBoard, SchedulerConfig, SessionWriter, unrouted_connections, zone_island_summaries,
 };
 use oxitrace_viewer::Target;
 
@@ -437,7 +437,7 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
         deadline: cli
             .max_time
             .map(|s| started + Duration::from_secs_f64(s.max(0.0))),
-        writer: loaded.session_writer(has_json_extension(&file_name(output))),
+        writer: loaded.session_writer(&file_name(output)),
         output: output.to_path_buf(),
         best: Mutex::new(i32::MAX),
     });
@@ -480,6 +480,7 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
 
     let result = progress.writer.write(&loaded.board)?;
     std::fs::write(output, result).map_err(|e| format!("{}: {e}", output.display()))?;
+    copy_project_files(input, output)?;
 
     if let Some(path) = &cli.result_json {
         write_json(path, &result_value(&loaded.board, &summary, seconds))?;
@@ -500,6 +501,7 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
             .collect();
         report["unrouted"] = serde_json::json!({ "total": total, "connections": connections });
         report["violations"] = serde_json::json!(violations);
+        report["zone_islands"] = serde_json::json!(zone_island_summaries(&loaded.board));
         report["tune"] = serde_json::json!(tuned);
         report["pairs"] = serde_json::json!(paired);
         write_json(path, &report)?;
@@ -618,6 +620,28 @@ fn point_text(point: &Point) -> String {
             format!("\"{:.3},{:.3}\"", p.x, p.y)
         }
     }
+}
+
+fn copy_project_files(input: &Path, output: &Path) -> Result<(), String> {
+    let is_pcb = |p: &Path| {
+        p.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("kicad_pcb"))
+    };
+
+    if !is_pcb(input) || !is_pcb(output) {
+        return Ok(());
+    }
+
+    for extension in ["kicad_pro", "kicad_dru"] {
+        let from = input.with_extension(extension);
+        let to = output.with_extension(extension);
+
+        if from.is_file() && !to.exists() {
+            std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+    }
+
+    Ok(())
 }
 
 fn file_name(path: &Path) -> String {

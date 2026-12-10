@@ -2,8 +2,11 @@ use oxitrace_board::command::{BoardDiff, ItemSnapshot};
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind};
 use oxitrace_board::structure::FixedState;
+use oxitrace_board::zone_islands::{IslandKind, zone_island_violations};
 use oxitrace_geometry::{FloatPoint, PolylineShapeOps, Shape};
-use oxitrace_protocol::{BoardView, DiffView, EventKind, Geometry, ItemView, LayerShape};
+use oxitrace_protocol::{
+    BoardView, DiffView, EventKind, Geometry, ItemView, LayerShape, ZoneIslandSummary,
+};
 use oxitrace_router::net_incompletes::incomplete_count;
 
 fn round(points: &[FloatPoint]) -> Vec<[i32; 2]> {
@@ -70,7 +73,35 @@ pub fn board_view(board: &BasicBoard, snapshot: &ItemSnapshot) -> BoardView {
             })
             .unwrap_or_default(),
         items: snapshot.items().map(|i| item_view(board, i)).collect(),
+        net_names: (0..=board.rules.nets.max_net_number())
+            .map(|n| {
+                board
+                    .rules
+                    .nets
+                    .get(n)
+                    .map(|net| net.name.clone())
+                    .unwrap_or_default()
+            })
+            .collect(),
     }
+}
+
+pub fn zone_island_summaries(board: &BasicBoard) -> Vec<ZoneIslandSummary> {
+    zone_island_violations(board)
+        .into_iter()
+        .map(|v| ZoneIslandSummary {
+            area: v.area_id,
+            layer: v.layer,
+            net: v.net,
+            kind: match v.kind {
+                IslandKind::Unconnected => "isolated_island_unconnected",
+                IslandKind::DeadCopper => "isolated_island_dead_copper",
+            }
+            .to_string(),
+            items: v.items,
+            location: v.location,
+        })
+        .collect()
 }
 
 pub fn diff_view(board: &BasicBoard, diff: &BoardDiff) -> DiffView {

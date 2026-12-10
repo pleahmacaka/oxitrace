@@ -1,8 +1,11 @@
 // ported from: io/kicad/KiCadProject.java
 
+use std::path::Path;
+
 use serde_json::Value;
 
 use super::board_json::KiCadBoardJson;
+use super::sexpr::SexprNode;
 
 pub const DEFAULT_COPPER_EDGE_CLEARANCE_UM: f64 = 500.0;
 pub const DEFAULT_HOLE_CLEARANCE_UM: f64 = 250.0;
@@ -92,6 +95,80 @@ impl KiCadProject {
                 })
                 .unwrap_or_default(),
         })
+    }
+
+    pub fn with_custom_rules_from(mut self, path: &Path) -> Result<KiCadProject, String> {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            self.add_custom_rules(&text)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+
+        Ok(self)
+    }
+
+    pub fn add_custom_rules(&mut self, text: &str) -> Result<(), String> {
+        let text: String = text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let root = SexprNode::parse(&format!("(rules {text})"))?;
+
+        for rule in root.children_named("rule") {
+            if rule.child("layer").is_some() {
+                continue;
+            }
+
+            let scope = match rule.child("condition") {
+                None => Some(None),
+                Some(condition) => net_class_condition(condition.atom(0)).map(Some),
+            };
+            let Some(scope) = scope else {
+                continue;
+            };
+
+            for constraint in rule.children_named("constraint") {
+                let Some(min_um) = constraint.child("min").and_then(|m| length_um(m.atom(0)))
+                else {
+                    continue;
+                };
+
+                self.apply_constraint(constraint.atom(0), min_um, scope.as_deref());
+            }
+        }
+
+        Ok(())
+    }
+
+    fn apply_constraint(&mut self, kind: &str, min_um: f64, class: Option<&str>) {
+        let raise = |field: &mut Option<f64>, value: f64| {
+            *field = Some(field.map_or(value, |v| v.max(value)));
+        };
+
+        match class {
+            Some(name) => {
+                let Some(class) = self.net_classes.iter_mut().find(|c| c.name == name) else {
+                    return;
+                };
+
+                match kind {
+                    "clearance" => raise(&mut class.clearance_mm, min_um / 1000.0),
+                    "track_width" => raise(&mut class.track_width_mm, min_um / 1000.0),
+                    "via_diameter" => raise(&mut class.via_diameter_mm, min_um / 1000.0),
+                    "hole_size" => raise(&mut class.via_drill_mm, min_um / 1000.0),
+                    _ => {}
+                }
+            }
+            None => match kind {
+                "clearance" => raise(&mut self.min_clearance_um, min_um),
+                "track_width" => raise(&mut self.min_track_width_um, min_um),
+                "edge_clearance" => raise(&mut self.copper_edge_clearance_um, min_um),
+                "hole_clearance" => raise(&mut self.hole_clearance_um, min_um),
+                "via_diameter" => raise(&mut self.min_via_diameter_um, min_um),
+                "hole_size" => raise(&mut self.min_through_hole_diameter_um, min_um),
+                _ => {}
+            },
+        }
     }
 
     pub fn narrowest_trace_width_um(&self) -> Option<f64> {
@@ -207,6 +284,47 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
     }
 
     pattern[p..].iter().all(|c| *c == '*')
+}
+
+fn net_class_condition(condition: &str) -> Option<String> {
+    let mut classes = condition.split("||").map(|term| {
+        let term = term.trim();
+        let name = term
+            .strip_prefix("A.NetClass ==")
+            .or_else(|| term.strip_prefix("B.NetClass =="))
+            .map(str::trim)
+            .or_else(|| {
+                term.strip_prefix("A.hasNetclass(")
+                    .or_else(|| term.strip_prefix("B.hasNetclass("))
+                    .and_then(|rest| rest.strip_suffix(')'))
+            })?;
+
+        name.trim()
+            .strip_prefix('\'')?
+            .strip_suffix('\'')
+            .map(str::to_string)
+    });
+    let first = classes.next()??;
+
+    classes
+        .all(|other| other.as_deref() == Some(first.as_str()))
+        .then_some(first)
+}
+
+fn length_um(text: &str) -> Option<f64> {
+    let (number, scale) = if let Some(n) = text.strip_suffix("mm") {
+        (n, 1000.0)
+    } else if let Some(n) = text.strip_suffix("mil") {
+        (n, 25.4)
+    } else if let Some(n) = text.strip_suffix("um") {
+        (n, 1.0)
+    } else if let Some(n) = text.strip_suffix("in") {
+        (n, 25_400.0)
+    } else {
+        (text, 1000.0)
+    };
+
+    number.trim().parse::<f64>().ok().map(|v| v * scale)
 }
 
 fn non_negative_um(value: Option<f64>) -> Option<f64> {

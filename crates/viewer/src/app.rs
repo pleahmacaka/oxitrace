@@ -33,8 +33,9 @@ const POLL: Duration = Duration::from_millis(100);
 const LOG_LINES: usize = 40;
 
 const PICK_SLACK: f32 = 4.0;
+const MIN_PAINTED_PIXELS: f64 = 0.3;
 
-const KEYS: [(&str, &str); 12] = [
+const KEYS: [(&str, &str); 15] = [
     ("V", "Select"),
     ("W", "Route"),
     ("M", "Move part"),
@@ -44,6 +45,9 @@ const KEYS: [(&str, &str); 12] = [
     ("F", "Flip part"),
     ("Esc", "End route"),
     ("Delete", "Delete selection"),
+    ("Shift+Click", "Add to selection"),
+    ("L", "Match lengths of selected nets"),
+    ("S", "Swap the two selected pins"),
     ("Ctrl+Z", "Undo"),
     ("Ctrl+Y", "Redo"),
     ("Ctrl+S", "Save"),
@@ -111,6 +115,7 @@ struct Viewer {
     tool: Tool,
     layer: i32,
     selected: Option<i32>,
+    also_selected: BTreeSet<i32>,
     mouse: Option<Point<Pixels>>,
     move_drag: Option<(String, Point<Pixels>)>,
     hidden: BTreeSet<usize>,
@@ -159,6 +164,7 @@ impl Viewer {
             tool: Tool::default(),
             layer: 0,
             selected: None,
+            also_selected: BTreeSet::new(),
             mouse: None,
             move_drag: None,
             hidden: BTreeSet::new(),
@@ -207,6 +213,22 @@ impl Viewer {
         let board = self.board()?;
 
         Some(self.projection(&board).unproject(position))
+    }
+
+    fn selected_net_names(&self) -> Vec<String> {
+        let Some(board) = self.board() else {
+            return Vec::new();
+        };
+        let names: BTreeSet<String> = self
+            .selected
+            .iter()
+            .chain(&self.also_selected)
+            .filter_map(|id| board.items.get(id))
+            .flat_map(|item| item.nets.iter().filter_map(|&n| board.net_name(n)))
+            .map(str::to_string)
+            .collect();
+
+        names.into_iter().collect()
     }
 
     fn selected_component(&self) -> Option<String> {
@@ -260,11 +282,19 @@ impl Viewer {
             }
             (Tool::Delete, Some(editor)) => {
                 if let Some(item) = self.picked(position) {
-                    editor.delete(item.id);
+                    editor.delete(vec![item.id]);
+                }
+            }
+            _ if e.modifiers.shift => {
+                if let Some(id) = self.picked(position).map(|i| i.id)
+                    && !self.also_selected.remove(&id)
+                {
+                    self.also_selected.insert(id);
                 }
             }
             _ => {
                 self.selected = self.picked(position).map(|i| i.id);
+                self.also_selected.clear();
                 self.drag = Some((position, self.pan));
             }
         }
@@ -321,10 +351,37 @@ impl Viewer {
             (false, "escape") => {
                 editor.cancel_route();
                 self.selected = None;
+                self.also_selected.clear();
             }
             (false, "delete" | "backspace") => {
-                if let Some(id) = self.selected.take() {
-                    editor.delete(id);
+                let ids: Vec<i32> = self
+                    .selected
+                    .take()
+                    .into_iter()
+                    .chain(std::mem::take(&mut self.also_selected))
+                    .collect();
+
+                if !ids.is_empty() {
+                    editor.delete(ids);
+                }
+            }
+            (false, "s") => {
+                let pins: Vec<i32> = self
+                    .selected
+                    .iter()
+                    .chain(&self.also_selected)
+                    .copied()
+                    .collect();
+
+                if let [first, second] = pins[..] {
+                    editor.swap_pins(first, second);
+                }
+            }
+            (false, "l") => {
+                let nets = self.selected_net_names();
+
+                if nets.len() >= 2 {
+                    editor.tune(nets);
                 }
             }
             (false, "r" | "f") => {
@@ -412,6 +469,7 @@ struct Projection {
     centre: Point<Pixels>,
     board_centre: (f64, f64),
     scale: f64,
+    view: [f64; 4],
 }
 
 impl Projection {
@@ -428,14 +486,57 @@ impl Projection {
             .min(f64::from(f32::from(bounds.size.height)) / height)
             * 0.94;
 
-        Projection {
+        let mut projection = Projection {
             centre: bounds.center() + pan,
             board_centre: (
                 (f64::from(x0) + f64::from(x1)) / 2.0,
                 (f64::from(y0) + f64::from(y1)) / 2.0,
             ),
             scale: (fit * f64::from(zoom)).max(f64::MIN_POSITIVE),
+            view: [0.0; 4],
+        };
+        let [left, top] = projection.unproject(bounds.origin);
+        let [right, bottom] = projection.unproject(bounds.bottom_right());
+        projection.view = [left, bottom, right, top];
+
+        projection
+    }
+
+    fn shifted(&self, offset: Point<Pixels>) -> Projection {
+        let [left, bottom, right, top] = self.view;
+        let dx = f64::from(f32::from(offset.x)) / self.scale;
+        let dy = f64::from(f32::from(offset.y)) / self.scale;
+
+        Projection {
+            centre: self.centre + offset,
+            board_centre: self.board_centre,
+            scale: self.scale,
+            view: [left - dx, bottom + dy, right - dx, top + dy],
         }
+    }
+
+    fn shows(&self, points: &[[i32; 2]], margin: i32) -> bool {
+        let Some(first) = points.first() else {
+            return false;
+        };
+        let (mut x0, mut y0, mut x1, mut y1) = (first[0], first[1], first[0], first[1]);
+
+        for [x, y] in points {
+            x0 = x0.min(*x);
+            y0 = y0.min(*y);
+            x1 = x1.max(*x);
+            y1 = y1.max(*y);
+        }
+
+        let [left, bottom, right, top] = self.view;
+        let margin = f64::from(margin);
+        let extent = f64::from((x1 - x0).max(y1 - y0)) + 2.0 * margin;
+
+        f64::from(x1) + margin >= left
+            && f64::from(x0) - margin <= right
+            && f64::from(y1) + margin >= bottom
+            && f64::from(y0) - margin <= top
+            && extent * self.scale >= MIN_PAINTED_PIXELS
     }
 
     fn point(&self, [x, y]: [i32; 2]) -> Point<Pixels> {
@@ -502,14 +603,17 @@ fn paint_item(
             layer: trace_layer,
             width,
             corners,
-        } if *trace_layer as usize == layer => {
+        } if *trace_layer as usize == layer && projection.shows(corners, *width / 2) => {
             if let Some(path) = polygon(projection, corners, false, Some(projection.length(*width)))
             {
                 window.paint_path(path, highlight.unwrap_or(layer_color(layer, 0.85)));
             }
         }
         Geometry::Shapes { shapes } => {
-            for shape in shapes.iter().filter(|s| s.layer as usize == layer) {
+            for shape in shapes
+                .iter()
+                .filter(|s| s.layer as usize == layer && projection.shows(&s.points, 0))
+            {
                 let path = if keepout || highlight.is_some() {
                     polygon(projection, &shape.points, true, Some(px(1.5)))
                 } else {
@@ -531,6 +635,7 @@ fn paint_item(
 }
 
 struct Overlay {
+    drag: Option<Point<Pixels>>,
     selected: BTreeSet<i32>,
     route: Option<RouteCursor>,
     mouse: Option<Point<Pixels>>,
@@ -567,6 +672,17 @@ fn paint_board(
     for item in overlay.selected.iter().filter_map(|id| board.items.get(id)) {
         for layer in 0..board.layers.len() {
             paint_item(window, &projection, item, layer, Some(highlight));
+        }
+    }
+
+    if let Some(offset) = overlay.drag {
+        let moved = projection.shifted(offset);
+        let ghost: Hsla = rgba(0xf4f6f880).into();
+
+        for item in overlay.selected.iter().filter_map(|id| board.items.get(id)) {
+            for layer in 0..board.layers.len() {
+                paint_item(window, &moved, item, layer, Some(ghost));
+            }
         }
     }
 
@@ -615,6 +731,7 @@ impl Render for Viewer {
                         .values()
                         .filter(|i| {
                             Some(i.id) == self.selected
+                                || self.also_selected.contains(&i.id)
                                 || (selected_component.is_some()
                                     && i.component == selected_component)
                         })
@@ -624,6 +741,11 @@ impl Render for Viewer {
                 .unwrap_or_default(),
             route: self.route(),
             mouse: self.mouse,
+            drag: self
+                .move_drag
+                .as_ref()
+                .zip(self.mouse)
+                .map(|((_, start), mouse)| mouse - *start),
         };
 
         let board_area = match board {
@@ -787,7 +909,7 @@ impl Render for Viewer {
                     }
                 }
 
-                if this.drag.is_some() || this.route().is_some() {
+                if this.drag.is_some() || this.move_drag.is_some() || this.route().is_some() {
                     cx.notify();
                 }
             }))

@@ -78,6 +78,8 @@ pub fn run_file(
     let project = std::fs::read_to_string(input.with_extension("kicad_pro"))
         .ok()
         .map(|t| KiCadProject::parse(&t, &design))
+        .transpose()?
+        .map(|p| p.with_custom_rules_from(&input.with_extension("kicad_dru")))
         .transpose()?;
     let json = read_kicad_pcb(&text, project.as_ref(), &design)?;
     let (job, state, unrouted, routed) = route_json(options, &json, &design)?;

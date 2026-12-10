@@ -21,7 +21,7 @@ use oxitrace_router::tune::{TuneGroup, tune};
 use crate::diagnosis::{net_name, unrouted_connections};
 use crate::render::render_png;
 use crate::routing::{LoadedBoard, apply_route_options, diff_pairs, route_with};
-use crate::views::{board_view, diff_view};
+use crate::views::{board_view, diff_view, zone_island_summaries};
 use crate::{JobHandle, JobOutput, Scheduler};
 
 const UNDO_DEPTH: usize = 32;
@@ -33,6 +33,7 @@ pub struct Session {
     loaded: LoadedBoard,
     undo: Vec<BasicBoard>,
     redo: Vec<BasicBoard>,
+    open_route: Option<RouteStep>,
     name: String,
 }
 
@@ -83,6 +84,7 @@ impl Sessions {
                     loaded,
                     undo: Vec::new(),
                     redo: Vec::new(),
+                    open_route: None,
                     name: file_name,
                 },
                 Err(e) => {
@@ -363,6 +365,7 @@ impl Session {
     }
 
     fn checkpoint(&mut self) {
+        self.open_route = None;
         self.undo.push(self.loaded.board.deep_copy());
 
         if self.undo.len() > UNDO_DEPTH {
@@ -381,11 +384,19 @@ impl Session {
         let mut route = None;
 
         match command {
-            EditCommand::Undo => self.swap_history(true)?,
-            EditCommand::Redo => self.swap_history(false)?,
+            EditCommand::Undo | EditCommand::Redo => {
+                self.open_route = None;
+                self.swap_history(command == EditCommand::Undo)?;
+            }
             command => {
+                let continues = self.continues_route(&command);
                 let command = self.board_command(command)?;
-                self.checkpoint();
+                let backup = if continues {
+                    Some(self.loaded.board.deep_copy())
+                } else {
+                    self.checkpoint();
+                    None
+                };
 
                 match command.apply(&mut self.loaded.board) {
                     Ok(applied) => {
@@ -396,13 +407,17 @@ impl Session {
                         });
                     }
                     Err(e) => {
-                        if let Some(previous) = self.undo.pop() {
+                        if let Some(previous) = backup.or_else(|| self.undo.pop()) {
                             *self.loaded.board = previous;
                         }
+
+                        self.open_route = None;
 
                         return Err(e.to_string());
                     }
                 }
+
+                self.open_route = route.filter(|r: &RouteStep| !r.completed);
             }
         }
 
@@ -414,6 +429,22 @@ impl Session {
             changes: diff_view(self.board(), &diff),
             route,
         })
+    }
+
+    fn continues_route(&self, command: &EditCommand) -> bool {
+        let Some(open) = self.open_route else {
+            return false;
+        };
+
+        match command {
+            EditCommand::RouteSegment { from, layer, .. } => {
+                *from == open.end && *layer == open.layer
+            }
+            EditCommand::InsertVia { at, from_layer, .. } => {
+                *at == open.end && *from_layer == open.layer
+            }
+            _ => false,
+        }
     }
 
     fn swap_history(&mut self, undo: bool) -> Result<(), String> {
@@ -489,6 +520,7 @@ impl Session {
                 rotation,
                 flip,
             },
+            EditCommand::SwapPins { first, second } => Command::SwapPins { first, second },
             EditCommand::Undo => Command::Undo,
             EditCommand::Redo => Command::Redo,
         })
@@ -729,6 +761,7 @@ impl Session {
                     actual_clearance: v.actual_clearance,
                 })
                 .collect(),
+            zone_islands: zone_island_summaries(self.board()),
         }
     }
 

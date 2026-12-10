@@ -12,7 +12,7 @@ use oxitrace_board::rules::via_rule::ViaRule;
 use oxitrace_board::structure::Unit;
 use oxitrace_geometry::{FloatPoint, IntPoint, Point};
 
-use super::autoroute_connection_router::{time_budget, unconnected_set};
+use super::autoroute_connection_router::{plane_escape_obstacles, time_budget, unconnected_set};
 use super::batch_autorouter::{BatchAutorouter, board_hash, has_ignored_nets};
 use super::{bga_escape, direct_pin_routing};
 use crate::autoroute_attempt_result::{AutorouteAttemptResult, AutorouteAttemptState};
@@ -203,6 +203,58 @@ fn can_use_vias(board: &BasicBoard, settings: &RouterSettings, net_number: i32) 
     net_rule_has_vias || (settings.fanout_fallback_to_board_vias && has_board_vias)
 }
 
+fn left_to_plane_routing(board: &BasicBoard, settings: &RouterSettings, pin: &Item) -> bool {
+    if !settings.plane_as_priority || pin.net_count() != 1 {
+        return false;
+    }
+
+    let net_number = pin.net_numbers[0];
+    let power_plane = board.items().any(|area| {
+        area.is_conduction_area()
+            && area.contains_net(net_number)
+            && !board.layer_structure.layers[area.first_layer(board) as usize].is_signal
+    });
+
+    power_plane && !is_fine_pitch(board, pin, net_number)
+}
+
+fn is_fine_pitch(board: &BasicBoard, pin: &Item, net_number: i32) -> bool {
+    let Some(net) = board.rules.nets.get(net_number) else {
+        return true;
+    };
+    let rules = &board.rules;
+    let Some(rule) = rules.net_classes.get(net.net_class()).via_rule() else {
+        return true;
+    };
+    let rule = rules.via_rules.get(rule);
+
+    if rule.via_count() == 0 {
+        return true;
+    }
+
+    let layer = pin.first_layer(board);
+    let padstack = rules.via_infos.get(rule.via(0)).padstack();
+    let Some(via_shape) = board
+        .library
+        .padstacks
+        .as_ref()
+        .and_then(|p| p.get(padstack))
+        .and_then(|p| p.shape(layer))
+    else {
+        return true;
+    };
+    let class = pin.clearance_class as i32;
+    let clearance = f64::from(board.clearance_value(class, class, layer));
+    let limit = via_shape.max_width() + 2.0 * clearance;
+    let center = pin_float_center(board, pin);
+
+    board.pins().iter().any(|other| {
+        other.id != pin.id
+            && other.component_id == pin.component_id
+            && pin_float_center(board, other).distance(center) < limit
+    })
+}
+
 fn retry_fanout(failed_generation: Option<i32>, current_generation: i32) -> bool {
     failed_generation.is_none_or(|g| g != current_generation)
 }
@@ -273,7 +325,10 @@ pub fn fanout_board(router: &mut BatchAutorouter, board: &mut BasicBoard) -> Fan
     let pins_with_nets: Vec<Arc<Item>> = smd_pins(board)
         .into_iter()
         .filter(|pin| {
-            pin.net_count() > 0 && !has_ignored_nets(board, pin) && !escaped.contains(&pin.id)
+            pin.net_count() > 0
+                && !has_ignored_nets(board, pin)
+                && !escaped.contains(&pin.id)
+                && !left_to_plane_routing(board, &settings, pin)
         })
         .collect();
     let mut fanout = BatchFanout {
@@ -683,6 +738,49 @@ pub fn fanout_pin(
     }
 
     let mut ripped = ItemSet::new();
+
+    if plane_net && settings.plane_as_priority {
+        let planes: ItemSet = unconnected
+            .iter()
+            .filter(|(_, item)| is_plane_on_power_layer(board, item))
+            .map(|(key, item)| (*key, Arc::clone(item)))
+            .collect();
+
+        if !planes.is_empty() {
+            let engine =
+                database.init_autoroute(board, pin_net_no, ctrl.trace_clearance_class_index, false);
+            board.plane_escape_obstacles =
+                plane_escape_obstacles(board, pin, pin_net_no, &pin_connected_set, &planes);
+            let result = AutorouteEngine::autoroute_connection(
+                &engine,
+                board,
+                ConnectionRequest {
+                    start_set: &pin_connected_set,
+                    dest_set: &planes,
+                    ctrl: &ctrl,
+                    budget: time_limit,
+                },
+                &mut ripped,
+                None,
+            );
+            board.plane_escape_obstacles.clear();
+            database.finish_autoroute(board);
+
+            if matches!(
+                result.state,
+                AutorouteAttemptState::Routed | AutorouteAttemptState::AlreadyConnected
+            ) {
+                release_fallback_via_rule(board, fallback);
+
+                if result.state == AutorouteAttemptState::Routed {
+                    pull_tight_net(board, settings, &ctrl, pin_net_no);
+                }
+
+                return result;
+            }
+        }
+    }
+
     let engine =
         database.init_autoroute(board, pin_net_no, ctrl.trace_clearance_class_index, false);
     let mut route = |board: &mut BasicBoard, ctrl: &AutorouteControl, dest: &ItemSet| {
@@ -727,17 +825,26 @@ pub fn fanout_pin(
     release_fallback_via_rule(board, fallback);
 
     if result.state == AutorouteAttemptState::Routed {
-        board.opt_changed_area(OptChangedAreaRequest {
-            only_net_no_arr: &[pin_net_no],
-            clip_shape: None,
-            accuracy: settings.trace_pull_tight_accuracy,
-            trace_costs: Some(&ctrl.trace_costs),
-            stoppable: None,
-            time_limit: 0,
-            keep_point: None,
-            keep_point_layer: 0,
-        });
+        pull_tight_net(board, settings, &ctrl, pin_net_no);
     }
 
     result
+}
+
+fn pull_tight_net(
+    board: &mut BasicBoard,
+    settings: &RouterSettings,
+    ctrl: &AutorouteControl,
+    net_number: i32,
+) {
+    board.opt_changed_area(OptChangedAreaRequest {
+        only_net_no_arr: &[net_number],
+        clip_shape: None,
+        accuracy: settings.trace_pull_tight_accuracy,
+        trace_costs: Some(&ctrl.trace_costs),
+        stoppable: None,
+        time_limit: 0,
+        keep_point: None,
+        keep_point_layer: 0,
+    });
 }

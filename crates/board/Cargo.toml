@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+geo = { version = "0.34.0", default-features = false }
 oxitrace-geometry = { version = "0.1.0", path = "../geometry" }
 rustc-hash = "2.1.3"
 smallvec = "1.16.6"

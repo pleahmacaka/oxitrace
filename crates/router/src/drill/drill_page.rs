@@ -138,7 +138,7 @@ impl AutorouteEngine {
                 plane_pins.push(item.id);
             }
 
-            if is_drillable(item, net_number) {
+            if is_drillable(board, item, net_number) {
                 continue;
             }
 
@@ -146,6 +146,7 @@ impl AutorouteEngine {
                 && attach_smd
                 && Pin::drill_allowed(item, board)
                 && item.contains_net(net_number)
+                && !board.plane_escape_obstacles.contains(&item.id)
             {
                 continue;
             }

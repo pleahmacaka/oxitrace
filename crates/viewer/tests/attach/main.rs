@@ -212,6 +212,7 @@ fn snapshot(seq: u64, ids: &[i32]) -> Event {
                 bounds: [0, 0, 100, 100],
                 outline: Vec::new(),
                 items: ids.iter().map(|&id| item(id)).collect(),
+                net_names: Vec::new(),
             },
         },
     )

@@ -14,6 +14,7 @@ pub mod searchtree;
 pub mod state;
 pub mod structure;
 pub mod trace;
+pub mod zone_islands;
 
 pub use java_string::{compare_ignore_case, equals_ignore_case};
 pub use registry::Registry;

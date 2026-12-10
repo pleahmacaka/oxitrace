@@ -28,9 +28,10 @@ pub fn object_is_trace_obstacle(
     net_number: i32,
 ) -> bool {
     match object.item_id() {
-        Some(id) => board
-            .item(id)
-            .is_some_and(|item| item.is_trace_obstacle_at(board, net_number, shape_index)),
+        Some(id) => board.item(id).is_some_and(|item| {
+            (!board.plane_escape_obstacles.is_empty() && board.plane_escape_obstacles.contains(&id))
+                || item.is_trace_obstacle_at(board, net_number, shape_index)
+        }),
         None => true,
     }
 }

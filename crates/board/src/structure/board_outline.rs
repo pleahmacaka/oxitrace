@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use oxitrace_geometry::{
-    FloatLine, FloatPoint, IntBox, Point, Polyline, PolylineShape, PolylineShapeOps,
+    FloatLine, FloatPoint, IntBox, Point, Polyline, PolylineArea, PolylineShape, PolylineShapeOps,
     RegularTileShape, Shape, TileShape,
 };
 
@@ -30,11 +30,15 @@ struct SliceCache {
     line_cut_along_x: Vec<bool>,
     piece_windows: Option<Vec<Option<Vec<usize>>>>,
     line_slice_total: Option<usize>,
+    keepout_tiles: Option<Vec<TileShape>>,
 }
 
 #[derive(Debug)]
 pub struct BoardOutline {
     pub shapes: Vec<PolylineShape>,
+    keepout_outside: bool,
+    edge_pin_nets_cross: bool,
+    edge_pin_nets: BTreeSet<i32>,
     cache: Mutex<SliceCache>,
 }
 
@@ -42,6 +46,9 @@ impl Clone for BoardOutline {
     fn clone(&self) -> Self {
         BoardOutline {
             shapes: self.shapes.clone(),
+            keepout_outside: self.keepout_outside,
+            edge_pin_nets_cross: self.edge_pin_nets_cross,
+            edge_pin_nets: self.edge_pin_nets.clone(),
             cache: Mutex::new(self.cache().clone()),
         }
     }
@@ -51,6 +58,9 @@ impl BoardOutline {
     pub fn new(shapes: Vec<PolylineShape>) -> BoardOutline {
         BoardOutline {
             shapes,
+            keepout_outside: false,
+            edge_pin_nets_cross: false,
+            edge_pin_nets: BTreeSet::new(),
             cache: Mutex::new(SliceCache::default()),
         }
     }
@@ -64,7 +74,63 @@ impl BoardOutline {
     }
 
     pub fn tile_shape_count(&self, item: &Item, board: &BasicBoard) -> usize {
-        self.line_slice_count(item, board) * board.layer_structure.layers.len()
+        let per_layer = if self.keepout_outside {
+            self.keepout_tiles(board).len()
+        } else {
+            self.line_slice_count(item, board)
+        };
+
+        per_layer * board.layer_structure.layers.len()
+    }
+
+    pub fn keepout_outside(&self) -> bool {
+        self.keepout_outside
+    }
+
+    pub fn edge_pin_nets_cross(&self) -> bool {
+        self.edge_pin_nets_cross
+    }
+
+    pub(crate) fn set_keepout(
+        &mut self,
+        keepout_outside: bool,
+        edge_pin_nets_cross: bool,
+        edge_pin_nets: BTreeSet<i32>,
+    ) {
+        self.keepout_outside = keepout_outside;
+        self.edge_pin_nets_cross = edge_pin_nets_cross;
+        self.edge_pin_nets = edge_pin_nets;
+        self.reset_slices();
+    }
+
+    pub fn is_trace_obstacle(&self, net_number: i32) -> bool {
+        !((self.edge_pin_nets_cross || self.keepout_outside)
+            && net_number > 0
+            && self.edge_pin_nets.contains(&net_number))
+    }
+
+    pub fn edge_pin_nets(&self, board: &BasicBoard) -> BTreeSet<i32> {
+        board
+            .pins()
+            .into_iter()
+            .filter(|pin| self.is_edge_pin(pin, board))
+            .flat_map(|pin| pin.net_numbers.clone())
+            .collect()
+    }
+
+    pub fn keepout_tiles(&self, board: &BasicBoard) -> Vec<TileShape> {
+        if let Some(tiles) = &self.cache().keepout_tiles {
+            return tiles.clone();
+        }
+
+        let border = PolylineShape::Tile(TileShape::Box(board.bounding_box));
+        let area = PolylineArea::new(border, self.shapes.clone());
+        let tiles = area.split_to_convex().map_or_else(Vec::new, |convex| {
+            TileShape::split_to_tight_octagons(convex, f64::from(self.slice_tolerance(board)))
+        });
+        self.cache().keepout_tiles = Some(tiles.clone());
+
+        tiles
     }
 
     pub fn shape_layer(&self, item: &Item, board: &BasicBoard, index: usize) -> i32 {
@@ -150,7 +216,7 @@ impl BoardOutline {
         shape_index: usize,
         net_number: i32,
     ) -> bool {
-        if net_number <= 0 {
+        if net_number <= 0 || self.keepout_outside {
             return false;
         }
 
@@ -380,6 +446,10 @@ impl BoardOutline {
 
     fn compute_edge_windows(&self, item: &Item, board: &BasicBoard) -> Vec<EdgeWindow> {
         let mut result = Vec::new();
+
+        if self.keepout_outside {
+            return result;
+        }
 
         for pin in board.pins() {
             let nets: Vec<i32> = pin.net_numbers.iter().copied().filter(|&n| n > 0).collect();

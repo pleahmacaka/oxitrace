@@ -142,6 +142,8 @@ pub enum Response {
     Drc {
         total: usize,
         violations: Vec<ViolationSummary>,
+        #[serde(default)]
+        zone_islands: Vec<ZoneIslandSummary>,
     },
     Metrics {
         metrics: BoardMetrics,
@@ -255,6 +257,8 @@ pub struct BoardView {
     pub bounds: [i32; 4],
     pub outline: Vec<Vec<[i32; 2]>>,
     pub items: Vec<ItemView>,
+    #[serde(default)]
+    pub net_names: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -375,6 +379,10 @@ pub enum EditCommand {
         rotation: f64,
         #[serde(default)]
         flip: bool,
+    },
+    SwapPins {
+        first: i32,
+        second: i32,
     },
     Undo,
     Redo,
@@ -502,6 +510,16 @@ pub struct ViolationSummary {
     pub layer: i32,
     pub expected_clearance: f64,
     pub actual_clearance: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ZoneIslandSummary {
+    pub area: i32,
+    pub layer: i32,
+    pub net: i32,
+    pub kind: String,
+    pub items: Vec<i32>,
+    pub location: [f64; 2],
 }
 
 pub fn write_message<W: Write + ?Sized, T: Serialize>(

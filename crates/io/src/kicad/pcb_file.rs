@@ -517,7 +517,7 @@ fn pts(node: Option<&SexprNode>) -> Vec<Point2D> {
     points
 }
 
-fn arc_points(start: Point2D, mid: Point2D, end: Point2D) -> Vec<Point2D> {
+pub fn arc_points(start: Point2D, mid: Point2D, end: Point2D) -> Vec<Point2D> {
     let Some((center, radius)) = circle_through(start, mid, end) else {
         return vec![start, end];
     };

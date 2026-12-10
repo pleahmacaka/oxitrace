@@ -18,6 +18,12 @@ pub struct LoadedBoard {
     parser: ParserInfo,
     design_name: String,
     kicad_input: bool,
+    kicad_pcb: Option<Arc<KiCadPcb>>,
+}
+
+struct KiCadPcb {
+    text: String,
+    json: kicad::KiCadBoardJson,
 }
 
 impl LoadedBoard {
@@ -40,7 +46,14 @@ impl LoadedBoard {
             None => file_name,
         };
 
-        let kicad_input = kicad::is_json_payload(bytes) || has_json_extension(file_name);
+        let kicad_pcb = kicad_pcb(bytes, design_name)?;
+        let converted = kicad_pcb
+            .as_ref()
+            .map(|pcb| serde_json::to_vec(&pcb.json).map_err(|e| e.to_string()))
+            .transpose()?;
+        let bytes = converted.as_deref().unwrap_or(bytes);
+        let kicad_input =
+            kicad_pcb.is_some() || kicad::is_json_payload(bytes) || has_json_extension(file_name);
         let read_result = if kicad_input {
             kicad::read_board(bytes, Some(design_name))
         } else {
@@ -85,6 +98,7 @@ impl LoadedBoard {
             parser,
             design_name: design_name.to_string(),
             kicad_input,
+            kicad_pcb: kicad_pcb.map(Arc::new),
         })
     }
 
@@ -124,11 +138,16 @@ impl LoadedBoard {
         }
     }
 
-    pub fn session_writer(&self, json: bool) -> SessionWriter {
+    pub fn session_writer(&self, output_name: &str) -> SessionWriter {
+        let pcb_output = std::path::Path::new(output_name)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("kicad_pcb"));
+
         SessionWriter {
             parser: self.parser.clone(),
             design_name: self.design_name.clone(),
-            json,
+            json: has_json_extension(output_name),
+            pcb: self.kicad_pcb.clone().filter(|_| pcb_output),
         }
     }
 
@@ -286,11 +305,19 @@ pub struct SessionWriter {
     parser: ParserInfo,
     design_name: String,
     json: bool,
+    pcb: Option<Arc<KiCadPcb>>,
 }
 
 impl SessionWriter {
     pub fn write(&self, board: &BasicBoard) -> Result<Vec<u8>, String> {
-        if self.json {
+        if let Some(pcb) = &self.pcb {
+            let session = kicad::write_json(board, Some(&self.design_name));
+            let routed: kicad::KiCadBoardJson =
+                serde_json::from_str(&session).map_err(|e| e.to_string())?;
+            let (text, ..) = kicad::append_routing(&pcb.text, &pcb.json, &routed)?;
+
+            Ok(text.into_bytes())
+        } else if self.json {
             Ok(kicad::write_json(board, Some(&self.design_name)).into_bytes())
         } else {
             write_ses(board, &self.parser, &self.design_name).map_err(|e| e.to_string())
@@ -321,6 +348,20 @@ pub fn apply_settings(
             }
             "autorouter.fallback_strategies" => settings.fallback_strategies = value.to_string(),
             "autorouter.ignore_net_classes" => ignore_net_classes(board, value)?,
+            "autorouter.plane_as_priority" | "plane_as_priority" => {
+                settings.plane_as_priority = parse(key, value)?;
+            }
+            "autorouter.plane_share_gap_um" | "plane_share_gap_um" => {
+                settings.plane_share_gap_um = Some(parse(key, value)?);
+            }
+            "outline.keepout_outside" => {
+                let cross = outline_flags(board).1;
+                board.set_outline_keepout(parse(key, value)?, cross);
+            }
+            "outline.edge_pin_nets_cross" => {
+                let keepout = outline_flags(board).0;
+                board.set_outline_keepout(keepout, parse(key, value)?);
+            }
             "enabled" | "autorouter.enabled" => settings.enabled = parse(key, value)?,
             "optimizer.enabled" => settings.optimizer_enabled = parse(key, value)?,
             "optimizer.max_threads" => settings.optimizer.max_threads = parse(key, value)?,
@@ -435,4 +476,27 @@ fn find_net_class(board: &mut BasicBoard, name: &str) -> Option<usize> {
         .iter()
         .find(|(_, c)| c.name().eq_ignore_ascii_case(name))
         .map(|(id, _)| id)
+}
+
+fn outline_flags(board: &BasicBoard) -> (bool, bool) {
+    board
+        .outline()
+        .and_then(|item| item.board_outline())
+        .map_or((false, false), |o| {
+            (o.keepout_outside(), o.edge_pin_nets_cross())
+        })
+}
+
+fn kicad_pcb(bytes: &[u8], design_name: &str) -> Result<Option<KiCadPcb>, String> {
+    if !kicad::is_kicad_pcb(bytes) {
+        return Ok(None);
+    }
+
+    let text = std::str::from_utf8(bytes).map_err(|e| format!("{design_name}: {e}"))?;
+    let json = kicad::read_kicad_pcb(text, None, design_name)?;
+
+    Ok(Some(KiCadPcb {
+        text: text.to_string(),
+        json,
+    }))
 }

@@ -257,6 +257,12 @@ impl BatchAutorouter {
             fastrand::Rng::with_seed(self.settings.shuffle_seed).shuffle(&mut items);
         }
 
+        if pass_no == 1 && self.settings.plane_as_priority {
+            let (planes, signals): (Vec<_>, Vec<_>) =
+                items.drain(..).partition(|i| is_plane_item(board, i));
+            items = planes.into_iter().chain(signals).collect();
+        }
+
         priority_items_first(board, &mut items);
 
         if pass_no == 1
@@ -382,6 +388,8 @@ impl BatchAutorouter {
         let mut not_routed = 0;
 
         'items: for item in &items {
+            self.job.progress(board);
+
             for &net in &item.net_numbers {
                 if self.is_stop_requested() {
                     break 'items;

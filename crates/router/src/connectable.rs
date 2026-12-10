@@ -43,10 +43,12 @@ pub fn trace_connection_shape(
     }
 }
 
-pub fn is_drillable(item: &Item, net_number: i32) -> bool {
+pub fn is_drillable(board: &BasicBoard, item: &Item, net_number: i32) -> bool {
     match &item.kind {
         ItemKind::ConductionArea(area) => !area.is_obstacle || item.contains_net(net_number),
-        ItemKind::PolylineTrace(_) => item.contains_net(net_number),
+        ItemKind::PolylineTrace(_) => {
+            !board.plane_escape_obstacles.contains(&item.id) && item.contains_net(net_number)
+        }
         ItemKind::WireObstacleArea(_) => true,
         _ => false,
     }

@@ -39,6 +39,10 @@ pub enum Command {
         rotation: f64,
         flip: bool,
     },
+    SwapPins {
+        first: i32,
+        second: i32,
+    },
     Undo,
     Redo,
 }
@@ -57,6 +61,8 @@ pub enum CommandError {
     MoveBlocked,
     NothingToUndo,
     NothingToRedo,
+    PinsNotSwappable,
+    PinConnected,
 }
 
 impl fmt::Display for CommandError {
@@ -79,6 +85,10 @@ impl fmt::Display for CommandError {
             CommandError::MoveBlocked => write!(f, "the move causes clearance violations"),
             CommandError::NothingToUndo => write!(f, "nothing to undo"),
             CommandError::NothingToRedo => write!(f, "nothing to redo"),
+            CommandError::PinsNotSwappable => write!(f, "the pins are not swappable"),
+            CommandError::PinConnected => {
+                write!(f, "a pin is already connected to its current net")
+            }
         }
     }
 }
@@ -237,7 +247,10 @@ impl Command {
                     return Err(CommandError::UnknownComponent(*component));
                 }
             }
-            Command::DeleteItems { .. } | Command::Undo | Command::Redo => {}
+            Command::DeleteItems { .. }
+            | Command::SwapPins { .. }
+            | Command::Undo
+            | Command::Redo => {}
         }
 
         Ok(())
@@ -301,6 +314,7 @@ impl Command {
                 rotation,
                 flip,
             } => move_component(board, *component, *to, *rotation, *flip)?,
+            Command::SwapPins { first, second } => board.swap_pins(*first, *second)?,
             Command::Undo | Command::Redo => {}
         }
 
