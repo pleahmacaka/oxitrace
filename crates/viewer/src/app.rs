@@ -35,18 +35,18 @@ const LOG_LINES: usize = 40;
 const PICK_SLACK: f32 = 4.0;
 
 const KEYS: [(&str, &str); 12] = [
-    ("V", "선택"),
-    ("W", "배선"),
-    ("M", "부품 이동"),
-    ("D", "삭제"),
-    ("1 ~ 9", "레이어 전환, 배선 중 비아 추가"),
-    ("R", "부품 회전"),
-    ("F", "부품 뒤집기"),
-    ("Esc", "배선 종료"),
-    ("Delete", "선택 아이템 삭제"),
-    ("Ctrl+Z", "실행 취소"),
-    ("Ctrl+Y", "다시 실행"),
-    ("Ctrl+S", "저장"),
+    ("V", "Select"),
+    ("W", "Route"),
+    ("M", "Move part"),
+    ("D", "Delete"),
+    ("1 ~ 9", "Switch layer, add a via while routing"),
+    ("R", "Rotate part"),
+    ("F", "Flip part"),
+    ("Esc", "End route"),
+    ("Delete", "Delete selection"),
+    ("Ctrl+Z", "Undo"),
+    ("Ctrl+Y", "Redo"),
+    ("Ctrl+S", "Save"),
 ];
 
 fn layer_color(layer: usize, alpha: f32) -> Hsla {
@@ -68,9 +68,9 @@ pub fn run(endpoint: Endpoint, target: Target, save_path: Option<PathBuf>) {
             titlebar: Some(TitlebarOptions {
                 title: Some(
                     if editing {
-                        "oxitrace 편집"
+                        "oxitrace editor"
                     } else {
-                        "oxitrace 미리보기"
+                        "oxitrace viewer"
                     }
                     .into(),
                 ),
@@ -360,24 +360,24 @@ impl Viewer {
         let mut parts = vec![connection_label(state.connection).to_string()];
 
         match state.target {
-            Target::Job(id) => parts.push(format!("작업 {id}")),
-            Target::Session(id) => parts.push(format!("세션 {id}")),
+            Target::Job(id) => parts.push(format!("Job {id}")),
+            Target::Session(id) => parts.push(format!("Session {id}")),
         }
 
         if let Some(job) = &state.job {
             parts.push(state_label(job.state).to_string());
 
             if let Some(phase) = job.phase {
-                parts.push(format!("{} {}회차", phase_label(phase), job.pass));
+                parts.push(format!("{} pass {}", phase_label(phase), job.pass));
             }
 
             if let Some(unrouted) = job.unrouted {
-                parts.push(format!("미배선 {}", group(i64::from(unrouted))));
+                parts.push(format!("{} unrouted", group(i64::from(unrouted))));
             }
         }
 
         if let Some(vias) = state.vias {
-            parts.push(format!("비아 {}", group(vias as i64)));
+            parts.push(format!("{} vias", group(vias as i64)));
         }
 
         if let Some(editor) = &self.editor {
@@ -389,14 +389,14 @@ impl Viewer {
             let edit = editor.state();
 
             parts.push(self.tool.label().to_string());
-            parts.push(format!("레이어 {layer}"));
+            parts.push(format!("Layer {layer}"));
 
             if edit.route.is_some() {
-                parts.push("배선 중".to_string());
+                parts.push("Routing".to_string());
             }
 
             if edit.pending > 0 {
-                parts.push("요청 처리 중".to_string());
+                parts.push("Working".to_string());
             }
 
             if let Some(message) = &edit.message {
@@ -643,8 +643,8 @@ impl Render for Viewer {
                 .justify_center()
                 .text_color(rgb(0x9aa3ad))
                 .child(match connection {
-                    crate::attach::Connection::Connecting => "연결 대기",
-                    _ => "보드 데이터 없음",
+                    crate::attach::Connection::Connecting => "Waiting for the daemon",
+                    _ => "No board data",
                 }),
         };
 
@@ -681,25 +681,21 @@ impl Render for Viewer {
                 button(tool.label(), tool.label(), tool == self.tool)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_tool(tool, cx)))
             });
-            let actions = [
-                ("undo", "실행 취소"),
-                ("redo", "다시 실행"),
-                ("save", "저장"),
-            ]
-            .into_iter()
-            .map(|(id, label)| {
-                button(id, label, false).on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(editor) = &this.editor {
-                        match id {
-                            "undo" => editor.undo(),
-                            "redo" => editor.redo(),
-                            _ => editor.save(),
+            let actions = [("undo", "Undo"), ("redo", "Redo"), ("save", "Save")]
+                .into_iter()
+                .map(|(id, label)| {
+                    button(id, label, false).on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(editor) = &this.editor {
+                            match id {
+                                "undo" => editor.undo(),
+                                "redo" => editor.redo(),
+                                _ => editor.save(),
+                            }
                         }
-                    }
 
-                    cx.notify();
-                }))
-            });
+                        cx.notify();
+                    }))
+                });
             let keys = KEYS.into_iter().map(|(key, action)| {
                 div()
                     .flex()
@@ -712,7 +708,7 @@ impl Render for Viewer {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().text_sm().text_color(rgb(0x9aa3ad)).child("도구"))
+                .child(div().text_sm().text_color(rgb(0x9aa3ad)).child("Tools"))
                 .child(div().flex().flex_wrap().gap_1().children(tool_buttons))
                 .child(div().flex().flex_wrap().gap_1().children(actions))
                 .child(
@@ -737,13 +733,13 @@ impl Render for Viewer {
             .border_l_1()
             .border_color(rgb(0x2c3138))
             .children(tools)
-            .child(div().text_sm().text_color(rgb(0x9aa3ad)).child("레이어"))
+            .child(div().text_sm().text_color(rgb(0x9aa3ad)).child("Layers"))
             .child(div().flex().flex_col().gap_1().children(layer_rows))
             .child(
-                button("fit", "화면 맞춤", false)
+                button("fit", "Fit to view", false)
                     .on_click(cx.listener(|this, _, _, cx| this.reset_view(cx))),
             )
-            .child(div().text_sm().text_color(rgb(0x9aa3ad)).child("이벤트"))
+            .child(div().text_sm().text_color(rgb(0x9aa3ad)).child("Events"))
             .child(
                 div()
                     .id("log")

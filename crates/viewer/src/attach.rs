@@ -128,7 +128,7 @@ impl ViewState {
                     job.state = state;
                 }
 
-                self.push_log(format!("작업 상태: {}", state_label(state)));
+                self.push_log(format!("Job {}", state_label(state).to_lowercase()));
             }
             EventKind::PassStarted {
                 phase,
@@ -142,7 +142,7 @@ impl ViewState {
                 }
 
                 self.push_log(format!(
-                    "{} {pass}회차, 미배선 {}",
+                    "{} pass {pass}, {} unrouted",
                     phase_label(phase),
                     group(unrouted as i64)
                 ));
@@ -177,29 +177,29 @@ impl ViewState {
 
 pub fn state_label(state: JobState) -> &'static str {
     match state {
-        JobState::Queued => "대기",
-        JobState::Running => "실행 중",
-        JobState::Paused => "일시 정지",
-        JobState::Completed => "완료",
-        JobState::Failed => "실패",
-        JobState::Cancelled => "취소",
+        JobState::Queued => "Queued",
+        JobState::Running => "Running",
+        JobState::Paused => "Paused",
+        JobState::Completed => "Completed",
+        JobState::Failed => "Failed",
+        JobState::Cancelled => "Cancelled",
     }
 }
 
 pub fn phase_label(phase: Phase) -> &'static str {
     match phase {
-        Phase::Autoroute => "자동 배선",
-        Phase::Optimize => "최적화",
-        Phase::Done => "완료",
+        Phase::Autoroute => "Autoroute",
+        Phase::Optimize => "Optimize",
+        Phase::Done => "Done",
     }
 }
 
 pub fn connection_label(connection: Connection) -> &'static str {
     match connection {
-        Connection::Connecting => "연결 중",
-        Connection::Attached => "연결됨",
-        Connection::Ended => "연결 종료",
-        Connection::Failed => "연결 실패",
+        Connection::Connecting => "Connecting",
+        Connection::Attached => "Connected",
+        Connection::Ended => "Disconnected",
+        Connection::Failed => "Connection failed",
     }
 }
 

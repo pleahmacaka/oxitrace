@@ -25,10 +25,10 @@ impl Tool {
 
     pub fn label(self) -> &'static str {
         match self {
-            Tool::Select => "선택",
-            Tool::Route => "배선",
-            Tool::Move => "부품 이동",
-            Tool::Delete => "삭제",
+            Tool::Select => "Select",
+            Tool::Route => "Route",
+            Tool::Move => "Move part",
+            Tool::Delete => "Delete",
         }
     }
 }
@@ -50,7 +50,7 @@ pub struct EditState {
     pub revision: u64,
 }
 
-const UNREACHABLE: &str = "데몬에 연결할 수 없습니다. 데몬 상태를 확인하세요.";
+const UNREACHABLE: &str = "Cannot reach the daemon. Check that it is running.";
 
 enum Job {
     Edit(EditCommand),
@@ -63,14 +63,14 @@ enum Job {
 impl Job {
     fn refusal(&self) -> Option<&'static str> {
         match self {
-            Job::RouteTo(_) => Some("배선 경로를 만들 수 없습니다. 다른 지점을 선택하세요."),
-            Job::Via(_) => Some("이 위치에 비아를 추가할 수 없습니다. 다른 지점에서 시도하세요."),
+            Job::RouteTo(_) => Some("No route to that point. Pick another point."),
+            Job::Via(_) => Some("Cannot place a via here. Try another point."),
             Job::Edit(EditCommand::MoveComponent { .. }) => {
-                Some("부품을 이동할 수 없습니다. 고정 여부와 간격 규칙을 확인하세요.")
+                Some("Cannot move the part. Check whether it is fixed and the clearance rules.")
             }
-            Job::Edit(EditCommand::DeleteItems { .. }) => Some("아이템을 삭제할 수 없습니다."),
-            Job::Edit(EditCommand::Undo) => Some("실행 취소할 기록이 없습니다."),
-            Job::Edit(EditCommand::Redo) => Some("다시 실행할 기록이 없습니다."),
+            Job::Edit(EditCommand::DeleteItems { .. }) => Some("Cannot delete the items."),
+            Job::Edit(EditCommand::Undo) => Some("Nothing to undo."),
+            Job::Edit(EditCommand::Redo) => Some("Nothing to redo."),
             _ => None,
         }
     }
@@ -174,7 +174,7 @@ impl Editor {
             .and_then(|c| c.location);
 
         let Some([x, y]) = location else {
-            return self.fail(format!("부품 {name}의 위치를 알 수 없습니다."));
+            return self.fail(format!("Part {name} has no known position."));
         };
 
         self.send(Job::Edit(EditCommand::MoveComponent {
@@ -298,7 +298,7 @@ impl Worker {
                     placed: true,
                 });
 
-                Ok(step.completed.then(|| "배선 완료".to_string()))
+                Ok(step.completed.then(|| "Route complete".to_string()))
             }
             Ok(_) => Ok(None),
             Err(message) => {
@@ -352,17 +352,17 @@ impl Worker {
             format: ExportFormat::Ses,
         })?
         else {
-            return Err("내보내기 결과를 받을 수 없습니다.".to_string());
+            return Err("No export result received.".to_string());
         };
         let path = self
             .save_path
             .clone()
             .unwrap_or_else(|| PathBuf::from(name));
         std::fs::write(&path, bytes)
-            .map_err(|e| format!("{}에 저장할 수 없습니다. {e}", path.display()))?;
+            .map_err(|e| format!("Cannot save to {}. {e}", path.display()))?;
         lock(&self.edit).saved = Some(path.clone());
 
-        Ok(Some(format!("{} 저장 완료", path.display())))
+        Ok(Some(format!("Saved {}", path.display())))
     }
 }
 
