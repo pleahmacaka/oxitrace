@@ -9,7 +9,7 @@ use oxitrace_protocol::transport::{Client, Endpoint};
 use oxitrace_protocol::{JobId, JobState, Request, Response, RouteOptions, SessionId, SessionOp};
 
 use crate::board_reader::read_open_board;
-use crate::board_writer::{WriteCounts, write_routed_board};
+use crate::board_writer::{WriteCounts, drop_unlocked_copper, refill_zones, write_routed_board};
 use crate::ipc::KiCadClient;
 
 const COMMIT_MESSAGE: &str = "oxitrace autoroute";
@@ -24,6 +24,8 @@ pub struct PluginOptions {
     pub view: bool,
     pub route: RouteOptions,
     pub replace_unfixed: bool,
+    pub remove_existing: bool,
+    pub refill_zones: bool,
     pub save_board: Option<PathBuf>,
 }
 
@@ -42,7 +44,12 @@ pub fn run(options: &PluginOptions) -> Result<PluginReport, String> {
         options.kicad_token.clone(),
         options.kicad_timeout,
     )?;
-    let board = read_open_board(&mut kicad)?;
+    let mut board = read_open_board(&mut kicad)?;
+
+    if options.remove_existing {
+        drop_unlocked_copper(&mut kicad, &mut board)?;
+    }
+
     let design = board
         .json
         .design_name
@@ -53,9 +60,13 @@ pub fn run(options: &PluginOptions) -> Result<PluginReport, String> {
         &mut kicad,
         &board,
         &routed,
-        options.replace_unfixed,
+        options.replace_unfixed || options.remove_existing,
         COMMIT_MESSAGE,
     )?;
+
+    if options.refill_zones {
+        refill_zones(&mut kicad, &board)?;
+    }
 
     Ok(PluginReport {
         design,

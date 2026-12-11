@@ -7,7 +7,7 @@ use prost_types::Any;
 
 use crate::board_reader::{OpenBoard, arc_samples, layer_name};
 use crate::ipc::KiCadClient;
-use crate::proto::kiapi::board::commands::{GetNets, NetsResponse};
+use crate::proto::kiapi::board::commands::{GetNets, NetsResponse, RefillZones};
 use crate::proto::kiapi::board::types::{
     Arc as ArcTrack, BoardLayer, DrillProperties, Net, PadStack, PadStackLayer, PadStackShape,
     PadStackType, Track, Via, ViaType,
@@ -248,6 +248,44 @@ impl Kept {
             .iter()
             .any(|v| v.position.as_ref().is_some_and(|p| near(p, position)))
     }
+}
+
+pub fn drop_unlocked_copper(client: &mut KiCadClient, board: &mut OpenBoard) -> Result<(), String> {
+    let locked = |state: i32| state == LockedState::LsLocked as i32;
+    let mut anchors: Vec<Vector2> = Vec::new();
+
+    for track in items::<Track>(client, board, KiCadObjectType::KotPcbTrace)? {
+        if locked(track.locked) {
+            anchors.extend(track.start.into_iter().chain(track.end));
+        }
+    }
+
+    for arc in items::<ArcTrack>(client, board, KiCadObjectType::KotPcbArc)? {
+        if locked(arc.locked) {
+            anchors.extend(arc_samples(&arc).iter().map(vector));
+        }
+    }
+
+    for via in items::<Via>(client, board, KiCadObjectType::KotPcbVia)? {
+        if locked(via.locked) {
+            anchors.extend(via.position);
+        }
+    }
+
+    let anchored = |p: &Point2D| anchors.iter().any(|a| near(a, &vector(p)));
+    board.json.traces.retain(|t| t.points.iter().all(&anchored));
+    board.json.vias.retain(|v| anchored(&v.position));
+
+    Ok(())
+}
+
+pub fn refill_zones(client: &mut KiCadClient, board: &OpenBoard) -> Result<(), String> {
+    client.call::<_, ()>(&RefillZones {
+        board: Some(board.document.clone()),
+        zones: Vec::new(),
+    })?;
+
+    Ok(())
 }
 
 fn same_segment(a: &Vector2, b: &Vector2, start: &Vector2, end: &Vector2) -> bool {

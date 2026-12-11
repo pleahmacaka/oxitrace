@@ -29,8 +29,14 @@ struct Args {
     #[arg(long)]
     view: bool,
 
-    #[arg(long = "keep-existing")]
+    #[arg(long = "keep-existing", conflicts_with = "remove_existing")]
     keep_existing: bool,
+
+    #[arg(long = "remove-existing")]
+    remove_existing: bool,
+
+    #[arg(long = "no-refill")]
+    no_refill: bool,
 
     #[arg(long = "save-board", value_name = "PATH")]
     save_board: Option<PathBuf>,
@@ -66,6 +72,8 @@ fn main() -> ExitCode {
             ..RouteOptions::default()
         },
         replace_unfixed: !args.keep_existing,
+        remove_existing: args.remove_existing,
+        refill_zones: !args.no_refill,
         save_board: args.save_board,
     };
 

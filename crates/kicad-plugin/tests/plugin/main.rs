@@ -106,6 +106,8 @@ fn plugin_routes_and_commits_tracks_and_vias_in_one_commit() {
             ..RouteOptions::default()
         },
         replace_unfixed: true,
+        remove_existing: false,
+        refill_zones: false,
         save_board: None,
     };
 
