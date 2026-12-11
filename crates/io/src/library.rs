@@ -1,5 +1,7 @@
 // ported from: io/specctra/parser/Library.java
 
+use std::sync::Arc;
+
 use oxitrace_board::library::{
     ConvexShape, Keepout, PackageParts, PackagePin, Packages, PadOval, Padstack, Padstacks,
 };
@@ -25,7 +27,8 @@ pub fn read_scope(p: &mut ReadScopeParameter) -> Result<bool, DsnError> {
     let Some(board) = p.board.as_mut() else {
         return Ok(false);
     };
-    board.library.padstacks = Some(Padstacks::new(board.layer_count() as usize));
+    Arc::make_mut(&mut board.library).padstacks =
+        Some(Padstacks::new(board.layer_count() as usize));
 
     let kicad_unit = p
         .parser
@@ -56,7 +59,10 @@ pub fn read_scope(p: &mut ReadScopeParameter) -> Result<bool, DsnError> {
                 &mut p.lexer,
                 layer_structure,
                 &p.coordinate_transform,
-                board.library.padstacks.as_mut().expect("padstacks created"),
+                Arc::make_mut(&mut board.library)
+                    .padstacks
+                    .as_mut()
+                    .expect("padstacks created"),
                 kicad_unit,
             )? {
                 return Ok(false);
@@ -72,7 +78,7 @@ pub fn read_scope(p: &mut ReadScopeParameter) -> Result<bool, DsnError> {
         }
     }
 
-    board.library.packages = Some(Packages::new());
+    Arc::make_mut(&mut board.library).packages = Some(Packages::new());
 
     for current_package in package_list {
         let Some(parts) = package_parts(
@@ -84,8 +90,7 @@ pub fn read_scope(p: &mut ReadScopeParameter) -> Result<bool, DsnError> {
             return Ok(false);
         };
         let name = current_package.name.clone();
-        board
-            .library
+        Arc::make_mut(&mut board.library)
             .packages
             .as_mut()
             .expect("packages created")

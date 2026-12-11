@@ -4,7 +4,7 @@ use std::ops::{Deref, DerefMut};
 
 use oxitrace_geometry::{BoundingDirections, RegularTileShape, TileShape};
 
-use super::shape_tree::{ShapeTree, TreeNode, TreeNodeId, TreeNodeKind};
+use super::shape_tree::{LeafWalk, ShapeTree, TreeNode, TreeNodeId, TreeNodeKind};
 
 #[derive(Clone, Debug)]
 pub struct MinAreaTree<T> {
@@ -106,27 +106,14 @@ impl<T: Copy + Ord> MinAreaTree<T> {
         mask: u64,
         result: &mut Vec<TreeNodeId>,
     ) {
-        let Some(root) = self.root else {
-            return;
+        let query = match shape {
+            RegularTileShape::Box(b) => b.to_int_octagon(),
+            RegularTileShape::Octagon(o) => *o,
         };
+        let mut walk = LeafWalk::new(&self.tree, &query, mask);
 
-        let mut stack: smallvec::SmallVec<[TreeNodeId; 64]> = smallvec::smallvec![root];
-
-        while let Some(current) = stack.pop() {
-            let node = self.node(current);
-
-            if node.mask & mask != 0 && regular_intersects(&node.bounding_shape, shape) {
-                match node.kind {
-                    TreeNodeKind::Leaf { .. } => result.push(current),
-                    TreeNodeKind::Inner {
-                        first_child,
-                        second_child,
-                    } => {
-                        stack.push(first_child);
-                        stack.push(second_child);
-                    }
-                }
-            }
+        while let Some(leaf) = walk.next(&self.tree, &query, mask) {
+            result.push(leaf);
         }
     }
 
@@ -179,6 +166,8 @@ impl<T: Copy + Ord> MinAreaTree<T> {
             } else {
                 *second_child = new;
             }
+
+            self.sync_hot(parent);
         }
     }
 
@@ -191,6 +180,7 @@ impl<T: Copy + Ord> MinAreaTree<T> {
             let union = leaf_shape.union(&self.node(current).bounding_shape);
             self.node_mut(current).bounding_shape = union;
             self.node_mut(current).mask |= leaf_mask;
+            self.sync_hot(current);
 
             let first_shape = self.node(first).bounding_shape;
             let first_increase =
@@ -269,6 +259,7 @@ impl<T: Copy + Ord> MinAreaTree<T> {
 
                 if !bounds_settled {
                     self.node_mut(id).bounding_shape = new_bounds;
+                    self.sync_hot(id);
                 }
             }
 
@@ -277,6 +268,7 @@ impl<T: Copy + Ord> MinAreaTree<T> {
             }
 
             self.node_mut(id).mask = new_mask;
+            self.sync_hot(id);
             to_recalculate = self.node(id).parent;
         }
     }

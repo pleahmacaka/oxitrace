@@ -95,7 +95,7 @@ pub struct ShapeSearchTree {
     pub tree: MinAreaTree<TreeObject>,
     pub variant: TreeVariant,
     pub compensated_clearance_class: i32,
-    entries: FxHashMap<i32, ItemEntries>,
+    entries: FxHashMap<i32, Arc<ItemEntries>>,
     rooms: FxHashMap<i32, RoomEntry>,
 }
 
@@ -194,19 +194,20 @@ impl ShapeSearchTree {
             )
         };
 
-        self.entries.insert(id, ItemEntries { shapes, leaves });
+        self.entries
+            .insert(id, Arc::new(ItemEntries { shapes, leaves }));
     }
 
     pub(crate) fn remove(&mut self, id: i32) {
         if let Some(entries) = self.entries.remove(&id)
-            && let Some(leaves) = entries.leaves
+            && let Some(leaves) = &entries.leaves
         {
-            self.tree.remove(&leaves);
+            self.tree.remove(leaves);
         }
     }
 
     pub fn change_item_shape(&mut self, id: i32, shape_index: usize, new_shape: TileShape) {
-        let Some(mut entries) = self.entries.remove(&id) else {
+        let Some(mut entries) = self.entries.remove(&id).map(Arc::unwrap_or_clone) else {
             return;
         };
 
@@ -224,7 +225,7 @@ impl ShapeSearchTree {
             entries.leaves = Some(leaves);
         }
 
-        self.entries.insert(id, entries);
+        self.entries.insert(id, Arc::new(entries));
     }
 
     pub(crate) fn clear_entries(&mut self, id: i32) {
@@ -867,8 +868,16 @@ impl ShapeSearchTree {
         } else {
             from_shape_count_minus_1
         };
-        let from_entries = self.entries.remove(&from_trace.id).unwrap_or_default();
-        let to_entries = self.entries.remove(&to_trace.id).unwrap_or_default();
+        let from_entries = self
+            .entries
+            .remove(&from_trace.id)
+            .map(Arc::unwrap_or_clone)
+            .unwrap_or_default();
+        let to_entries = self
+            .entries
+            .remove(&to_trace.id)
+            .map(Arc::unwrap_or_clone)
+            .unwrap_or_default();
         let from_leaves = from_entries.leaves.unwrap_or_default();
         let to_leaves = to_entries.leaves.unwrap_or_default();
         let mask = self.leaves_mask(&from_leaves) | self.leaves_mask(&to_leaves);
@@ -911,10 +920,10 @@ impl ShapeSearchTree {
 
         self.entries.insert(
             to_trace.id,
-            ItemEntries {
+            Arc::new(ItemEntries {
                 shapes: new_shapes,
                 leaves: Some(new_leaves),
-            },
+            }),
         );
     }
 
@@ -930,8 +939,16 @@ impl ShapeSearchTree {
         let from = from_trace.trace().expect("trace item");
         let to = to_trace.trace().expect("trace item");
         let change_order = from.last_corner() == to.last_corner();
-        let from_entries = self.entries.remove(&from_trace.id).unwrap_or_default();
-        let to_entries = self.entries.remove(&to_trace.id).unwrap_or_default();
+        let from_entries = self
+            .entries
+            .remove(&from_trace.id)
+            .map(Arc::unwrap_or_clone)
+            .unwrap_or_default();
+        let to_entries = self
+            .entries
+            .remove(&to_trace.id)
+            .map(Arc::unwrap_or_clone)
+            .unwrap_or_default();
         let from_leaves = from_entries.leaves.unwrap_or_default();
         let to_leaves = to_entries.leaves.unwrap_or_default();
         let mask = self.leaves_mask(&from_leaves) | self.leaves_mask(&to_leaves);
@@ -980,10 +997,10 @@ impl ShapeSearchTree {
 
         self.entries.insert(
             to_trace.id,
-            ItemEntries {
+            Arc::new(ItemEntries {
                 shapes: new_shapes,
                 leaves: Some(new_leaves),
-            },
+            }),
         );
     }
 }
@@ -1327,7 +1344,11 @@ impl ShapeSearchTree {
             keep_at_start_count as i32,
             new_polyline.lines.len() - 1 - keep_at_end_count,
         );
-        let old_entries = self.entries.remove(&id).unwrap_or_default();
+        let old_entries = self
+            .entries
+            .remove(&id)
+            .map(Arc::unwrap_or_clone)
+            .unwrap_or_default();
         let old_leaves = old_entries.leaves.unwrap_or_default();
         let mask = self.leaves_mask(&old_leaves);
         let old_shape_count = old_entries.shapes.len();
@@ -1367,10 +1388,10 @@ impl ShapeSearchTree {
 
         self.entries.insert(
             id,
-            ItemEntries {
+            Arc::new(ItemEntries {
                 shapes: new_shapes,
                 leaves: Some(new_leaves),
-            },
+            }),
         );
     }
 
@@ -1385,7 +1406,7 @@ impl ShapeSearchTree {
         let mut from_leaves = self
             .entries
             .get_mut(&from_id)
-            .and_then(|e| e.leaves.take())
+            .and_then(|e| Arc::make_mut(e).leaves.take())
             .unwrap_or_default();
         let start_count = start_shapes.len();
         let mask = self.leaves_mask(&from_leaves);
@@ -1419,22 +1440,22 @@ impl ShapeSearchTree {
         }
 
         if let Some(entries) = self.entries.get_mut(&from_id) {
-            entries.leaves = Some(from_leaves);
+            Arc::make_mut(entries).leaves = Some(from_leaves);
         }
 
         self.entries.insert(
             start_id,
-            ItemEntries {
+            Arc::new(ItemEntries {
                 shapes: start_shapes,
                 leaves: Some(start_leaves),
-            },
+            }),
         );
         self.entries.insert(
             end_id,
-            ItemEntries {
+            Arc::new(ItemEntries {
                 shapes: end_shapes,
                 leaves: Some(end_leaves),
-            },
+            }),
         );
     }
 }

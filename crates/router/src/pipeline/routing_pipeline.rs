@@ -516,6 +516,8 @@ const MAX_RACE_ROUNDS: usize = 4;
 const RESIDUAL_ROUNDS: u32 = 3;
 const MEMORY_DROP_INTERVAL: Duration = Duration::from_millis(500);
 const TAIL_OPEN_LIMIT: i32 = 3;
+const LEAD_RACER: usize = 1;
+const LEAD_HEAD_START: Duration = Duration::from_secs(1);
 const MIN_TAIL_GRACE: Duration = Duration::from_secs(8);
 const TAIL_POLL: Duration = Duration::from_millis(100);
 const MIN_OPTIMIZER_TIME: Duration = Duration::from_secs(5);
@@ -755,9 +757,20 @@ pub struct TailWatch {
     racers: usize,
     survivors: AtomicUsize,
     last_drop: Mutex<Option<Instant>>,
+    best_open: Mutex<Option<i32>>,
+    lead_passed: AtomicBool,
 }
 
 impl TailWatch {
+    fn wait_for_lead(&self, started: Instant, stop: &AtomicBool) {
+        while !self.lead_passed.load(AtomicOrdering::Relaxed)
+            && !stop.load(AtomicOrdering::Relaxed)
+            && started.elapsed() < LEAD_HEAD_START
+        {
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     fn dropped(&self, rank: usize) -> bool {
         if rank > 0 && memory_low() {
             self.drop_one_racer();
@@ -782,6 +795,20 @@ impl TailWatch {
             .try_update(AtomicOrdering::Relaxed, AtomicOrdering::Relaxed, |n| {
                 (n > 1).then(|| n - 1)
             });
+    }
+
+    fn improves(&self, open: i32) -> bool {
+        let mut best = self
+            .best_open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let better = best.is_none_or(|b| open < b);
+
+        if better {
+            *best = Some(open);
+        }
+
+        better
     }
 
     fn observe(&self, open: i32) {
@@ -837,13 +864,21 @@ impl JobControl for RaceControl {
     }
 
     fn checkpoint(&self, board: &BasicBoard, phase: RoutePhase, pass: i32) {
+        let mut best = false;
+
         if phase == RoutePhase::Autoroute
             && let Some(tail) = &self.tail
         {
-            tail.observe(incomplete_count(board));
+            if self.rank == LEAD_RACER && pass > 2 {
+                tail.lead_passed.store(true, AtomicOrdering::Relaxed);
+            }
+
+            let open = incomplete_count(board);
+            tail.observe(open);
+            best = tail.improves(open);
         }
 
-        if self.forward {
+        if self.forward || best {
             self.parent.checkpoint(board, phase, pass);
         }
     }
@@ -894,8 +929,7 @@ fn race_variants(
         variants.push((variant, false, format!("shuffle-{seed}")));
     }
 
-    let single = variants.len() - 1;
-    let parallel = threads.saturating_sub(single).max(2);
+    let parallel = (threads - 1).max(2);
     variants[1].0.autoroute_max_threads = parallel;
     variants[1].2 = format!("default-{parallel}-threads");
 
@@ -945,11 +979,17 @@ fn race(
             .into_iter()
             .enumerate()
             .map(|(i, racer)| {
-                let mut copy = board.clone();
+                let shared = &*board;
                 let winner = &winner;
                 let done = done.clone();
 
                 scope.spawn(move || {
+                    if i != LEAD_RACER {
+                        tail.wait_for_lead(started, stop);
+                    }
+
+                    let mut copy = shared.clone();
+
                     let racer = autoroute(&mut copy, racer, false);
                     let cancelled = racer.job.is_cancelled();
 

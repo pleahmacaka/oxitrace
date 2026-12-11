@@ -34,7 +34,7 @@ pub type NetIncompleteCache = HashMap<i32, (Vec<Arc<Item>>, i32)>;
 pub struct BasicBoard {
     pub layer_structure: LayerStructure,
     pub rules: BoardRules,
-    pub library: BoardLibrary,
+    pub library: Arc<BoardLibrary>,
     pub components: Components,
     pub communication: Communication,
     pub bounding_box: IntBox,
@@ -79,7 +79,7 @@ impl BasicBoard {
         let mut board = BasicBoard {
             layer_structure,
             rules,
-            library: BoardLibrary::new(None, None),
+            library: Arc::new(BoardLibrary::new(None, None)),
             components: Components::new(),
             communication,
             bounding_box,

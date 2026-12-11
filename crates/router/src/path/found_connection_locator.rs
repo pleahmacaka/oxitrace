@@ -804,29 +804,21 @@ impl Locator<'_> {
         let steps = 32;
         let step_x = f64::from(bounds.ur.x - bounds.ll.x) / f64::from(steps);
         let step_y = f64::from(bounds.ur.y - bounds.ll.y) / f64::from(steps);
-        let mut best = None;
-        let mut best_distance = f64::MAX;
-
-        for i in 1..steps {
-            for j in 1..steps {
+        let mut candidates: Vec<(f64, IntPoint)> = (1..steps)
+            .flat_map(|i| (1..steps).map(move |j| (i, j)))
+            .map(|(i, j)| {
                 let at = IntPoint {
                     x: round(f64::from(bounds.ll.x) + f64::from(i) * step_x) as i32,
                     y: round(f64::from(bounds.ll.y) + f64::from(j) * step_y) as i32,
                 };
-                let distance = at.to_float().distance(usual_end.to_float());
 
-                if distance >= best_distance
-                    || !copper.contains(&at.point())
-                    || !self.stub_is_clear(at, shrunk_room, layer, from_pad)
-                {
-                    continue;
-                }
+                (at.to_float().distance(usual_end.to_float()), at)
+            })
+            .collect();
+        candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-                best = Some(at);
-                best_distance = distance;
-            }
-        }
-
-        best
+        candidates.into_iter().map(|(_, at)| at).find(|&at| {
+            copper.contains(&at.point()) && self.stub_is_clear(at, shrunk_room, layer, from_pad)
+        })
     }
 }

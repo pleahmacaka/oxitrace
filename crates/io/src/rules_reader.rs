@@ -92,7 +92,7 @@ fn apply_rules_file(
                 apply_layer_rules(&mut lexer, board, &transform, &string_quote)?;
             }
             Token::Keyword(Keyword::Padstack) => {
-                if let Some(padstacks) = board.library.padstacks.as_mut() {
+                if let Some(padstacks) = Arc::make_mut(&mut board.library).padstacks.as_mut() {
                     library::read_padstack_scope(
                         &mut lexer,
                         &layer_structure,

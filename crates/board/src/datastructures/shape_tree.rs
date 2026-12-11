@@ -1,6 +1,6 @@
 // ported from: datastructures/ShapeTree.java
 
-use oxitrace_geometry::{BoundingDirections, RegularTileShape};
+use oxitrace_geometry::{BoundingDirections, IntOctagon, RegularTileShape};
 
 pub type TreeNodeId = usize;
 
@@ -24,10 +24,93 @@ pub struct TreeNode<T> {
     pub kind: TreeNodeKind<T>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct HotNode {
+    pub bounds: IntOctagon,
+    pub mask: u64,
+    pub first: u32,
+    pub second: u32,
+}
+
+impl HotNode {
+    pub const LEAF: u32 = u32::MAX;
+
+    pub fn intersects(&self, query: &IntOctagon) -> bool {
+        self.bounds.intersects_octagon(query)
+    }
+}
+
+const LEAF_BIT: u32 = 1 << 31;
+
+#[derive(Clone, Copy, Debug)]
+struct WideNode {
+    bounds: [IntOctagon; 2],
+    masks: [u64; 2],
+    children: [u32; 2],
+}
+
+impl WideNode {
+    const EMPTY: WideNode = WideNode {
+        bounds: [IntOctagon::EMPTY; 2],
+        masks: [0; 2],
+        children: [0; 2],
+    };
+}
+
+pub struct LeafWalk {
+    stack: Vec<u32>,
+}
+
+impl LeafWalk {
+    pub fn new<T: Copy + Ord>(tree: &ShapeTree<T>, query: &IntOctagon, mask: u64) -> LeafWalk {
+        let mut stack = Vec::new();
+
+        if let Some(root) = tree.root
+            && tree.hot[root].mask & mask != 0
+            && tree.hot[root].intersects(query)
+        {
+            stack.push(tree.tagged(root));
+        }
+
+        LeafWalk { stack }
+    }
+
+    pub fn next<T>(
+        &mut self,
+        tree: &ShapeTree<T>,
+        query: &IntOctagon,
+        mask: u64,
+    ) -> Option<TreeNodeId> {
+        while let Some(entry) = self.stack.pop() {
+            let id = (entry & !LEAF_BIT) as usize;
+
+            if entry & LEAF_BIT != 0 {
+                if tree.hot[id].intersects(query) {
+                    return Some(id);
+                }
+
+                continue;
+            }
+
+            let wide = &tree.wide[id];
+
+            for k in 0..2 {
+                if wide.masks[k] & mask != 0 && wide.bounds[k].intersects_octagon(query) {
+                    self.stack.push(wide.children[k]);
+                }
+            }
+        }
+
+        None
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ShapeTree<T> {
     pub bounding_directions: BoundingDirections,
     pub(crate) nodes: Vec<Option<TreeNode<T>>>,
+    hot: Vec<HotNode>,
+    wide: Vec<WideNode>,
     pub(crate) free: Vec<TreeNodeId>,
     pub(crate) root: Option<TreeNodeId>,
     pub(crate) leaf_count: usize,
@@ -38,6 +121,8 @@ impl<T: Copy + Ord> ShapeTree<T> {
         ShapeTree {
             bounding_directions,
             nodes: Vec::new(),
+            hot: Vec::new(),
+            wide: Vec::new(),
             free: Vec::new(),
             root: None,
             leaf_count: 0,
@@ -54,6 +139,70 @@ impl<T: Copy + Ord> ShapeTree<T> {
 
     pub(crate) fn node_mut(&mut self, id: TreeNodeId) -> &mut TreeNode<T> {
         self.nodes[id].as_mut().expect("live tree node")
+    }
+
+    pub fn hot(&self) -> &[HotNode] {
+        &self.hot
+    }
+
+    pub(crate) fn sync_hot(&mut self, id: TreeNodeId) {
+        let node = self.node(id);
+        let bounds = match node.bounding_shape {
+            RegularTileShape::Box(b) => b.to_int_octagon(),
+            RegularTileShape::Octagon(o) => o,
+        };
+        let (first, second) = match node.kind {
+            TreeNodeKind::Inner {
+                first_child,
+                second_child,
+            } => (first_child as u32, second_child as u32),
+            TreeNodeKind::Leaf { .. } => (HotNode::LEAF, HotNode::LEAF),
+        };
+        let hot = HotNode {
+            bounds,
+            mask: node.mask,
+            first,
+            second,
+        };
+
+        let parent = node.parent;
+
+        if id < self.hot.len() {
+            self.hot[id] = hot;
+        } else {
+            self.hot.push(hot);
+            self.wide.push(WideNode::EMPTY);
+        }
+
+        if first != HotNode::LEAF {
+            let (a, b) = (first as usize, second as usize);
+            self.wide[id] = WideNode {
+                bounds: [self.hot[a].bounds, self.hot[b].bounds],
+                masks: [self.hot[a].mask, self.hot[b].mask],
+                children: [self.tagged(a), self.tagged(b)],
+            };
+        }
+
+        if let Some(parent) = parent {
+            let tagged = self.tagged(id);
+            let wide = &mut self.wide[parent];
+
+            for k in 0..2 {
+                if wide.children[k] & !LEAF_BIT == id as u32 {
+                    wide.bounds[k] = bounds;
+                    wide.masks[k] = hot.mask;
+                    wide.children[k] = tagged;
+                }
+            }
+        }
+    }
+
+    fn tagged(&self, id: TreeNodeId) -> u32 {
+        if self.hot[id].first == HotNode::LEAF {
+            id as u32 | LEAF_BIT
+        } else {
+            id as u32
+        }
     }
 
     pub fn leaf(&self, id: TreeNodeId) -> (T, usize) {
@@ -80,13 +229,16 @@ impl<T: Copy + Ord> ShapeTree<T> {
         match self.free.pop() {
             Some(id) => {
                 self.nodes[id] = Some(node);
+                self.sync_hot(id);
 
                 id
             }
             None => {
                 self.nodes.push(Some(node));
+                let id = self.nodes.len() - 1;
+                self.sync_hot(id);
 
-                self.nodes.len() - 1
+                id
             }
         }
     }

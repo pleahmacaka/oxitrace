@@ -1,5 +1,7 @@
 // ported from: io/kicad/KiCadJsonReader.java
 
+use std::sync::Arc;
+
 use oxitrace_board::equals_ignore_case;
 use oxitrace_board::facade::{BasicBoard, ObstacleKind};
 use oxitrace_board::items::ObstacleArea;
@@ -227,8 +229,8 @@ fn build_board(json: &KiCadBoardJson) -> Result<(BasicBoard, bool), String> {
         rules,
         communication,
     );
-    board.library.padstacks = Some(Padstacks::new(layer_count));
-    board.library.packages = Some(Packages::new());
+    Arc::make_mut(&mut board.library).padstacks = Some(Padstacks::new(layer_count));
+    Arc::make_mut(&mut board.library).packages = Some(Packages::new());
 
     if let Some(width) = json.min_track_width.filter(|w| *w > 0.0) {
         board
@@ -587,8 +589,7 @@ fn find_or_add_padstack(
     shapes: Vec<Option<ConvexShape>>,
     drill_allowed: bool,
 ) -> i32 {
-    let padstacks = board
-        .library
+    let padstacks = Arc::make_mut(&mut board.library)
         .padstacks
         .get_or_insert_with(|| Padstacks::new(shapes.len()));
 
@@ -626,13 +627,12 @@ fn add_via_rule(
 ) {
     let layer_count = board.layer_count() as usize;
     let shapes = vec![Some(circle(radius)); layer_count];
-    let padstack_id = board
-        .library
+    let padstack_id = Arc::make_mut(&mut board.library)
         .padstacks
         .get_or_insert_with(|| Padstacks::new(layer_count))
         .add(via_name.clone(), shapes, None, true, false)
         .id;
-    board.library.add_via_padstack(padstack_id);
+    Arc::make_mut(&mut board.library).add_via_padstack(padstack_id);
 
     let rules = &mut board.rules;
     let clearance_class = rules
@@ -751,8 +751,7 @@ fn pad_padstack(
     }
 
     let name = format!("{name}_custom_{:016x}", primitives_hash(&pad.primitives));
-    let padstacks = board
-        .library
+    let padstacks = Arc::make_mut(&mut board.library)
         .padstacks
         .get_or_insert_with(|| Padstacks::new(layer_count));
 
@@ -831,7 +830,9 @@ fn package_for(
     pins: Vec<PackagePin>,
     is_front: bool,
 ) -> i32 {
-    let packages = board.library.packages.get_or_insert_with(Packages::new);
+    let packages = Arc::make_mut(&mut board.library)
+        .packages
+        .get_or_insert_with(Packages::new);
     let mut suffix = 0;
 
     loop {

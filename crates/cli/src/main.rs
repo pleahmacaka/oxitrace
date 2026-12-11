@@ -661,7 +661,7 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
         )
     };
     eprintln!(
-        "{:9.2}s done: {} unrouted, strategy {}",
+        "{:9.3}s done: {} unrouted, strategy {}",
         started.elapsed().as_secs_f64(),
         incomplete_count(&loaded.board),
         summary.strategy.as_deref().unwrap_or("default"),
@@ -1339,7 +1339,7 @@ impl JobControl for Progress {
         };
         let unrouted = incomplete_count(board);
         let seconds = self.started.elapsed().as_secs_f64();
-        eprintln!("{seconds:9.2}s {phase} pass {pass}: {unrouted} unrouted");
+        eprintln!("{seconds:9.3}s {phase} pass {pass}: {unrouted} unrouted");
 
         if self.ndjson {
             let stage = if phase == "autoroute" {

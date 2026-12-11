@@ -1,6 +1,7 @@
 // ported from: io/specctra/parser/Network.java
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use oxitrace_board::facade::{BasicBoard, ObstacleKind};
 use oxitrace_board::items::{ComponentOutline, ItemKind, ObstacleArea, Pin};
@@ -109,7 +110,7 @@ pub fn read_scope(p: &mut ReadScopeParameter) -> Result<bool, DsnError> {
                     .map(|p| p.id)
             })
             .collect();
-        board.library.set_via_padstacks(ids);
+        Arc::make_mut(&mut board.library).set_via_padstacks(ids);
     }
 
     insert_via_infos(via_infos, board, p.via_at_smd_allowed);
@@ -411,7 +412,7 @@ pub(crate) fn read_via_info(
             let Some(id) = found else {
                 return Ok(None);
             };
-            board.library.add_via_padstack(id);
+            Arc::make_mut(&mut board.library).add_via_padstack(id);
             id
         }
     };
@@ -1673,8 +1674,7 @@ fn insert_logical_parts(p: &mut ReadScopeParameter) -> bool {
             });
         }
 
-        board
-            .library
+        Arc::make_mut(&mut board.library)
             .logical_parts
             .add(part.name.clone(), board_part_pins);
     }

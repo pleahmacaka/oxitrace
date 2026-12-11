@@ -1,7 +1,9 @@
 // ported from: drc/ClearanceViolation.java, drc/DesignRulesChecker.java, drc/ClearanceBaseline.java, board/model/items/Item.java, board/model/items/Pin.java, board/model/items/Via.java, board/model/items/Trace.java, board/model/items/ObstacleArea.java, board/model/items/ViaObstacleArea.java, board/model/items/WireObstacleArea.java, board/model/items/ComponentObstacleArea.java, board/model/items/ConductionArea.java, board/model/structure/BoardOutline.java
 
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::thread;
 
 use oxitrace_geometry::{Circle, IntBox, IntPoint, Point, PolylineShapeOps, Shape, TileShape};
 
@@ -630,23 +632,58 @@ fn all_clearance_violations_in(
     let mut result = Vec::new();
     let mut seen: HashSet<(i32, i32, i32, bool)> = HashSet::new();
 
-    for item in board.items() {
-        for violation in item.clearance_violations_in(board, drc_tree) {
-            let id1 = violation.first_item.id;
-            let id2 = violation.second_item.id;
+    for violation in per_item_violations(board, drc_tree).into_iter().flatten() {
+        let id1 = violation.first_item.id;
+        let id2 = violation.second_item.id;
 
-            if seen.insert((
-                id1.min(id2),
-                id1.max(id2),
-                violation.layer,
-                violation.hole_to_hole,
-            )) {
-                result.push(violation);
-            }
+        if seen.insert((
+            id1.min(id2),
+            id1.max(id2),
+            violation.layer,
+            violation.hole_to_hole,
+        )) {
+            result.push(violation);
         }
     }
 
     result
+}
+
+const ITEMS_PER_DRC_THREAD: usize = 64;
+
+fn per_item_violations(
+    board: &BasicBoard,
+    drc_tree: &ShapeSearchTree,
+) -> Vec<Vec<ClearanceViolation>> {
+    let items: Vec<&Arc<Item>> = board.items().collect();
+    let threads = thread::available_parallelism()
+        .map_or(1, NonZeroUsize::get)
+        .min(items.len() / ITEMS_PER_DRC_THREAD)
+        .max(1);
+    let check = |chunk: &[&Arc<Item>]| {
+        chunk
+            .iter()
+            .map(|item| item.clearance_violations_in(board, drc_tree))
+            .collect::<Vec<_>>()
+    };
+
+    if threads == 1 {
+        return check(&items);
+    }
+
+    thread::scope(|scope| {
+        items
+            .chunks(items.len().div_ceil(threads))
+            .map(|chunk| scope.spawn(move || check(chunk)))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .flat_map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|e| std::panic::resume_unwind(e))
+            })
+            .collect()
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]

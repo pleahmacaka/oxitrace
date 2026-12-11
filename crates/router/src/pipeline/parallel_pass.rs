@@ -12,14 +12,14 @@ use super::memory_pressure::memory_low;
 use crate::autoroute_attempt_result::AutorouteAttemptState;
 
 const MAX_RETRIES: u8 = 2;
-const IN_FLIGHT_PER_THREAD: usize = 2;
-const LOOKAHEAD_PER_THREAD: usize = 8;
+const IN_FLIGHT_PER_THREAD: usize = 1;
 
 #[derive(Clone)]
 struct Work {
     item: Arc<Item>,
     net: i32,
     retries: u8,
+    commits_seen: u64,
 }
 
 struct Job {
@@ -38,6 +38,7 @@ struct Outcome {
     inserted: Vec<(Item, bool, usize)>,
     copyable: bool,
     necked_nets: Vec<i32>,
+    joined: FxHashSet<i32>,
 }
 
 fn is_copyable(item: &Item) -> bool {
@@ -89,6 +90,7 @@ fn route_on_snapshot(job: Job) -> Outcome {
         .cloned()
         .unwrap_or_else(|| Arc::clone(&work.item));
     let necked_before = router.necked_route_nets.clone();
+    let start_ids = connected_ids(&board, &item, work.net);
     board.start_marking_changed_area();
     let mut ripped = ItemSet::new();
     let mut attempt = ConnectionAttempt {
@@ -139,6 +141,13 @@ fn route_on_snapshot(job: Job) -> Outcome {
         .difference(&necked_before)
         .copied()
         .collect();
+    let joined = match board.item(item.id) {
+        Some(now) if state == AutorouteAttemptState::Routed => connected_ids(&board, now, work.net)
+            .into_iter()
+            .filter(|id| before_ids.contains(id) && !start_ids.contains(id))
+            .collect(),
+        _ => FxHashSet::default(),
+    };
 
     Outcome {
         state,
@@ -147,7 +156,24 @@ fn route_on_snapshot(job: Job) -> Outcome {
         inserted,
         copyable,
         necked_nets,
+        joined,
     }
+}
+
+fn connected_ids(board: &BasicBoard, item: &Arc<Item>, net: i32) -> FxHashSet<i32> {
+    item.connected_set(board, net)
+        .values()
+        .map(|i| i.id)
+        .collect()
+}
+
+fn already_joined(board: &BasicBoard, work: &Work, outcome: &Outcome) -> bool {
+    !outcome.joined.is_empty()
+        && board.item(work.item.id).is_none_or(|item| {
+            item.connected_set(board, work.net)
+                .values()
+                .any(|i| outcome.joined.contains(&i.id))
+        })
 }
 
 fn apply(board: &mut BasicBoard, outcome: &Outcome) -> bool {
@@ -231,6 +257,7 @@ impl BatchAutorouter {
                     item: Arc::clone(item),
                     net,
                     retries: 0,
+                    commits_seen: 0,
                 })
             })
             .collect();
@@ -238,6 +265,7 @@ impl BatchAutorouter {
         let jobs = Mutex::new(jobs);
         let (result_sender, results) = mpsc::channel::<(u64, Outcome)>();
         let mut kept_away_nets_attempted = BTreeSet::new();
+        let mut net_commits: BTreeMap<i32, u64> = BTreeMap::new();
         let mut routed = 0;
         let mut not_routed = 0;
 
@@ -278,15 +306,10 @@ impl BatchAutorouter {
                     && in_flight.len() < threads * IN_FLIGHT_PER_THREAD
                     && (in_flight.is_empty() || !memory_low())
                 {
-                    let lookahead = queue.len().min(threads * LOOKAHEAD_PER_THREAD);
-                    let busy_nets: BTreeSet<i32> = in_flight.values().map(|w| w.net).collect();
-                    let pick = (0..lookahead).find(|&i| !busy_nets.contains(&queue[i].net));
-                    let Some(index) = pick else {
+                    let Some(mut work) = queue.pop_front() else {
                         break;
                     };
-                    let Some(work) = queue.remove(index) else {
-                        break;
-                    };
+                    work.commits_seen = net_commits.get(&work.net).copied().unwrap_or(0);
 
                     if stale {
                         snapshot = Arc::new(board.clone());
@@ -324,7 +347,9 @@ impl BatchAutorouter {
                 if stopping {
                     continue;
                 }
-                let (state, ripped) = if outcome.copyable && apply(board, &outcome) {
+                let raced = net_commits.get(&work.net).copied().unwrap_or(0) != work.commits_seen;
+                let fresh = !raced || !already_joined(board, &work, &outcome);
+                let (state, ripped) = if fresh && outcome.copyable && apply(board, &outcome) {
                     self.job.progress(board);
                     self.connection_router
                         .necked_route_nets
@@ -343,6 +368,7 @@ impl BatchAutorouter {
                 };
 
                 stale = true;
+                *net_commits.entry(work.net).or_default() += 1;
 
                 if self.ripup_memory.is_kept_away(work.net) {
                     kept_away_nets_attempted.insert(work.net);

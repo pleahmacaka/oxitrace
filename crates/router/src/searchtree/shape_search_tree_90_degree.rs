@@ -1,9 +1,10 @@
 // ported from: board/searchtree/ShapeSearchTree90Degree.java
 
-use oxitrace_board::datastructures::min_area_tree::{layer_mask, regular_intersects};
+use oxitrace_board::datastructures::min_area_tree::layer_mask;
+use oxitrace_board::datastructures::shape_tree::LeafWalk;
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::searchtree::{ShapeSearchTree, TreeObject};
-use oxitrace_geometry::{IntBox, PolylineShapeOps, RegularTileShape, TileShape};
+use oxitrace_geometry::{IntBox, PolylineShapeOps, TileShape};
 
 use super::shape_search_tree::{IncompleteRoomInput, IncompleteShape, object_is_trace_obstacle};
 
@@ -26,9 +27,10 @@ pub fn complete_shape(
     let TileShape::Box(shape_to_be_contained) = room.contained else {
         return Vec::new();
     };
-    let Some(root) = tree.tree.root() else {
+    if tree.tree.root().is_none() {
         return Vec::new();
-    };
+    }
+
     let start_shape = match room.shape {
         None => board.bounding_box,
         Some(TileShape::Box(b)) => b.intersection(&board.bounding_box),
@@ -38,25 +40,9 @@ pub fn complete_shape(
     let room_layer = room.layer;
     let mut result = vec![box_room(start_shape, room_layer, *shape_to_be_contained)];
     let mask = layer_mask(room_layer);
-    let mut stack = vec![root];
+    let mut walk = LeafWalk::new(&tree.tree, &bounding_shape.to_int_octagon(), mask);
 
-    while let Some(current) = stack.pop() {
-        if tree.tree.node(current).mask & mask == 0
-            || !regular_intersects(
-                &tree.tree.node(current).bounding_shape,
-                &RegularTileShape::Box(bounding_shape),
-            )
-        {
-            continue;
-        }
-
-        if let Some((first, second)) = tree.tree.children(current) {
-            stack.push(first);
-            stack.push(second);
-
-            continue;
-        }
-
+    while let Some(current) = walk.next(&tree.tree, &bounding_shape.to_int_octagon(), mask) {
         let (object, shape_index) = tree.tree.leaf(current);
 
         if !object_is_trace_obstacle(board, object, shape_index, net_number)

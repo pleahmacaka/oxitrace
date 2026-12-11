@@ -1,9 +1,10 @@
 // ported from: board/searchtree/ShapeSearchTree45Degree.java
 
-use oxitrace_board::datastructures::min_area_tree::{layer_mask, regular_intersects};
+use oxitrace_board::datastructures::min_area_tree::layer_mask;
+use oxitrace_board::datastructures::shape_tree::LeafWalk;
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::searchtree::{ShapeSearchTree, TreeObject};
-use oxitrace_geometry::{IntOctagon, PolylineShapeOps, RegularTileShape, Side, TileShape};
+use oxitrace_geometry::{IntOctagon, PolylineShapeOps, Side, TileShape};
 
 use super::shape_search_tree::{
     IncompleteRoomInput, IncompleteShape, divide_large_room, object_is_trace_obstacle,
@@ -91,9 +92,10 @@ pub fn complete_shape(
     let Some(shape_to_be_contained) = room.contained.bounding_octagon() else {
         return Vec::new();
     };
-    let Some(root) = tree.tree.root() else {
+    if tree.tree.root().is_none() {
         return Vec::new();
-    };
+    }
+
     let board_octagon = board.bounding_box.bounding_octagon();
     let start_shape = match room.shape {
         None => board_octagon,
@@ -109,98 +111,71 @@ pub fn complete_shape(
         contained: TileShape::Octagon(shape_to_be_contained),
     }];
     let mask = layer_mask(room_layer);
-    let mut stack = vec![root];
+    let hot = tree.tree.hot();
+    let mut walk = LeafWalk::new(&tree.tree, &bounding_shape, mask);
 
-    while let Some(current) = stack.pop() {
-        let node = tree.tree.node(current);
+    while let Some(current) = walk.next(&tree.tree, &bounding_shape, mask) {
+        let node = &hot[current];
+        let (object, shape_index) = tree.tree.leaf(current);
 
-        if node.mask & mask == 0
-            || !regular_intersects(
-                &node.bounding_shape,
-                &RegularTileShape::Octagon(bounding_shape),
-            )
+        if !object_is_trace_obstacle(board, object, shape_index, net_number)
+            || tree.object_layer(board, object, shape_index) != room_layer
+            || Some(object) == ignore_object
         {
             continue;
         }
 
-        let Some((first, second)) = tree.tree.children(current) else {
-            let (object, shape_index) = tree.tree.leaf(current);
+        let object_shape = node.bounds;
 
-            if !object_is_trace_obstacle(board, object, shape_index, net_number)
-                || tree.object_layer(board, object, shape_index) != room_layer
-                || Some(object) == ignore_object
-            {
+        if !debug_anchor
+            && !result
+                .iter()
+                .any(|piece| octagon_of(&piece.shape).overlaps(&object_shape))
+        {
+            continue;
+        }
+
+        let mut new_result = Vec::new();
+        let mut new_bounding_shape = IntOctagon::EMPTY;
+
+        for current_room in result {
+            let current_shape = octagon_of(&current_room.shape);
+
+            if !current_shape.overlaps(&object_shape) {
+                new_bounding_shape = new_bounding_shape.union_octagon(&current_shape);
+                new_result.push(current_room);
+
                 continue;
             }
 
-            let Some(object_shape) = tree.object_shape(board, object, shape_index) else {
-                continue;
-            };
-            let object_shape = object_shape.bounding_octagon().unwrap_or(IntOctagon::EMPTY);
-
-            if !debug_anchor
-                && !result
-                    .iter()
-                    .any(|piece| octagon_of(&piece.shape).overlaps(&object_shape))
+            if object.room_id().is_some()
+                && let Some(ignore_shape) = ignore_shape
             {
-                continue;
-            }
+                let intersection = current_shape.intersection_octagon(&object_shape);
 
-            let mut new_result = Vec::new();
-            let mut new_bounding_shape = IntOctagon::EMPTY;
-
-            for current_room in result {
-                let current_shape = octagon_of(&current_room.shape);
-
-                if !current_shape.overlaps(&object_shape) {
-                    new_bounding_shape = new_bounding_shape.union_octagon(&current_shape);
-                    new_result.push(current_room);
+                if ignore_shape.contains_tile(&TileShape::Octagon(intersection)) {
+                    if !ignore_shape.contains_tile(&current_room.shape) {
+                        new_bounding_shape = new_bounding_shape.union_octagon(&current_shape);
+                        new_result.push(current_room);
+                    }
 
                     continue;
                 }
-
-                if object.room_id().is_some()
-                    && let Some(ignore_shape) = ignore_shape
-                {
-                    let intersection = current_shape.intersection_octagon(&object_shape);
-
-                    if ignore_shape.contains_tile(&TileShape::Octagon(intersection)) {
-                        if !ignore_shape.contains_tile(&current_room.shape) {
-                            new_bounding_shape = new_bounding_shape.union_octagon(&current_shape);
-                            new_result.push(current_room);
-                        }
-
-                        continue;
-                    }
-                }
-
-                for piece in restrain_shape(&current_room, &object_shape) {
-                    new_bounding_shape =
-                        new_bounding_shape.union_octagon(&octagon_of(&piece.shape));
-                    new_result.push(piece);
-                }
             }
 
-            result = new_result;
-
-            if result.is_empty() {
-                break;
+            for piece in restrain_shape(&current_room, &object_shape) {
+                new_bounding_shape = new_bounding_shape.union_octagon(&octagon_of(&piece.shape));
+                new_result.push(piece);
             }
-
-            bounding_shape = new_bounding_shape;
-
-            continue;
-        };
-
-        let bounding = RegularTileShape::Octagon(bounding_shape);
-
-        if regular_intersects(&tree.tree.node(first).bounding_shape, &bounding) {
-            stack.push(first);
         }
 
-        if regular_intersects(&tree.tree.node(second).bounding_shape, &bounding) {
-            stack.push(second);
+        result = new_result;
+
+        if result.is_empty() {
+            break;
         }
+
+        bounding_shape = new_bounding_shape;
     }
 
     let mut result: Vec<IncompleteShape> = divide_large_room(result, &board.bounding_box)
