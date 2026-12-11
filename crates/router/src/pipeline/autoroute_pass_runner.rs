@@ -470,10 +470,17 @@ impl BatchAutorouter {
 
         let state = &self.pass_state;
 
-        if state.stagnation_count >= 2 {
+        let order_seed = self.settings.item_order_seed;
+
+        if state.stagnation_count >= 2 || order_seed.is_some() {
             sort_deterministic(board, &mut signal_items);
-            let seed =
+            let mut seed =
                 i64::from(pass_no) * 1_000_003 + i64::from(board.rules.nets.max_net_number());
+
+            if let Some(order_seed) = order_seed {
+                seed = seed.wrapping_mul(31).wrapping_add(order_seed);
+            }
+
             shuffle(&mut signal_items, &mut JavaRandom::new(seed));
         } else if !state.previous_incomplete_nets.is_empty() {
             let (mut persistent, mut other): (Vec<_>, Vec<_>) =

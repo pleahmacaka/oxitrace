@@ -20,6 +20,13 @@ pub struct LayerSettings {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimeLimitMode {
+    Wall,
+    Count(i32),
+    Disabled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptimizerPatience {
     Balanced,
     Patient,
@@ -67,6 +74,7 @@ pub struct OptimizerSettings {
     pub trace_ripup_cost_factor: f32,
     pub max_autoroute_passes: i32,
     pub max_threads: usize,
+    pub prioritized: bool,
 }
 
 impl Default for OptimizerSettings {
@@ -85,6 +93,7 @@ impl Default for OptimizerSettings {
             trace_ripup_cost_factor: 0.6,
             max_autoroute_passes: 6,
             max_threads: 0,
+            prioritized: false,
         }
     }
 }
@@ -150,6 +159,8 @@ pub struct RouterSettings {
     pub residual_repair_max_open: i32,
     pub min_passes: i32,
     pub shuffle_seed: u64,
+    pub item_order_seed: Option<i64>,
+    pub time_limit_mode: Option<TimeLimitMode>,
     pub multi_start: usize,
     pub max_bend_angle: f64,
     pub no_neckdown_classes: Vec<String>,
@@ -219,6 +230,8 @@ impl Default for RouterSettings {
             residual_repair_max_open: 4,
             min_passes: 0,
             shuffle_seed: 0,
+            item_order_seed: None,
+            time_limit_mode: None,
             multi_start: 4,
             max_bend_angle: 0.0,
             no_neckdown_classes: Vec::new(),
@@ -369,6 +382,14 @@ impl RouterSettings {
 
     pub fn set_start_ripup_costs(&mut self, value: i32) {
         self.start_ripup_costs = value.max(1);
+    }
+
+    pub fn time_limits(&self) -> TimeLimitMode {
+        self.time_limit_mode.unwrap_or(if self.deterministic {
+            TimeLimitMode::Count(10)
+        } else {
+            TimeLimitMode::Wall
+        })
     }
 
     pub fn layer_active(&self, layer: usize) -> bool {

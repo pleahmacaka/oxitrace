@@ -160,7 +160,7 @@ fn route_on_layer(
     }
 
     let per_pin_ms = i32::try_from(settings.fanout_max_milliseconds_per_pin).unwrap_or(i32::MAX);
-    let budget = time_budget(per_pin_ms, settings.deterministic);
+    let budget = time_budget(per_pin_ms, settings.time_limits());
     let engine = router.connection_router.database.init_autoroute(
         board,
         net,

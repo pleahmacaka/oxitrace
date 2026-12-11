@@ -33,6 +33,7 @@ const GREEDY_MAX_REJECTIONS: i32 = 10;
 struct PassTally {
     winner: Option<ItemRouteResult>,
     improved: Vec<ItemRouteResult>,
+    results: Vec<ItemRouteResult>,
     consecutive_failures: i32,
     max_consecutive_failures: i32,
     consumed: i32,
@@ -44,6 +45,7 @@ impl PassTally {
         PassTally {
             winner: None,
             improved: Vec::new(),
+            results: Vec::new(),
             consecutive_failures: 0,
             max_consecutive_failures,
             consumed: 0,
@@ -53,6 +55,7 @@ impl PassTally {
 
     fn consume(&mut self, result: ItemRouteResult) -> bool {
         self.consumed += 1;
+        self.results.push(result.clone());
 
         if result.improved() {
             self.consecutive_failures = 0;
@@ -81,6 +84,7 @@ pub struct BatchOptimizer<'a> {
     total_items_optimized: i32,
     deadline: Option<Instant>,
     last_evaluation: Duration,
+    previous_results: Vec<ItemRouteResult>,
 }
 
 impl<'a> BatchOptimizer<'a> {
@@ -94,6 +98,7 @@ impl<'a> BatchOptimizer<'a> {
             total_items_optimized: 0,
             deadline: None,
             last_evaluation: Duration::ZERO,
+            previous_results: Vec::new(),
         }
     }
 
@@ -258,7 +263,11 @@ impl<'a> BatchOptimizer<'a> {
         let pass_started = Instant::now();
         let optimizer = &self.settings.optimizer;
         self.min_cumulative_trace_length = f64::from(self.statistics(board).total_weighted_length);
-        let mut candidates = sorted_route_items(board);
+        let mut candidates = prioritized(
+            sorted_route_items(board),
+            std::mem::take(&mut self.previous_results),
+            optimizer.prioritized,
+        );
 
         if optimizer.max_items > 0 {
             let remaining = optimizer.max_items - self.total_items_optimized;
@@ -320,6 +329,7 @@ impl<'a> BatchOptimizer<'a> {
 
         self.last_evaluation = pass_started.elapsed();
         self.total_items_optimized += tally.consumed;
+        self.previous_results = std::mem::take(&mut tally.results);
         let stopped = tally.stopped;
 
         let Some(winner) = tally.winner.filter(|w| !stopped && w.improved()) else {
@@ -725,6 +735,32 @@ fn connected_set_stopping_at_planes(board: &BasicBoard, start: &Arc<Item>, net: 
     }
 
     result
+}
+
+fn prioritized(items: Vec<i32>, results: Vec<ItemRouteResult>, enabled: bool) -> Vec<i32> {
+    if !enabled || results.is_empty() {
+        return items;
+    }
+
+    let mut known: BTreeMap<i32, ItemRouteResult> =
+        results.into_iter().map(|r| (r.item_id(), r)).collect();
+    let mut ranked = Vec::new();
+    let mut rest = Vec::new();
+
+    for id in items {
+        match known.remove(&id) {
+            Some(result) => ranked.push(result),
+            None => rest.push(id),
+        }
+    }
+
+    ranked.sort_by(|a, b| a.compare_to(b).cmp(&0));
+
+    ranked
+        .iter()
+        .map(ItemRouteResult::item_id)
+        .chain(rest)
+        .collect()
 }
 
 fn sorted_route_items(board: &BasicBoard) -> Vec<i32> {

@@ -23,7 +23,7 @@ use super::design_blocks::blocked_airline_count;
 use super::exit_stubs;
 use super::memory_pressure::{memory_low, racer_capacity};
 use crate::net_incompletes::{all_airlines, incomplete_count};
-use crate::settings::RouterSettings;
+use crate::settings::{RouterSettings, TimeLimitMode};
 
 const AUTO_NECK_WIDTH_UM: f64 = 150.0;
 
@@ -535,7 +535,7 @@ pub fn route_board_with(
     control: Option<Arc<dyn JobControl>>,
 ) -> RoutingSummary {
     let started = Instant::now();
-    board.deterministic_limits = settings.deterministic;
+    board.deterministic_limits = matches!(settings.time_limits(), TimeLimitMode::Count(_));
 
     if board.clearance_baseline.is_none() {
         let violations = all_clearance_violations(board);

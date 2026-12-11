@@ -341,7 +341,7 @@ pub fn fanout_board(router: &mut BatchAutorouter, board: &mut BasicBoard) -> Fan
     let deadline = settings.fanout_timeout_seconds.map(|s| {
         time_budget(
             i32::try_from(s.saturating_mul(1000)).unwrap_or(i32::MAX),
-            settings.deterministic,
+            settings.time_limits(),
         )
     });
     let max_items = settings.fanout_max_items;
@@ -480,7 +480,7 @@ impl BatchFanout {
 
                 let max_item_id_before = board.id_generator.max_generated_id();
                 board.start_marking_changed_area();
-                let time_limit = time_budget(max_milliseconds, settings.deterministic);
+                let time_limit = time_budget(max_milliseconds, settings.time_limits());
                 let mut result = fanout_pin(
                     board,
                     &mut router.connection_router.database,

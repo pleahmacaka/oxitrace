@@ -3,6 +3,7 @@ pub mod board_statistics;
 pub mod chamfer;
 pub mod connectable;
 pub mod diffpair;
+pub mod drc_report;
 pub mod drill;
 pub mod expansion;
 pub mod failure_reason;

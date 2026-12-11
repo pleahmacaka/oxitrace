@@ -16,7 +16,7 @@ use crate::maze::{
     AutorouteControl, AutorouteDatabase, AutorouteEngine, ConnectionRequest, ExpansionCostFactor,
     connectable_items,
 };
-use crate::settings::RouterSettings;
+use crate::settings::{RouterSettings, TimeLimitMode};
 
 pub struct ConnectionAttempt<'a> {
     pub item: &'a Arc<Item>,
@@ -131,18 +131,20 @@ impl TimeBudget for JobBoundBudget<'_> {
     }
 }
 
-fn connection_time_limit(pass_no: i32, deterministic: bool) -> Box<dyn TimeBudget> {
+fn connection_time_limit(pass_no: i32, mode: TimeLimitMode) -> Box<dyn TimeBudget> {
     time_budget(
         (100_000.0 * 2f64.powi(pass_no - 1)).min(f64::from(i32::MAX)) as i32,
-        deterministic,
+        mode,
     )
 }
 
-pub(crate) fn time_budget(max_milliseconds: i32, deterministic: bool) -> Box<dyn TimeBudget> {
-    if deterministic {
-        Box::new(WorkLimit::new(max_milliseconds.saturating_mul(10)))
-    } else {
-        Box::new(TimeLimit::new(max_milliseconds))
+pub(crate) fn time_budget(max_milliseconds: i32, mode: TimeLimitMode) -> Box<dyn TimeBudget> {
+    match mode {
+        TimeLimitMode::Count(factor) => {
+            Box::new(WorkLimit::new(max_milliseconds.saturating_mul(factor)))
+        }
+        TimeLimitMode::Wall => Box::new(TimeLimit::new(max_milliseconds)),
+        TimeLimitMode::Disabled => Box::new(TimeLimit::new(i32::MAX)),
     }
 }
 
@@ -375,7 +377,7 @@ impl ConnectionRouter {
         let dest_set = without_fractured_areas(board, dest_set);
 
         self.air_line = calculate_airline(board, &start_set, &dest_set);
-        let time_limit = connection_time_limit(attempt.pass_no, self.settings.deterministic);
+        let time_limit = connection_time_limit(attempt.pass_no, self.settings.time_limits());
         let job = self.job.clone();
         let time_limit = JobBoundBudget {
             connection: time_limit.as_ref(),
