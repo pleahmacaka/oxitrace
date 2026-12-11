@@ -3,14 +3,15 @@ use std::sync::Arc;
 use oxitrace_board::drc::board_unit_to_um;
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_io::{
-    AutorouteSettings, BoardReadResult, ParserInfo, kicad, read_board, read_rules,
-    read_rules_router_settings, replace_routes_with_session, write_ses,
+    AutorouteSettings, BoardReadResult, ParserInfo, RulesAutorouteSettings, RulesLayerSettings,
+    kicad, read_board, read_rules, read_rules_router_settings, replace_routes_with_session,
+    write_dsn, write_rules, write_scr, write_ses,
 };
 use oxitrace_protocol::RouteOptions;
 use oxitrace_router::diffpair::{DiffPair, route_with_pairs};
 use oxitrace_router::pipeline::{JobControl, RoutingSummary, route_board_with};
 use oxitrace_router::post_load::{prepare_loaded_board, prepare_loaded_kicad_board};
-use oxitrace_router::settings::RouterSettings;
+use oxitrace_router::settings::{OptimizerPatience, RouterSettings, TimeLimitMode};
 
 pub struct LoadedBoard {
     pub board: Box<BasicBoard>,
@@ -139,15 +140,50 @@ impl LoadedBoard {
     }
 
     pub fn session_writer(&self, output_name: &str) -> SessionWriter {
-        let pcb_output = std::path::Path::new(output_name)
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("kicad_pcb"));
+        let extension = |name: &str| {
+            std::path::Path::new(output_name)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case(name))
+        };
+        let format = if extension("kicad_pcb") && self.kicad_pcb.is_some() {
+            OutputFormat::KiCadPcb
+        } else if has_json_extension(output_name) {
+            OutputFormat::Json
+        } else if extension("dsn") {
+            OutputFormat::Dsn
+        } else if extension("scr") {
+            OutputFormat::Scr
+        } else if extension("rules") {
+            OutputFormat::Rules
+        } else {
+            OutputFormat::Ses
+        };
+        let settings = &self.settings;
 
         SessionWriter {
             parser: self.parser.clone(),
             design_name: self.design_name.clone(),
-            json: has_json_extension(output_name),
-            pcb: self.kicad_pcb.clone().filter(|_| pcb_output),
+            format,
+            pcb: self.kicad_pcb.clone(),
+            rules: RulesAutorouteSettings {
+                run_router: settings.enabled,
+                run_optimizer: settings.optimizer_enabled,
+                vias_allowed: settings.vias_allowed,
+                via_costs: settings.via_costs,
+                plane_via_costs: settings.plane_via_costs,
+                start_ripup_costs: settings.start_ripup_costs,
+                layers: (0..settings.layer_count())
+                    .map(|layer| RulesLayerSettings {
+                        active: settings.layer_active(layer),
+                        preferred_direction_is_horizontal: settings
+                            .preferred_direction_is_horizontal(layer),
+                        preferred_direction_trace_costs: settings
+                            .preferred_direction_trace_costs(layer),
+                        against_preferred_direction_trace_costs: settings
+                            .against_preferred_direction_trace_costs(layer),
+                    })
+                    .collect(),
+            },
         }
     }
 
@@ -301,26 +337,50 @@ fn apply_dsn_settings(settings: &mut RouterSettings, dsn: &AutorouteSettings) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OutputFormat {
+    Ses,
+    Json,
+    KiCadPcb,
+    Dsn,
+    Scr,
+    Rules,
+}
+
 pub struct SessionWriter {
     parser: ParserInfo,
     design_name: String,
-    json: bool,
+    format: OutputFormat,
     pcb: Option<Arc<KiCadPcb>>,
+    rules: RulesAutorouteSettings,
 }
 
 impl SessionWriter {
     pub fn write(&self, board: &BasicBoard) -> Result<Vec<u8>, String> {
-        if let Some(pcb) = &self.pcb {
-            let session = kicad::write_json(board, Some(&self.design_name));
-            let routed: kicad::KiCadBoardJson =
-                serde_json::from_str(&session).map_err(|e| e.to_string())?;
-            let (text, ..) = kicad::append_routing(&pcb.text, &pcb.json, &routed)?;
+        let ses = || write_ses(board, &self.parser, &self.design_name).map_err(|e| e.to_string());
 
-            Ok(text.into_bytes())
-        } else if self.json {
-            Ok(kicad::write_json(board, Some(&self.design_name)).into_bytes())
-        } else {
-            write_ses(board, &self.parser, &self.design_name).map_err(|e| e.to_string())
+        match (self.format, &self.pcb) {
+            (OutputFormat::KiCadPcb, Some(pcb)) => {
+                let session = kicad::write_json(board, Some(&self.design_name));
+                let routed: kicad::KiCadBoardJson =
+                    serde_json::from_str(&session).map_err(|e| e.to_string())?;
+                let (text, ..) = kicad::append_routing(&pcb.text, &pcb.json, &routed)?;
+
+                Ok(text.into_bytes())
+            }
+            (OutputFormat::Json, _) => {
+                Ok(kicad::write_json(board, Some(&self.design_name)).into_bytes())
+            }
+            (OutputFormat::Dsn, _) => Ok(write_dsn(board, &self.parser, &self.design_name, false)),
+            (OutputFormat::Rules, _) => Ok(write_rules(
+                board,
+                &self.parser,
+                Some(&self.rules),
+                &self.design_name,
+            )),
+            (OutputFormat::Scr, _) => write_scr(&ses()?, board)
+                .ok_or_else(|| "the board cannot be written as a Fusion script".to_string()),
+            _ => ses(),
         }
     }
 }
@@ -366,7 +426,142 @@ pub fn apply_settings(
             "optimizer.enabled" => settings.optimizer_enabled = parse(key, value)?,
             "optimizer.max_threads" => settings.optimizer.max_threads = parse(key, value)?,
             "optimizer.max_passes" => settings.optimizer.max_passes = parse(key, value)?,
-            "optimizer.optimization_improvement_threshold" => {
+            "max_threads" => {
+                let ceiling: usize = parse(key, value)?;
+
+                if ceiling > 0 {
+                    let cap = |current: usize| {
+                        if current == 0 {
+                            ceiling
+                        } else {
+                            current.min(ceiling)
+                        }
+                    };
+                    settings.autoroute_max_threads = cap(settings.autoroute_max_threads);
+                    settings.optimizer.max_threads = cap(settings.optimizer.max_threads);
+                }
+            }
+            "optimizer.item_selection_strategy" => {
+                settings.optimizer.prioritized = match value.to_ascii_lowercase().as_str() {
+                    "sequential" => false,
+                    "prioritized" => true,
+                    _ => return Err(format!("{key}: expected sequential or prioritized")),
+                };
+            }
+            "optimizer.patience" => {
+                settings.optimizer.patience = match value.to_ascii_lowercase().as_str() {
+                    "balanced" => OptimizerPatience::Balanced,
+                    "patient" => OptimizerPatience::Patient,
+                    "exhaustive" => OptimizerPatience::Exhaustive,
+                    _ => return Err(format!("{key}: expected balanced, patient or exhaustive")),
+                };
+            }
+            "optimizer.max_items" => settings.optimizer.max_items = parse(key, value)?,
+            "optimizer.enable_preflight_guards" => {
+                settings.optimizer.enable_preflight_guards = parse(key, value)?;
+            }
+            "optimizer.max_consecutive_failures" => {
+                settings.optimizer.max_consecutive_failures = Some(parse(key, value)?);
+            }
+            "optimizer.max_consecutive_failures_pass1" => {
+                settings.optimizer.max_consecutive_failures_pass1 = Some(parse(key, value)?);
+            }
+            "optimizer.additional_ripup_cost_factor_at_start" => {
+                settings.optimizer.additional_ripup_cost_factor_at_start = parse(key, value)?;
+            }
+            "optimizer.keep_increased_ripup_costs" => {
+                settings.optimizer.keep_increased_ripup_costs = parse(key, value)?;
+            }
+            "optimizer.step_slide_enabled" => {
+                settings.optimizer.step_slide_enabled = parse(key, value)?;
+            }
+            "optimizer.trace_ripup_cost_factor" => {
+                settings.optimizer.trace_ripup_cost_factor = parse(key, value)?;
+            }
+            "optimizer.max_autoroute_passes" => {
+                settings.optimizer.max_autoroute_passes = parse(key, value)?;
+            }
+            "autorouter.item_order_seed" => settings.item_order_seed = Some(parse(key, value)?),
+            "autorouter.priority_via_costs" => {
+                settings.priority_via_costs = Some(parse(key, value)?);
+            }
+            "autorouter.start_necked" => settings.start_necked = parse(key, value)?,
+            "autorouter.smd_net_via_cost_factor" => {
+                settings.smd_net_via_cost_factor = Some(parse(key, value)?);
+            }
+            "autorouter.residual_repair_max_open" => {
+                settings.residual_repair_max_open = parse(key, value)?;
+            }
+            "autorouter.via_in_pad" => settings.via_in_pad = Some(parse(key, value)?),
+            "autorouter.via_touching_pad" => settings.via_touching_pad = Some(parse(key, value)?),
+            "autorouter.via_centre_of_gravity" => {
+                settings.via_centre_of_gravity = Some(parse(key, value)?);
+            }
+            "autorouter.fanout_via_pad_gap" => {
+                settings.fanout_via_pad_gap = Some(parse(key, value)?);
+            }
+            "autorouter.ball_escape_order" => settings.ball_escape_order = value.to_string(),
+            "autorouter.exit_stubs" => settings.exit_stubs = parse(key, value)?,
+            "fanout.min_escape_length_mm" => {
+                settings.fanout_min_escape_length_mm = Some(parse(key, value)?);
+            }
+            "fanout.max_escape_length_mm" => {
+                settings.fanout_max_escape_length_mm = Some(parse(key, value)?);
+            }
+            "fanout.max_milliseconds_per_pin" => {
+                settings.fanout_max_milliseconds_per_pin = parse(key, value)?;
+            }
+            "fanout.ripup_allowed" => settings.fanout_ripup_allowed = parse(key, value)?,
+            "fanout.pin_sorting_order" => settings.fanout_pin_sorting_order = value.to_string(),
+            "fanout.max_items" => settings.fanout_max_items = parse(key, value)?,
+            "fanout.fallback_to_board_vias" => {
+                settings.fanout_fallback_to_board_vias = parse(key, value)?;
+            }
+            "fanout.retry_without_escape_window" => {
+                settings.fanout_retry_without_escape_window = parse(key, value)?;
+            }
+            "fanout.strategy" => settings.fanout_strategy = value.to_string(),
+            "fanout.two_layer_bga" => settings.fanout_two_layer_bga = value.to_string(),
+            "fanout.bga_escape_enabled" => settings.fanout_bga_escape_enabled = parse(key, value)?,
+            "plane_nets" => {
+                settings.plane_nets = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_string)
+                    .collect();
+            }
+            "plane_as_obstacle" => settings.plane_as_obstacle = Some(parse(key, value)?),
+            "exact_copper" => settings.exact_copper = Some(parse(key, value)?),
+            "trace_pull_tight_accuracy" => settings.trace_pull_tight_accuracy = parse(key, value)?,
+            "time_limit_mode" => {
+                let factor = match settings.time_limit_mode {
+                    Some(TimeLimitMode::Count(factor)) => factor,
+                    _ => 10,
+                };
+                settings.time_limit_mode = Some(match value.to_ascii_lowercase().as_str() {
+                    "wall" => TimeLimitMode::Wall,
+                    "count" => TimeLimitMode::Count(factor),
+                    "disabled" => TimeLimitMode::Disabled,
+                    _ => return Err(format!("{key}: expected wall, count or disabled")),
+                });
+            }
+            "time_limit_factor" => {
+                settings.time_limit_mode = Some(TimeLimitMode::Count(parse(key, value)?));
+            }
+            "autorouter.nets" => select_nets(board, key, value, true)?,
+            "autorouter.skip_nets" => select_nets(board, key, value, false)?,
+            "layers.routable" => {
+                for (layer, flag) in layer_values::<bool>(settings, key, value)? {
+                    settings.set_layer_active(layer, flag);
+                }
+            }
+            "layers.preferred_direction_horizontal" => {
+                for (layer, flag) in layer_values::<bool>(settings, key, value)? {
+                    settings.set_preferred_direction_is_horizontal(layer, flag);
+                }
+            }
+            "optimizer.optimization_improvement_threshold" | "optimizer.improvement_threshold" => {
                 settings.optimizer.improvement_threshold = Some(parse(key, value)?);
             }
             "fanout.enabled" => settings.fanout_enabled = parse(key, value)?,
@@ -404,6 +599,56 @@ pub fn apply_settings(
     }
 
     Ok(())
+}
+
+fn select_nets(board: &mut BasicBoard, key: &str, list: &str, only: bool) -> Result<(), String> {
+    let names: Vec<&str> = list
+        .split(',')
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .collect();
+
+    if let Some(missing) = names
+        .iter()
+        .find(|name| board.rules.nets.get_by_name(name).is_empty())
+    {
+        return Err(format!("{key}: no net named {missing}"));
+    }
+
+    for number in 1..=board.rules.nets.max_net_number() {
+        let Some(net) = board.rules.nets.get_mut(number) else {
+            continue;
+        };
+        let listed = names.contains(&net.name.as_str());
+
+        if listed != only {
+            net.set_ignored_by_autorouter(true);
+        }
+    }
+
+    Ok(())
+}
+
+fn layer_values<T: std::str::FromStr>(
+    settings: &RouterSettings,
+    key: &str,
+    value: &str,
+) -> Result<Vec<(usize, T)>, String> {
+    let values: Vec<&str> = value.split(',').map(str::trim).collect();
+
+    if values.len() != settings.layer_count() {
+        return Err(format!(
+            "{key}: expected {} values, one per layer, got {}",
+            settings.layer_count(),
+            values.len()
+        ));
+    }
+
+    values
+        .into_iter()
+        .enumerate()
+        .map(|(layer, v)| parse(key, v).map(|v| (layer, v)))
+        .collect()
 }
 
 fn parse<T: std::str::FromStr>(key: &str, value: &str) -> Result<T, String> {

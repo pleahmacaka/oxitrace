@@ -16,10 +16,12 @@ use oxitrace_analytics::{AnalyticsSink, JsonlSink, NullSink, default_data_dir};
 use oxitrace_board::drc::all_clearance_violations;
 use oxitrace_daemon::{Client, Endpoint, serve_with_analytics};
 use oxitrace_geometry::Point;
+use oxitrace_io::kicad::KiCadProject;
 use oxitrace_protocol::{
     JobId, JobInfo, JobState, Request, Response, RouteOptions, SessionId, ViolationSummary,
 };
 use oxitrace_router::diffpair::{DiffPair, PairResult, parse_pairs_file, route_with_pairs};
+use oxitrace_router::drc_report::kicad_drc_report;
 use oxitrace_router::impedance::{self, Stackup, geometry};
 use oxitrace_router::net_incompletes::{incomplete_count, maximum_connections};
 use oxitrace_router::pipeline::{JobControl, RoutePhase, RoutingSummary, StopReason};
@@ -27,7 +29,6 @@ use oxitrace_router::tune::{parse_layer_heights, parse_tune_file, tune};
 use oxitrace_scheduler::{
     LoadedBoard, SchedulerConfig, SessionWriter, unrouted_connections, zone_island_summaries,
 };
-use oxitrace_viewer::Target;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -46,7 +47,11 @@ struct Cli {
     #[arg(long = "input", value_name = "DSN|JSON", required = true)]
     input: Option<PathBuf>,
 
-    #[arg(long = "output", value_name = "SES|JSON", required = true)]
+    #[arg(
+        long = "output",
+        value_name = "SES|JSON",
+        required_unless_present = "drc"
+    )]
     output: Option<PathBuf>,
 
     #[command(flatten)]
@@ -81,6 +86,25 @@ struct Cli {
 
     #[arg(long = "trace-events", value_name = "JSONL")]
     trace_events: Option<PathBuf>,
+
+    #[arg(long, value_name = "RULES")]
+    rules: Option<PathBuf>,
+
+    #[arg(long = "also-output", value_name = "SES|DSN|SCR|RULES|JSON")]
+    also_output: Vec<PathBuf>,
+
+    #[arg(long = "kicad-rules", value_name = "KICAD_PRO|KICAD_DRU")]
+    kicad_rules: Vec<PathBuf>,
+
+    #[arg(long, value_name = "JSON", num_args = 0..=1)]
+    drc: Option<Option<PathBuf>>,
+
+    #[arg(
+        long = "progress-format",
+        value_name = "none|ndjson",
+        default_value = "none"
+    )]
+    progress_format: String,
 }
 
 #[derive(Args, Clone)]
@@ -358,6 +382,70 @@ const CLAP_ROUTER_FLAGS: [&str; 7] = [
     "result_json",
 ];
 
+const IGNORED_VALUE_FLAGS: [&str; 7] = ["-host", "-l", "-dct", "-ll", "-us", "-hr", "-di"];
+
+const IGNORED_FLAGS: [&str; 4] = ["-dl", "-im", "-da", "-help"];
+
+const IGNORED_SETTING_PREFIXES: [&str; 8] = [
+    "--gui.",
+    "--logging.",
+    "--debug.",
+    "--api_server.",
+    "--usage_and_diagnostic_data.",
+    "--feature_flags.",
+    "--user_data_path",
+    "--profile.",
+];
+
+fn flag_value(args: &mut std::iter::Peekable<impl Iterator<Item = String>>) -> Option<String> {
+    args.next_if(|next| !next.starts_with('-'))
+}
+
+fn design_inputs(value: &str) -> Vec<String> {
+    let parts: Vec<&str> = value
+        .split('+')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    let has_dsn = parts.iter().any(|p| extension_is(p, "dsn"));
+    let mut result = Vec::new();
+
+    for part in parts {
+        let flag = if extension_is(part, "ses") {
+            "--initial-session"
+        } else if extension_is(part, "rules") {
+            "--rules"
+        } else if has_dsn
+            && ["kicad_dru", "kicad_pro", "kicad_pcb"]
+                .iter()
+                .any(|e| extension_is(part, e))
+        {
+            "--kicad-rules"
+        } else {
+            "--input"
+        };
+
+        result.extend([flag.to_string(), part.to_string()]);
+    }
+
+    result
+}
+
+fn extension_is(path: &str, extension: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+}
+
+fn percent(value: Option<String>) -> Option<String> {
+    let value = value?;
+
+    Some(match value.parse::<f32>() {
+        Ok(v) if v > 0.0 && v < 1.0 => (v * 100.0).to_string(),
+        _ => value,
+    })
+}
+
 fn freerouting_flags(args: impl Iterator<Item = String>) -> Vec<String> {
     let mut args = args.peekable();
     let mut result = Vec::new();
@@ -371,14 +459,91 @@ fn freerouting_flags(args: impl Iterator<Item = String>) -> Vec<String> {
         };
 
         match a.as_str() {
-            "-de" => result.push("--input".to_string()),
-            "-do" => result.push("--output".to_string()),
+            "-de" => {
+                if let Some(value) = flag_value(&mut args) {
+                    result.extend(design_inputs(&value));
+                }
+            }
+            "-do" => {
+                if let Some(value) = flag_value(&mut args) {
+                    for (i, part) in value
+                        .split('+')
+                        .map(str::trim)
+                        .filter(|p| !p.is_empty())
+                        .enumerate()
+                    {
+                        let flag = if i == 0 { "--output" } else { "--also-output" };
+                        result.extend([flag.to_string(), part.to_string()]);
+                    }
+                }
+            }
+            "-dr" => {
+                if let Some(value) = flag_value(&mut args) {
+                    result.extend(["--rules".to_string(), value]);
+                }
+            }
+            "-drc" => {
+                result.push("--drc".to_string());
+                result.extend(flag_value(&mut args));
+            }
             "-mp" => result.push("--router.max_passes".to_string()),
             "-mt" => result.push("--router.optimizer.max_threads".to_string()),
+            "-spl" => result.extend(setting(
+                "autorouter.stagnation_pass_limit",
+                flag_value(&mut args),
+            )),
+            "-oit" => result.extend(setting(
+                "optimizer.optimization_improvement_threshold",
+                percent(flag_value(&mut args)),
+            )),
+            "-is" => {
+                let strategy = flag_value(&mut args).map(|v| {
+                    if v.trim().to_ascii_lowercase().starts_with("prio") {
+                        "prioritized".to_string()
+                    } else {
+                        "sequential".to_string()
+                    }
+                });
+                result.extend(setting("optimizer.item_selection_strategy", strategy));
+            }
             "-inc" => result.extend(setting("autorouter.ignore_net_classes", args.next())),
             "--multi-start" => result.extend(setting("multi_start", args.next())),
+            "--parity" | "--no-enhancements" => result.push("--deterministic".to_string()),
+            "--no-time-limits" => {
+                result.extend(setting("time_limit_mode", Some("disabled".to_string())))
+            }
+            "-v" => {}
+            "--nets" => result.extend(setting("autorouter.nets", args.next())),
+            "--skip-nets" => result.extend(setting("autorouter.skip_nets", args.next())),
             "--no-neckdown-classes" => {
                 result.extend(setting("no_neckdown_classes", args.next()));
+            }
+            _ if IGNORED_VALUE_FLAGS.contains(&a.as_str()) => {
+                flag_value(&mut args);
+            }
+            _ if IGNORED_FLAGS.contains(&a.as_str()) => {}
+            _ if IGNORED_SETTING_PREFIXES.iter().any(|p| a.starts_with(p)) => {}
+            _ if a.starts_with("--cli.progress_format=") => {
+                result.push(a.replacen("--cli.progress_format=", "--progress-format=", 1));
+            }
+            _ if a.starts_with("--time-limit-mode=") => {
+                result.extend(setting(
+                    "time_limit_mode",
+                    a.split_once('=').map(|(_, v)| v.to_string()),
+                ));
+            }
+            _ if a.starts_with("--time-limit-factor=") => {
+                result.extend(setting(
+                    "time_limit_factor",
+                    a.split_once('=').map(|(_, v)| v.to_string()),
+                ));
+            }
+            _ if a.starts_with("--optimizer-mode=") => {
+                let threads = match a.split_once('=').map(|(_, v)| v) {
+                    Some("java-compat") => "1",
+                    _ => "0",
+                };
+                result.extend(setting("optimizer.max_threads", Some(threads.to_string())));
             }
             _ if a.starts_with("--multi-start=") => {
                 result.extend(setting(
@@ -408,21 +573,51 @@ fn freerouting_flags(args: impl Iterator<Item = String>) -> Vec<String> {
     result
 }
 
-fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
+fn load_input(cli: &Cli, input: &Path) -> Result<LoadedBoard, String> {
     let bytes = std::fs::read(input).map_err(|e| format!("{}: {e}", input.display()))?;
-    let rules = std::fs::read(input.with_extension("rules")).ok();
-    let mut loaded = LoadedBoard::load_with_rules(
-        &bytes,
-        &file_name(input),
-        rules.as_deref(),
-        &cli.route.options(),
-    )?;
+    let rules = match &cli.rules {
+        Some(path) => Some(std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?),
+        None => std::fs::read(input.with_extension("rules")).ok(),
+    };
+    let mut options = cli.route.options();
+    options.settings = kicad_rule_settings(&cli.kicad_rules)?
+        .into_iter()
+        .chain(options.settings)
+        .collect();
+    let mut loaded =
+        LoadedBoard::load_with_rules(&bytes, &file_name(input), rules.as_deref(), &options)?;
     if let Some(path) = &cli.initial_session {
         let session = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         loaded
             .import_session(&session)
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
+
+    Ok(loaded)
+}
+
+fn drc_once(cli: &Cli, input: &Path) -> Result<(), String> {
+    let loaded = load_input(cli, input)?;
+    let report = kicad_drc_report(
+        &loaded.board,
+        &file_name(input),
+        "mm",
+        &format!("oxitrace {}", env!("CARGO_PKG_VERSION")),
+    );
+    let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+
+    match cli.drc.as_ref().and_then(Option::as_ref) {
+        Some(path) => std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display())),
+        None => {
+            println!("{text}");
+
+            Ok(())
+        }
+    }
+}
+
+fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
+    let mut loaded = load_input(cli, input)?;
 
     let (events, received) = mpsc::channel();
 
@@ -440,6 +635,15 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
         writer: loaded.session_writer(&file_name(output)),
         output: output.to_path_buf(),
         best: Mutex::new(i32::MAX),
+        ndjson: match cli.progress_format.as_str() {
+            "none" => false,
+            "ndjson" => true,
+            other => {
+                return Err(format!(
+                    "--progress-format: expected none or ndjson, got {other}"
+                ));
+            }
+        },
     });
     let pairs = match &cli.pairs {
         Some(path) => read_pairs(&loaded.board, path)?,
@@ -480,6 +684,13 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
 
     let result = progress.writer.write(&loaded.board)?;
     std::fs::write(output, result).map_err(|e| format!("{}: {e}", output.display()))?;
+
+    for extra in &cli.also_output {
+        let bytes = loaded
+            .session_writer(&file_name(extra))
+            .write(&loaded.board)?;
+        std::fs::write(extra, bytes).map_err(|e| format!("{}: {e}", extra.display()))?;
+    }
     copy_project_files(input, output)?;
 
     if let Some(path) = &cli.result_json {
@@ -644,6 +855,55 @@ fn copy_project_files(input: &Path, output: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn kicad_rule_settings(paths: &[PathBuf]) -> Result<Vec<String>, String> {
+    let Some(first) = paths.first() else {
+        return Ok(Vec::new());
+    };
+    let mut project = KiCadProject::from_board_setup(&file_name(first), None);
+    let mut ordered: Vec<&PathBuf> = paths.iter().collect();
+    ordered.sort_by_key(|p| {
+        !p.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("kicad_pro"))
+    });
+
+    for path in ordered {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let is = |extension: &str| {
+            path.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+        };
+
+        if is("kicad_pro") {
+            let parsed = KiCadProject::parse(&text, &file_name(path))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            project = parsed;
+        } else if is("kicad_dru") {
+            project
+                .add_custom_rules(&text)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        } else {
+            eprintln!(
+                "oxt: {}: only .kicad_pro and .kicad_dru rules are read with a DSN",
+                path.display()
+            );
+        }
+    }
+
+    let mut settings = vec![
+        format!(
+            "copper_to_edge_clearance_um={}",
+            project.copper_edge_clearance_um()
+        ),
+        format!("hole_clearance_um={}", project.hole_clearance_um()),
+    ];
+
+    if let Some(width) = project.narrowest_trace_width_um() {
+        settings.push(format!("min_trace_width_um={width}"));
+    }
+
+    Ok(settings)
+}
+
 fn file_name(path: &Path) -> String {
     path.file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
@@ -741,14 +1001,51 @@ fn edit(
     println!("{session}");
 
     let save_path = out.map_or_else(|| dsn.with_extension("ses"), Path::to_path_buf);
+    show_session(client, session, save_path)
+}
+
+#[cfg(feature = "viewer")]
+fn show_job(client: &ClientArgs, job: JobId) -> Result<(), String> {
     oxitrace_viewer::run(
         client.endpoint.clone(),
-        Target::Session(session),
-        Some(save_path),
+        oxitrace_viewer::Target::Job(job),
+        None,
     );
 
     Ok(())
 }
+
+#[cfg(feature = "viewer")]
+fn show_session(
+    client: &ClientArgs,
+    session: SessionId,
+    save_path: impl Into<Option<PathBuf>>,
+) -> Result<(), String> {
+    oxitrace_viewer::run(
+        client.endpoint.clone(),
+        oxitrace_viewer::Target::Session(session),
+        save_path.into(),
+    );
+
+    Ok(())
+}
+
+#[cfg(not(feature = "viewer"))]
+fn show_job(_client: &ClientArgs, _job: JobId) -> Result<(), String> {
+    Err(NO_VIEWER.to_string())
+}
+
+#[cfg(not(feature = "viewer"))]
+fn show_session(
+    _client: &ClientArgs,
+    _session: SessionId,
+    _save_path: impl Into<Option<PathBuf>>,
+) -> Result<(), String> {
+    Err(NO_VIEWER.to_string())
+}
+
+#[cfg(not(feature = "viewer"))]
+const NO_VIEWER: &str = "this oxt build has no viewer";
 
 fn submit(
     dsn: &Path,
@@ -769,7 +1066,7 @@ fn submit(
     println!("{job}");
 
     if view {
-        oxitrace_viewer::run(client.endpoint.clone(), Target::Job(job), None);
+        show_job(client, job)?;
     }
 
     let Some(out) = out else {
@@ -929,16 +1226,11 @@ fn run_command(command: &Command) -> Result<(), String> {
             job,
             session,
             client,
-        } => {
-            let target = match (job, session) {
-                (_, Some(session)) => Target::Session(*session),
-                (Some(job), None) => Target::Job(*job),
-                (None, None) => Target::Job(latest_job(client)?),
-            };
-            oxitrace_viewer::run(client.endpoint.clone(), target, None);
-
-            Ok(())
-        }
+        } => match (job, session) {
+            (_, Some(session)) => show_session(client, *session, None),
+            (Some(job), None) => show_job(client, *job),
+            (None, None) => show_job(client, latest_job(client)?),
+        },
         Command::Edit {
             dsn,
             out,
@@ -1010,6 +1302,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse_from(freerouting_flags(std::env::args()));
     let outcome = match (&cli.command, &cli.input, &cli.output) {
         (Some(command), _, _) => run_command(command),
+        (None, Some(input), _) if cli.drc.is_some() => drc_once(&cli, input),
         (None, Some(input), Some(output)) => route_once(&cli, input, output),
         _ => Err("--input and --output are required".to_string()),
     };
@@ -1030,6 +1323,7 @@ struct Progress {
     writer: SessionWriter,
     output: PathBuf,
     best: Mutex<i32>,
+    ndjson: bool,
 }
 
 impl JobControl for Progress {
@@ -1046,6 +1340,23 @@ impl JobControl for Progress {
         let unrouted = incomplete_count(board);
         let seconds = self.started.elapsed().as_secs_f64();
         eprintln!("{seconds:9.2}s {phase} pass {pass}: {unrouted} unrouted");
+
+        if self.ndjson {
+            let stage = if phase == "autoroute" {
+                "routing"
+            } else {
+                "optimization"
+            };
+            let line = serde_json::json!({
+                "event": "board_updated",
+                "stage": stage,
+                "pass": pass,
+                "unrouted": unrouted,
+                "elapsed_seconds": (seconds * 1000.0).round() / 1000.0,
+                "message": "Board updated",
+            });
+            println!("{line}");
+        }
 
         let mut best = self.best.lock().unwrap_or_else(PoisonError::into_inner);
 

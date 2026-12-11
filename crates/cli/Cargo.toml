@@ -18,14 +18,19 @@ oxitrace-api = { version = "0.1.0", path = "../api" }
 oxitrace-board = { version = "0.1.0", path = "../board" }
 oxitrace-daemon = { version = "0.1.0", path = "../daemon" }
 oxitrace-geometry = { version = "0.1.0", path = "../geometry" }
+oxitrace-io = { version = "0.1.0", path = "../io" }
 oxitrace-mcp = { version = "0.1.0", path = "../mcp" }
 oxitrace-protocol = { version = "0.1.0", path = "../protocol" }
 oxitrace-router = { version = "0.1.0", path = "../router" }
 oxitrace-scheduler = { version = "0.1.0", path = "../scheduler" }
-oxitrace-viewer = { version = "0.1.0", path = "../viewer" }
+oxitrace-viewer = { version = "0.1.0", path = "../viewer", optional = true }
 serde_json = "1.0.154"
 
 [dev-dependencies]
 base64 = "0.23.1"
 rmcp = { version = "3.12.1", features = ["client", "transport-child-process"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "process"] }
+
+[features]
+default = ["viewer"]
+viewer = ["dep:oxitrace-viewer"]
