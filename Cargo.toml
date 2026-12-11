@@ -5,7 +5,7 @@ members = ["crates/*", "xtask"]
 [workspace.package]
 edition = "2024"
 license = "GPL-3.0-only"
-publish = false
+repository = "https://github.com/pleahmacaka/oxitrace"
 
 [profile.dev]
 overflow-checks = false

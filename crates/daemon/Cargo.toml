@@ -3,7 +3,8 @@ name = "oxitrace-daemon"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
+repository.workspace = true
+description = "Job daemon of the oxitrace autorouter"
 
 [dependencies]
 interprocess = "2.4.11"

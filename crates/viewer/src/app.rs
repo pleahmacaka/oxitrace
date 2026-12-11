@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use gpui::{
     App, Bounds, Context, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render, ScrollWheelEvent,
-    SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions, canvas, div, point,
-    prelude::*, px, rgb, rgba, size,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Render, ScrollEvent, SharedString,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, canvas, div, point, prelude::*, px, rgb,
+    rgba, size,
 };
 use oxitrace_protocol::transport::Endpoint;
 use oxitrace_protocol::{Geometry, ItemView};
@@ -88,7 +88,7 @@ pub fn run(endpoint: Endpoint, target: Target, save_path: Option<PathBuf>) {
             ..Default::default()
         };
 
-        if let Err(e) = cx.open_window(options, |window, cx| {
+        let window = cx.open_window(options, move |window, cx| {
             let attachment = Attachment::start(endpoint.clone(), target);
             let editor = match target {
                 Target::Session(session) => Some(Editor::start(
@@ -101,10 +101,14 @@ pub fn run(endpoint: Endpoint, target: Target, save_path: Option<PathBuf>) {
             };
 
             cx.new(|cx| Viewer::new(attachment, editor, window, cx))
-        }) {
-            eprintln!("oxt view: {e}");
-            cx.quit();
-        }
+        });
+        cx.spawn(async move |cx| {
+            if let Err(e) = window.await {
+                eprintln!("oxt view: {e}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
 
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);
@@ -601,7 +605,7 @@ fn polygon(
     points: &[[i32; 2]],
     close: bool,
     stroke: Option<Pixels>,
-) -> Option<gpui::Path<Pixels>> {
+) -> Option<gpui::Path> {
     if points.len() < 2 {
         return None;
     }
@@ -984,7 +988,7 @@ impl Render for Viewer {
             .h_full()
             .overflow_hidden()
             .child(board_area)
-            .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                 let delta = f32::from(e.delta.pixel_delta(px(20.)).y);
                 this.zoom_at(e.position, (1.0 + delta * 0.004).clamp(0.5, 2.0), cx);
             }))
