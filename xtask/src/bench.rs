@@ -46,7 +46,7 @@ impl Side {
         let num = |v: i64| if known { v.to_string() } else { "-".into() };
 
         format!(
-            "{:.1}\t{:.0}\t{}\t{}\t{}\t{}",
+            "{:.3}\t{:.0}\t{}\t{}\t{}\t{}",
             self.seconds,
             self.peak_mb,
             num(m.unrouted),
@@ -89,17 +89,48 @@ fn input_open(dsn: &Path) -> Result<i64> {
     Ok(i64::from(incomplete_count(&board)))
 }
 
-fn reach_seconds(log: &Path, open: i64) -> Option<f64> {
-    fs::read_to_string(log).ok()?.lines().find_map(|line| {
+fn log_seconds(line: &str) -> Option<f64> {
+    line.split_whitespace()
+        .next()?
+        .strip_suffix('s')?
+        .parse()
+        .ok()
+}
+
+fn done_seconds(log: &Path) -> Option<f64> {
+    fs::read_to_string(log)
+        .ok()?
+        .lines()
+        .filter(|line| line.contains("done:"))
+        .find_map(log_seconds)
+}
+
+fn fixed_seconds(oxt: &Path, dsn: &Path, ses: &Path, log: &Path) -> Result<f64> {
+    let mut command = Command::new(oxt);
+    command
+        .arg("-de")
+        .arg(dsn)
+        .arg("-do")
+        .arg(ses)
+        .arg("--router.enabled=false");
+    let (wall, _) = run(command, ses, log)?;
+
+    Ok((wall - done_seconds(log).unwrap_or(0.0)).max(0.0))
+}
+
+fn reach_seconds(log: &Path, open: i64, fixed: f64) -> Option<f64> {
+    let text = fs::read_to_string(log).ok()?;
+    let reached = text.lines().find_map(|line| {
         let words: Vec<&str> = line.split_whitespace().collect();
-        let [first, .., count, "unrouted"] = words.as_slice() else {
+        let [.., count, "unrouted"] = words.as_slice() else {
             return None;
         };
-        let seconds: f64 = first.strip_suffix('s')?.parse().ok()?;
         let count: i64 = count.parse().ok()?;
 
-        (count <= open).then_some(seconds)
-    })
+        (count <= open).then(|| log_seconds(line)).flatten()
+    })?;
+
+    Some(reached + fixed)
 }
 
 const USAGE: &str = "usage: bench [--fastroute PATH] [--topola PATH] [--tscircuit PATH] [FILTER]";
@@ -204,6 +235,7 @@ pub fn bench(args: &[String]) -> Result<()> {
         let path = |suffix: &str| -> PathBuf { out.join(format!("{name}.{suffix}")) };
         fs::create_dir_all(&out)?;
         let input_open = input_open(&dsn).ok();
+        let fixed = fixed_seconds(&oxt, &dsn, &path("load.ses"), &path("load.log"))?;
 
         let mut ours = Command::new(&oxt);
         ours.arg("-de")
@@ -228,7 +260,7 @@ pub fn bench(args: &[String]) -> Result<()> {
                     return Some(0.0);
                 }
 
-                reach_seconds(&path("oxt.log"), m.unrouted).or_else(|| {
+                reach_seconds(&path("oxt.log"), m.unrouted, fixed).or_else(|| {
                     our_side
                         .metrics
                         .filter(|o| o.unrouted <= m.unrouted)
@@ -237,7 +269,7 @@ pub fn bench(args: &[String]) -> Result<()> {
             });
 
             cells.push(theirs.cells());
-            cells.push(reach.map_or("-".into(), |s| format!("{s:.1}")));
+            cells.push(reach.map_or("-".into(), |s| format!("{s:.3}")));
         }
 
         let line = cells.join("\t");

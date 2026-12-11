@@ -239,6 +239,10 @@ fn same_metrics(a: &Metrics, b: &Metrics) -> bool {
         && (a.length_mm - b.length_mm).abs() <= 0.01 * b.length_mm.max(1.0)
 }
 
+const FINE_POLL_WINDOW: Duration = Duration::from_secs(2);
+const FINE_POLL: Duration = Duration::from_millis(5);
+const COARSE_POLL: Duration = Duration::from_millis(100);
+
 pub(crate) fn run_sampled(command: &mut Command) -> Result<(f64, f64, Option<ExitStatus>)> {
     let started = Instant::now();
     let mut child = command.spawn()?;
@@ -266,7 +270,11 @@ pub(crate) fn run_sampled(command: &mut Command) -> Result<(f64, f64, Option<Exi
             break None;
         }
 
-        thread::sleep(Duration::from_millis(100));
+        thread::sleep(if started.elapsed() < FINE_POLL_WINDOW {
+            FINE_POLL
+        } else {
+            COARSE_POLL
+        });
     };
 
     Ok((started.elapsed().as_secs_f64(), peak as f64 / 1e6, status))
