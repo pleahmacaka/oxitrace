@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::Result;
 
@@ -26,7 +26,10 @@ pub fn package_kicad(root: &Path) -> Result<()> {
         return Err(format!("cargo build failed ({status})").into());
     }
 
-    let release = root.join("target/release");
+    let release = match std::env::var("CARGO_BUILD_TARGET") {
+        Ok(triple) => root.join("target").join(triple).join("release"),
+        Err(_) => root.join("target/release"),
+    };
     let out = root.join("target/kicad-plugin/oxitrace");
 
     if out.exists() {
@@ -55,5 +58,47 @@ pub fn package_kicad(root: &Path) -> Result<()> {
     )?;
     println!("{}", out.display());
 
+    let pcm = root.join("target/kicad-plugin/pcm");
+
+    if pcm.exists() {
+        fs::remove_dir_all(&pcm)?;
+    }
+
+    fs::create_dir_all(pcm.join("plugins"))?;
+
+    for entry in fs::read_dir(&out)? {
+        let entry = entry?;
+        fs::copy(entry.path(), pcm.join("plugins").join(entry.file_name()))?;
+    }
+
+    fs::write(
+        pcm.join("metadata.json"),
+        serde_json::to_vec_pretty(&pcm_metadata(&manifest))?,
+    )?;
+    println!("{}", pcm.display());
+
     Ok(())
+}
+
+fn pcm_metadata(manifest: &Value) -> Value {
+    let version =
+        std::env::var("OXITRACE_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string());
+
+    json!({
+        "$schema": "https://go.kicad.org/pcm/schemas/v1",
+        "name": "oxitrace autorouter",
+        "description": manifest["description"],
+        "description_full": "Autoroutes the open board with oxitrace, a fast Freerouting-compatible autorouter, and commits the tracks and vias back to KiCad.",
+        "identifier": manifest["identifier"],
+        "type": "plugin",
+        "author": { "name": "oxitrace" },
+        "license": "GPL-3.0",
+        "resources": {},
+        "versions": [{
+            "version": version,
+            "status": "stable",
+            "kicad_version": "9.0",
+            "platforms": [std::env::consts::OS],
+        }],
+    })
 }
