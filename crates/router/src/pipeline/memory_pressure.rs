@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 use sysinfo::System;
 
 const FLOOR_BYTES: u64 = 4 << 30;
-const RACER_BYTES: u64 = 2 << 30;
 const RECHECK: Duration = Duration::from_millis(100);
 
 struct Probe {
@@ -34,23 +33,9 @@ pub fn memory_low() -> bool {
     let low = probe.system.as_mut().is_some_and(|system| {
         system.refresh_memory();
 
-        system.available_memory() < FLOOR_BYTES.max(system.total_memory() / 3)
+        system.available_memory() < FLOOR_BYTES.max(system.total_memory() / 5)
     });
     probe.checked = Some((now, low));
 
     low
-}
-
-pub fn racer_capacity() -> Option<usize> {
-    let mut probe = PROBE.lock().unwrap_or_else(PoisonError::into_inner);
-
-    if probe.system.is_none() {
-        probe.system = System::new().ok();
-    }
-
-    probe.system.as_mut().map(|system| {
-        system.refresh_memory();
-
-        usize::try_from(system.available_memory() / RACER_BYTES).unwrap_or(usize::MAX)
-    })
 }

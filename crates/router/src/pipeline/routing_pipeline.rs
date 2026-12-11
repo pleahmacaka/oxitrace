@@ -21,7 +21,7 @@ use super::batch_optimizer::{BatchOptimizer, OptimizerSummary};
 use super::dangling_copper::remove_dangling_copper;
 use super::design_blocks::blocked_airline_count;
 use super::exit_stubs;
-use super::memory_pressure::{memory_low, racer_capacity};
+use super::memory_pressure::memory_low;
 use crate::net_incompletes::{all_airlines, incomplete_count};
 use crate::settings::{RouterSettings, TimeLimitMode};
 
@@ -134,6 +134,12 @@ fn is_retryable(reason: Option<StopReason>) -> bool {
         reason,
         Some(StopReason::Stagnation | StopReason::NoImprovement | StopReason::Completed)
     )
+}
+
+fn routable_open(board: &BasicBoard) -> i32 {
+    let (outcome, _) = Outcome::of("race", board);
+
+    outcome.unrouted - outcome.design_blocked
 }
 
 fn residual(settings: &RouterSettings, open: i32) -> bool {
@@ -590,7 +596,7 @@ pub fn route_board_with(
             };
             let retry = !(improved && cut)
                 && residual_rounds < RESIDUAL_ROUNDS
-                && residual(settings, incomplete_count(board));
+                && residual(settings, routable_open(board));
 
             if !(retry || improved && cut && rounds < MAX_RACE_ROUNDS) || job.is_timed_out() {
                 break;
@@ -888,10 +894,6 @@ fn race_variants(
         variants.push((variant, false, format!("shuffle-{seed}")));
     }
 
-    if let Some(capacity) = racer_capacity() {
-        variants.truncate(capacity.max(2));
-    }
-
     let single = variants.len() - 1;
     let parallel = threads.saturating_sub(single).max(2);
     variants[1].0.autoroute_max_threads = parallel;
@@ -959,8 +961,7 @@ fn race(
 
                     let (outcome, _) = Outcome::of("race", &copy);
 
-                    if outcome.unrouted == 0 && outcome.new_or_changed == 0 && winner.set(i).is_ok()
-                    {
+                    if outcome.is_complete_and_clean() && winner.set(i).is_ok() {
                         stop.store(true, AtomicOrdering::Relaxed);
                     }
 

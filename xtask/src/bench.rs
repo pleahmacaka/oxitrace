@@ -181,10 +181,6 @@ pub fn bench(args: &[String]) -> Result<()> {
         tools.push((tool, path));
     }
 
-    if tools.is_empty() {
-        return Err(USAGE.into());
-    }
-
     let root = workspace_root()?;
     let oxt = build_oxt(&root)?;
     let fixtures = root.join("vendor/freerouting/scripts/benchmark/fixtures");
