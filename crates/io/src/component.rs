@@ -1,14 +1,20 @@
 // ported from: io/specctra/parser/Component.java
 
+use oxitrace_board::items::ItemKind;
+use oxitrace_board::library::Package as BoardPackage;
+use oxitrace_board::structure::Component as BoardComponent;
+
 use crate::DsnError;
 use crate::component_placement::{
     ClearanceInfos, ComponentLocation, ComponentPlacement, ItemClearanceInfo,
 };
 use crate::dsn_file::read_string_scope;
+use crate::java_double;
 use crate::keyword::Keyword;
 use crate::lexer::{LexState, Lexer, Token};
 use crate::read_scope_parameter::ReadScopeParameter;
 use crate::scope_keyword::skip_scope;
+use crate::write_scope_parameter::WriteScopeParameter;
 
 pub fn read_scope(p: &mut ReadScopeParameter) -> Result<bool, DsnError> {
     let Some(placement) = read_component_scope(&mut p.lexer)? else {
@@ -192,4 +198,126 @@ fn read_lock_type(lexer: &mut Lexer) -> Result<bool, DsnError> {
     }
 
     Ok(result)
+}
+
+pub(crate) fn write_scope(p: &mut WriteScopeParameter, component: &BoardComponent) {
+    let board = p.board;
+
+    p.file.start_scope();
+    p.file.write("place ");
+    p.file.new_line();
+    p.write_identifier(&component.name);
+
+    if let Some(location) = component.exact_location() {
+        for value in p.coordinate_transform.board_to_dsn_point(location) {
+            p.file.write(" ");
+            p.file.write(&java_double::to_string(value));
+        }
+
+        p.file.write(if component.placed_on_front() {
+            " front "
+        } else {
+            " back "
+        });
+        p.file
+            .write(&java_double::to_string(component.rotation_in_degree()));
+    }
+
+    if component.position_fixed {
+        p.file.new_line();
+        p.file.write(" (lock_type position)");
+    }
+
+    let package = component
+        .package()
+        .zip(board.library.packages.as_ref())
+        .map(|(id, packages)| packages.get(id));
+
+    if let Some(package) = package {
+        for pin_index in 0..package.pin_count() {
+            write_pin_info(p, component, package, pin_index);
+        }
+
+        write_keepout_infos(p, component, package);
+    }
+
+    p.file.end_scope();
+}
+
+fn write_pin_info(
+    p: &mut WriteScopeParameter,
+    component: &BoardComponent,
+    package: &BoardPackage,
+    pin_index: usize,
+) {
+    if !component.is_placed() {
+        return;
+    }
+
+    let Some(package_pin) = package.pin(pin_index) else {
+        return;
+    };
+    let board = p.board;
+    let component_pin = board.items().find(|i| {
+        i.component_id == component.id
+            && matches!(&i.kind, ItemKind::Pin(pin) if pin.pin_index == pin_index)
+    });
+    let Some(component_pin) = component_pin else {
+        return;
+    };
+    let Some(class_name) = board
+        .rules
+        .clearance_matrix
+        .name(component_pin.clearance_class)
+    else {
+        return;
+    };
+
+    p.file.new_line();
+    p.file.write("(pin ");
+    p.write_identifier(&package_pin.name);
+    p.file.write(" (clearance_class ");
+    p.write_identifier(class_name);
+    p.file.write("))");
+}
+
+fn write_keepout_infos(
+    p: &mut WriteScopeParameter,
+    component: &BoardComponent,
+    package: &BoardPackage,
+) {
+    if !component.is_placed() {
+        return;
+    }
+
+    let board = p.board;
+    let keepout_groups = [
+        (&package.keepouts, "(keepout "),
+        (&package.via_keepouts, "(via_keepout "),
+        (&package.place_keepouts, "(place_keepout "),
+    ];
+
+    for (keepouts, keepout_type) in keepout_groups {
+        for keepout in keepouts {
+            let obstacle = board.items().find(|i| {
+                i.component_id == component.id
+                    && i.obstacle_area()
+                        .is_some_and(|a| a.name.as_deref() == Some(keepout.name.as_str()))
+            });
+            let Some(obstacle) = obstacle.filter(|o| o.clearance_class != 0) else {
+                continue;
+            };
+            let Some(class_name) = board.rules.clearance_matrix.name(obstacle.clearance_class)
+            else {
+                return;
+            };
+
+            p.file.new_line();
+            p.file.write(keepout_type);
+            p.write_identifier(&keepout.name);
+            p.file.write(" (clearance_class ");
+            p.write_identifier(class_name);
+            p.file.write("))");
+        }
+    }
 }

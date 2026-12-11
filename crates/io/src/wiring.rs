@@ -3,21 +3,27 @@
 use std::sync::Arc;
 
 use oxitrace_board::facade::BasicBoard;
-use oxitrace_board::items::Item;
+use oxitrace_board::items::{ConductionArea, Item, ItemKind, Via};
 use oxitrace_board::library::Padstack;
-use oxitrace_board::rules::{BoardRules, ItemClass};
+use oxitrace_board::rules::{BoardRules, ItemClass, Net as BoardNet};
 use oxitrace_board::structure::FixedState;
+use oxitrace_board::trace::PolylineTrace;
 use oxitrace_geometry::java::round_i32;
 use oxitrace_geometry::{IntPoint, Line, Point, Polygon, Polyline, TileShape};
 
 use crate::DsnError;
 use crate::dsn_file::{read_string_scope, strip_dot_digits};
+use crate::identifier_type::IdentifierType;
+use crate::indent_file_writer::IndentFileWriter;
+use crate::java_double;
 use crate::keyword::Keyword;
 use crate::lexer::{Lexer, Token};
-use crate::net::NetId;
+use crate::net::{self, NetId};
 use crate::read_scope_parameter::ReadScopeParameter;
+use crate::rule;
 use crate::scope_keyword::skip_scope;
 use crate::shape::{PolygonPath, PolylinePath, Shape};
+use crate::write_scope_parameter::WriteScopeParameter;
 
 enum WirePath {
     Polygon(PolygonPath),
@@ -506,4 +512,164 @@ fn read_via_scope(p: &mut ReadScopeParameter) -> Result<bool, DsnError> {
     }
 
     Ok(true)
+}
+
+pub(crate) fn write_scope(p: &mut WriteScopeParameter) {
+    let board = p.board;
+
+    p.file.start_scope();
+    p.file.write("wiring");
+
+    for item in board.items() {
+        if let ItemKind::PolylineTrace(trace) = &item.kind {
+            write_wire_scope(p, item, trace);
+        }
+    }
+
+    for item in board.items() {
+        if let ItemKind::Via(via) = &item.kind {
+            write_via_scope(p, item, via);
+        }
+    }
+
+    for item in board.items() {
+        if let ItemKind::ConductionArea(area) = &item.kind
+            && board.layer_structure.layers[area.area.layer as usize].is_signal
+        {
+            write_conduction_area_scope(p, item, area);
+        }
+    }
+
+    p.file.end_scope();
+}
+
+fn first_net<'a>(board: &'a BasicBoard, item: &Item) -> Option<&'a BoardNet> {
+    board.rules.nets.get(*item.net_numbers.first()?)
+}
+
+fn write_via_scope(p: &mut WriteScopeParameter, item: &Item, via: &Via) {
+    let board = p.board;
+    let Some(padstack) = item.padstack(board) else {
+        return;
+    };
+    let via_coor = p
+        .coordinate_transform
+        .board_to_dsn_point(via.center.to_float());
+
+    p.file.start_scope();
+    p.file.write("via ");
+    p.write_identifier(&padstack.name);
+
+    for value in via_coor {
+        p.file.write(" ");
+        p.file.write(&java_double::to_string(value));
+    }
+
+    if let Some(net) = first_net(board, item) {
+        write_net(net, &mut p.file, &p.identifier);
+    }
+
+    write_item_clearance_class(p, item);
+    write_fixed_state(&mut p.file, item.fixed_state);
+    p.file.end_scope();
+}
+
+fn write_wire_scope(p: &mut WriteScopeParameter, item: &Item, trace: &PolylineTrace) {
+    let board = p.board;
+    let layer = p.dsn_layer(trace.layer);
+    let transform = p.coordinate_transform;
+    let wire_width = transform.board_to_dsn(f64::from(2 * trace.half_width));
+    let Some(net) = first_net(board, item) else {
+        return;
+    };
+
+    p.file.start_scope();
+    p.file.write("wire");
+
+    let path = if p.compat_mode {
+        Shape::PolygonPath(PolygonPath {
+            layer,
+            width: wire_width,
+            coordinate_arr: trace
+                .polyline
+                .corners()
+                .iter()
+                .flat_map(|c| transform.board_to_dsn_point(c.to_float()))
+                .collect(),
+        })
+    } else {
+        Shape::PolylinePath(PolylinePath {
+            layer: Some(layer),
+            width: wire_width,
+            coordinate_arr: trace
+                .polyline
+                .lines
+                .iter()
+                .flat_map(|l| {
+                    let [ax, ay] = transform.board_to_dsn_point(l.a.to_float());
+                    let [bx, by] = transform.board_to_dsn_point(l.b.to_float());
+
+                    [ax, ay, bx, by]
+                })
+                .collect(),
+        })
+    };
+
+    path.write_scope(&mut p.file, &p.identifier);
+    write_net(net, &mut p.file, &p.identifier);
+    write_item_clearance_class(p, item);
+    write_fixed_state(&mut p.file, item.fixed_state);
+    p.file.end_scope();
+}
+
+fn write_conduction_area_scope(p: &mut WriteScopeParameter, item: &Item, area: &ConductionArea) {
+    let board = p.board;
+
+    if item.net_count() != 1 {
+        return;
+    }
+
+    let Some(net) = first_net(board, item) else {
+        return;
+    };
+    let layer = p.dsn_layer(area.area.layer);
+
+    p.file.start_scope();
+    p.file.write("wire ");
+
+    if let Some(board_area) = area.area.area(item, board) {
+        p.write_area(board_area, layer);
+    }
+
+    write_net(net, &mut p.file, &p.identifier);
+    write_item_clearance_class(p, item);
+    p.file.end_scope();
+}
+
+fn write_item_clearance_class(p: &mut WriteScopeParameter, item: &Item) {
+    let name = p.clearance_class_name(item.clearance_class);
+
+    rule::write_item_clearance_class(name, &mut p.file, &p.identifier);
+}
+
+fn write_net(net: &BoardNet, file: &mut IndentFileWriter, identifier: &IdentifierType) {
+    file.new_line();
+    file.write("(");
+    net::write_net_id(net, file, identifier);
+    file.write(")");
+}
+
+fn write_fixed_state(file: &mut IndentFileWriter, fixed_state: FixedState) {
+    if fixed_state == FixedState::Unfixed {
+        return;
+    }
+
+    file.new_line();
+    file.write(if fixed_state == FixedState::ShoveFixed {
+        "(type shoveFixed)"
+    } else if fixed_state.is_fix() {
+        "(type fix)"
+    } else {
+        "(type protect)"
+    });
 }

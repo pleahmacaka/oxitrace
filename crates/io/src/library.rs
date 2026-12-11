@@ -1,7 +1,7 @@
 // ported from: io/specctra/parser/Library.java
 
 use oxitrace_board::library::{
-    ConvexShape, Keepout, PackageParts, PackagePin, Packages, PadOval, Padstacks,
+    ConvexShape, Keepout, PackageParts, PackagePin, Packages, PadOval, Padstack, Padstacks,
 };
 use oxitrace_board::structure::Unit;
 use oxitrace_geometry::{Point, Shape as BoardShape, TileShape};
@@ -9,6 +9,7 @@ use oxitrace_geometry::{Point, Shape as BoardShape, TileShape};
 use crate::DsnError;
 use crate::coordinate_transform::CoordinateTransform;
 use crate::dsn_file::{read_on_off_scope, strip_dot_digits};
+use crate::java_double;
 use crate::keyword::Keyword;
 use crate::kicad_round_rect_pad;
 use crate::lexer::{Lexer, Token};
@@ -16,6 +17,7 @@ use crate::package::{self, Package};
 use crate::read_scope_parameter::ReadScopeParameter;
 use crate::scope_keyword::skip_scope;
 use crate::shape::{LayerStructure, ReadAreaScopeResult, Shape};
+use crate::write_scope_parameter::WriteScopeParameter;
 
 type Piece = (ConvexShape, Option<PadOval>);
 
@@ -457,4 +459,90 @@ fn convex_offset(shape: &ConvexShape, distance: f64) -> ConvexShape {
         ConvexShape::Tile(t) => ConvexShape::Tile(t.offset(distance)),
         ConvexShape::Circle(c) => ConvexShape::Circle(c.offset(distance)),
     }
+}
+
+pub(crate) fn write_scope(p: &mut WriteScopeParameter) {
+    let board = p.board;
+    let library = &board.library;
+
+    p.file.start_scope();
+    p.file.write("library");
+
+    if let Some(packages) = &library.packages {
+        for package_id in 1..=packages.count() as i32 {
+            package::write_scope(p, packages.get(package_id));
+        }
+    }
+
+    if let Some(padstacks) = &library.padstacks {
+        for padstack_id in 1..=padstacks.count() as i32 {
+            if let Some(padstack) = padstacks.get(padstack_id) {
+                write_padstack_scope(p, padstack);
+            }
+        }
+    }
+
+    p.file.end_scope();
+}
+
+pub(crate) fn write_padstack_scope(p: &mut WriteScopeParameter, padstack: &Padstack) {
+    let layer_count = p.board.layer_count();
+    let first = (0..layer_count).find(|&l| padstack.shape(l).is_some());
+    let last = (0..layer_count)
+        .rev()
+        .find(|&l| padstack.shape(l).is_some());
+    let (Some(first), Some(last)) = (first, last) else {
+        return;
+    };
+
+    p.file.start_scope();
+    p.file.write("padstack ");
+    p.write_identifier(&padstack.name);
+
+    for layer_no in first..=last {
+        let Some(shape) = padstack.shape(layer_no) else {
+            continue;
+        };
+        let layer = p.dsn_layer(layer_no);
+        let aux_shapes = padstack.auxiliary_shapes(layer_no).unwrap_or_default();
+
+        for convex in std::iter::once(shape).chain(aux_shapes) {
+            let dsn_shape = p
+                .coordinate_transform
+                .board_to_dsn_shape_rel(&convex.shape(), layer.clone());
+
+            p.file.start_scope();
+            p.file.write("shape");
+            dsn_shape.write_scope(&mut p.file, &p.identifier);
+            p.file.end_scope();
+        }
+    }
+
+    if !padstack.attach_allowed {
+        p.file.new_line();
+        p.file.write("(attach off)");
+    }
+
+    if padstack.placed_absolute {
+        p.file.new_line();
+        p.file.write("(absolute on)");
+    }
+
+    if !p.compat_mode
+        && let Some(drill_radius) = padstack.explicit_drill_radius()
+    {
+        let dsn_diameter = p.coordinate_transform.board_to_dsn(2.0 * drill_radius);
+        let truncated = dsn_diameter as i64;
+        let text = if dsn_diameter == truncated as f64 {
+            truncated.to_string()
+        } else {
+            java_double::to_string(dsn_diameter)
+        };
+
+        p.file.new_line();
+        p.file
+            .write(&format!("(freerouting_drill_diameter {text})"));
+    }
+
+    p.file.end_scope();
 }

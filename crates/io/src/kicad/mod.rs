@@ -1,5 +1,5 @@
 mod board_json;
-mod java_format;
+pub(crate) mod java_format;
 mod json_reader;
 mod json_writer;
 mod kicad_project;

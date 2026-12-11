@@ -8,6 +8,7 @@ use crate::lexer::{LexState, Lexer, Token};
 use crate::net::java_compare;
 use crate::read_scope_parameter::ReadScopeParameter;
 use crate::scope_keyword::skip_scope;
+use crate::write_scope_parameter::WriteScopeParameter;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JavaString(pub String);
@@ -202,4 +203,60 @@ fn read_part_pin(lexer: &mut Lexer) -> Result<Option<PartPin>, DsnError> {
         gate_pin_name,
         gate_pin_swap_code,
     }))
+}
+
+pub(crate) fn write_scope(p: &mut WriteScopeParameter) {
+    let board = p.board;
+    let logical_parts = &board.library.logical_parts;
+
+    if logical_parts.count() == 0 {
+        return;
+    }
+
+    let parts: Vec<_> = (1..=logical_parts.count() as i32)
+        .filter_map(|id| logical_parts.get(id))
+        .collect();
+
+    p.file.start_scope();
+    p.file.write("part_library");
+
+    for part in &parts {
+        p.file.start_scope();
+        p.file.write("logical_part_mapping ");
+        p.write_identifier(&part.name);
+        p.file.new_line();
+        p.file.write("(comp");
+
+        for component in board.components.all() {
+            if component.logical_part() == Some(part.id) {
+                p.file.write(" ");
+                p.file.write(&component.name);
+            }
+        }
+
+        p.file.write(")");
+        p.file.end_scope();
+    }
+
+    for part in &parts {
+        p.file.start_scope();
+        p.file.write("logical_part ");
+        p.write_identifier(&part.name);
+        p.file.new_line();
+
+        for pin in (0..part.pin_count()).filter_map(|i| part.pin(i)) {
+            p.file.new_line();
+            p.file.write("(pin ");
+            p.write_identifier(&pin.pin_name);
+            p.file.write(" 0 ");
+            p.write_identifier(&pin.gate_name);
+            p.file.write(&format!(" {} ", pin.gate_swap_code));
+            p.write_identifier(&pin.gate_pin_name);
+            p.file.write(&format!(" {})", pin.gate_pin_swap_code));
+        }
+
+        p.file.end_scope();
+    }
+
+    p.file.end_scope();
 }

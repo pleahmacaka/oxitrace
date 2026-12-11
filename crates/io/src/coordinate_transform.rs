@@ -37,6 +37,10 @@ impl CoordinateTransform {
         [self.board_to_dsn(point.x), self.board_to_dsn(point.y)]
     }
 
+    pub fn board_to_dsn_int_box(&self, b: &IntBox) -> [f64; 4] {
+        self.board_to_dsn_box(b, self.base_x, self.base_y)
+    }
+
     fn board_to_dsn_box(&self, b: &IntBox, base_x: f64, base_y: f64) -> [f64; 4] {
         [
             f64::from(b.ll.x) / self.scale_factor + base_x,

@@ -1,10 +1,15 @@
 // ported from: io/specctra/parser/Package.java
 
+use oxitrace_board::library::{Keepout, Package as BoardPackage};
+
 use crate::DsnError;
+use crate::component;
+use crate::java_double;
 use crate::keyword::Keyword;
 use crate::lexer::{LexState, Lexer, Token, parse_java_double};
 use crate::scope_keyword::skip_scope;
-use crate::shape::{LayerStructure, ReadAreaScopeResult, Shape};
+use crate::shape::{Layer, LayerStructure, ReadAreaScopeResult, Shape};
+use crate::write_scope_parameter::WriteScopeParameter;
 
 pub struct PinInfo {
     pub padstack_name: String,
@@ -182,4 +187,124 @@ fn read_placement_side(lexer: &mut Lexer) -> Result<bool, DsnError> {
     lexer.next_token()?;
 
     Ok(result)
+}
+
+pub(crate) fn write_scope(p: &mut WriteScopeParameter, package: &BoardPackage) {
+    let board = p.board;
+
+    p.file.start_scope();
+    p.file.write("image ");
+    p.write_identifier(&package.name);
+    p.file.new_line();
+    p.file.write(if package.is_front {
+        "(side front)"
+    } else {
+        "(side back)"
+    });
+
+    for pin in (0..package.pin_count()).filter_map(|i| package.pin(i)) {
+        let padstack_name = board
+            .library
+            .padstacks
+            .as_ref()
+            .and_then(|padstacks| padstacks.get(pin.padstack_id))
+            .map_or("", |padstack| padstack.name.as_str());
+
+        p.file.new_line();
+        p.file.write("(pin ");
+        p.write_identifier(padstack_name);
+        p.file.write(" ");
+        p.write_identifier(&pin.name);
+
+        for value in p
+            .coordinate_transform
+            .board_to_dsn_rel_point(pin.exact_relative_location())
+        {
+            p.file.write(" ");
+            p.file.write(&java_double::to_string(value));
+        }
+
+        if pin.rotation_in_degree != 0.0 {
+            p.file.write("(rotate ");
+            p.file
+                .write(&java_double::to_string(pin.rotation_in_degree));
+            p.file.write(")");
+        }
+
+        p.file.write(")");
+    }
+
+    for keepout in &package.keepouts {
+        write_package_keepout(keepout, p, false);
+    }
+
+    for keepout in &package.via_keepouts {
+        write_package_keepout(keepout, p, true);
+    }
+
+    for outline in package.outline.iter().flatten().flatten() {
+        let dsn_outline = p
+            .coordinate_transform
+            .board_to_dsn_shape_rel(outline, Layer::signal());
+
+        p.file.start_scope();
+        p.file.write("outline");
+        dsn_outline.write_scope(&mut p.file, &p.identifier);
+        p.file.end_scope();
+    }
+
+    p.file.end_scope();
+}
+
+fn write_package_keepout(keepout: &Keepout, p: &mut WriteScopeParameter, is_via_keepout: bool) {
+    let layer = if keepout.layer >= 0 {
+        p.dsn_layer(keepout.layer)
+    } else {
+        Layer::signal()
+    };
+
+    p.file.start_scope();
+    p.file.write(if is_via_keepout {
+        "via_keepout"
+    } else {
+        "keepout"
+    });
+
+    if let Some(area) = &keepout.area {
+        p.write_area(area, layer);
+    }
+
+    p.file.end_scope();
+}
+
+pub(crate) fn write_placement_scope(p: &mut WriteScopeParameter, package: &BoardPackage) {
+    let board = p.board;
+    let mut component_found = false;
+
+    for component_id in 1..=board.components.count() as i32 {
+        let component = board.components.get(component_id);
+
+        if component.package() != Some(package.id) {
+            continue;
+        }
+
+        let undeleted_item_found = board.items().any(|i| i.component_id == component.id);
+
+        if !undeleted_item_found && component.is_placed() {
+            continue;
+        }
+
+        if !component_found {
+            p.file.start_scope();
+            p.file.write("component ");
+            p.write_identifier(&package.name);
+            component_found = true;
+        }
+
+        component::write_scope(p, component);
+    }
+
+    if component_found {
+        p.file.end_scope();
+    }
 }

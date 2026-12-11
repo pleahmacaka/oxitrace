@@ -6,8 +6,8 @@ use oxitrace_board::facade::{BasicBoard, ObstacleKind};
 use oxitrace_board::items::{ComponentOutline, ItemKind, ObstacleArea, Pin};
 use oxitrace_board::library::{Keepout, PartPin as BoardPartPin};
 use oxitrace_board::rules::{
-    BoardRules, ClearanceMatrix, ItemClass, MeanderPatternType, NetLengthConstraint, ViaInfo,
-    ViaRule,
+    BoardRules, ClearanceMatrix, ItemClass, MeanderPatternType, NetClass as BoardNetClass,
+    NetLengthConstraint, ViaInfo, ViaRule,
 };
 use oxitrace_board::structure::FixedState;
 use oxitrace_geometry::java::round_i32;
@@ -18,9 +18,11 @@ use crate::circuit::{self, CircuitReadScopeResult};
 use crate::component_placement::{ClearanceInfos, ComponentLocation};
 use crate::coordinate_transform::CoordinateTransform;
 use crate::dsn_file::{CLASS_CLEARANCE_SEPARATOR, strip_dot_digits};
+use crate::identifier_type::IdentifierType;
+use crate::indent_file_writer::IndentFileWriter;
 use crate::keyword::Keyword;
 use crate::lexer::{LexState, Lexer, Token};
-use crate::net::{NetId, NetPin, java_compare};
+use crate::net::{self, NetId, NetPin, java_compare};
 use crate::net_class::{self, ClassClass, NetClass};
 
 use crate::read_scope_parameter::ReadScopeParameter;
@@ -28,6 +30,7 @@ use crate::rule::{self, Rule};
 use crate::scope_keyword::skip_scope;
 use crate::shape::LayerStructure;
 use crate::structure::contains_wire_clearance_pair;
+use crate::write_scope_parameter::WriteScopeParameter;
 
 const NON_WIRE_ITEM_CLASS_NAMES: [&str; 4] = ["via", "smd", "pin", "area"];
 
@@ -1696,4 +1699,172 @@ fn insert_logical_parts(p: &mut ReadScopeParameter) -> bool {
     }
 
     true
+}
+
+pub(crate) fn write_scope(p: &mut WriteScopeParameter) {
+    let board = p.board;
+    let pins = board.pins();
+
+    p.file.start_scope();
+    p.file.write("network");
+
+    for net_number in 1..=board.rules.nets.max_net_number() {
+        if let Some(net) = board.rules.nets.get(net_number) {
+            net::write_scope(p, net, &pins);
+        }
+    }
+
+    write_via_infos(board, &mut p.file, &p.identifier);
+    write_via_rules(&board.rules, &mut p.file, &p.identifier);
+    write_net_classes(p);
+    p.file.end_scope();
+}
+
+pub(crate) fn write_via_infos(
+    board: &BasicBoard,
+    file: &mut IndentFileWriter,
+    identifier: &IdentifierType,
+) {
+    let rules = &board.rules;
+
+    for (_, via) in rules.via_infos.iter() {
+        let padstack_name = board
+            .library
+            .padstacks
+            .as_ref()
+            .and_then(|padstacks| padstacks.get(via.padstack()))
+            .map_or("", |padstack| padstack.name.as_str());
+        let clearance_class = usize::try_from(via.clearance_class_index())
+            .ok()
+            .and_then(|i| rules.clearance_matrix.name(i))
+            .unwrap_or_default();
+
+        file.start_scope();
+        file.write("via ");
+        file.new_line();
+        identifier.write(via.name(), file);
+        file.write(" ");
+        identifier.write(padstack_name, file);
+        file.write(" ");
+        identifier.write(clearance_class, file);
+
+        if via.attach_smd_allowed() {
+            file.write(" attach");
+        }
+
+        file.end_scope();
+    }
+}
+
+pub(crate) fn write_via_rules(
+    rules: &BoardRules,
+    file: &mut IndentFileWriter,
+    identifier: &IdentifierType,
+) {
+    for (_, via_rule) in rules.via_rules.iter() {
+        file.start_scope();
+        file.write("viaRule");
+        file.new_line();
+        identifier.write(&via_rule.name, file);
+
+        for &via in via_rule.vias() {
+            file.write(" ");
+            identifier.write(rules.via_infos.get(via).name(), file);
+        }
+
+        file.end_scope();
+    }
+}
+
+pub(crate) fn write_net_classes(p: &mut WriteScopeParameter) {
+    let board = p.board;
+
+    for (class_id, net_class) in board.rules.net_classes.iter() {
+        write_net_class(class_id, net_class, p);
+    }
+}
+
+fn write_net_class(class_id: usize, net_class: &BoardNetClass, p: &mut WriteScopeParameter) {
+    const NETS_PER_ROW: usize = 8;
+
+    let board = p.board;
+    let rules = &board.rules;
+
+    p.file.start_scope();
+    p.file.write("class ");
+    p.write_identifier(net_class.name());
+
+    let class_nets = (1..=rules.nets.max_net_number())
+        .filter_map(|n| rules.nets.get(n))
+        .filter(|n| n.net_class() == class_id);
+
+    for (net_counter, net) in class_nets.enumerate() {
+        if net_counter % NETS_PER_ROW == 0 {
+            p.file.new_line();
+        } else {
+            p.file.write(" ");
+        }
+
+        p.write_identifier(&net.name);
+    }
+
+    let trace_clearance_class = usize::try_from(net_class.trace_clearance_class())
+        .ok()
+        .and_then(|i| rules.clearance_matrix.name(i))
+        .unwrap_or_default();
+
+    rule::write_item_clearance_class(trace_clearance_class, &mut p.file, &p.identifier);
+
+    if let Some(via_rule) = net_class.via_rule() {
+        p.file.new_line();
+        p.file.write("(via_rule ");
+        p.write_identifier(&rules.via_rules.get(via_rule).name);
+        p.file.write(")");
+    }
+
+    rule::write_scope(net_class, p);
+    write_circuit(net_class, p);
+
+    if !net_class.pull_tight() {
+        p.file.new_line();
+        p.file.write("(pull_tight off)");
+    }
+
+    if net_class.is_shove_fixed() {
+        p.file.new_line();
+        p.file.write("(shove_fixed on)");
+    }
+
+    p.file.end_scope();
+}
+
+fn write_circuit(net_class: &BoardNetClass, p: &mut WriteScopeParameter) {
+    let board = p.board;
+    let min_trace_length = net_class.minimum_trace_length();
+    let max_trace_length = net_class.maximum_trace_length();
+
+    p.file.start_scope();
+    p.file.write("circuit ");
+    p.file.new_line();
+    p.file.write("(use_layer");
+
+    for layer in 0..net_class.layer_count() as i32 {
+        if net_class.is_active_routing_layer(layer) {
+            p.file.write(" ");
+            p.file
+                .write(&board.layer_structure.layers[layer as usize].name);
+        }
+    }
+
+    p.file.write(")");
+
+    if min_trace_length > 0.0 || max_trace_length > 0.0 {
+        net::write_length(p, min_trace_length, max_trace_length);
+    }
+
+    if net_class.has_meander_constraint() {
+        net::write_meander_properties(&net_class.meander_constraint(), p);
+    }
+
+    p.file.end_scope();
 }

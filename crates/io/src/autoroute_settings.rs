@@ -1,7 +1,12 @@
 // ported from: io/specctra/parser/AutorouteSettings.java
 
+use oxitrace_board::structure::LayerStructure as BoardLayerStructure;
+
 use crate::DsnError;
 use crate::dsn_file::{read_float_scope, read_integer_scope, read_on_off_scope};
+use crate::identifier_type::IdentifierType;
+use crate::indent_file_writer::IndentFileWriter;
+use crate::java_double;
 use crate::keyword::Keyword;
 use crate::lexer::{LexState, Lexer, Token};
 use crate::scope_keyword::skip_scope;
@@ -148,4 +153,88 @@ fn read_layer_rule(
     }
 
     Ok(true)
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RulesLayerSettings {
+    pub active: bool,
+    pub preferred_direction_is_horizontal: bool,
+    pub preferred_direction_trace_costs: f64,
+    pub against_preferred_direction_trace_costs: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RulesAutorouteSettings {
+    pub run_router: bool,
+    pub run_optimizer: bool,
+    pub vias_allowed: bool,
+    pub via_costs: i32,
+    pub plane_via_costs: i32,
+    pub start_ripup_costs: i32,
+    pub layers: Vec<RulesLayerSettings>,
+}
+
+fn on_off(value: bool) -> &'static str {
+    if value { "on)" } else { "off)" }
+}
+
+pub(crate) fn write_scope(
+    file: &mut IndentFileWriter,
+    settings: &RulesAutorouteSettings,
+    layer_structure: &BoardLayerStructure,
+    identifier: &IdentifierType,
+) {
+    file.start_scope();
+    file.write("autoroute_settings");
+    file.new_line();
+    file.write("(autoroute ");
+    file.write(on_off(settings.run_router));
+    file.new_line();
+    file.write("(postroute ");
+    file.write(on_off(settings.run_optimizer));
+    file.new_line();
+    file.write("(vias ");
+    file.write(on_off(settings.vias_allowed));
+    file.new_line();
+    file.write(&format!("(via_costs {})", settings.via_costs));
+    file.new_line();
+    file.write(&format!("(plane_via_costs {})", settings.plane_via_costs));
+    file.new_line();
+    file.write(&format!(
+        "(start_ripup_costs {})",
+        settings.start_ripup_costs
+    ));
+    file.new_line();
+
+    for (i, layer) in layer_structure.layers.iter().enumerate() {
+        let layer_settings = settings.layers.get(i).cloned().unwrap_or_default();
+
+        file.start_scope();
+        file.write("layer_rule ");
+        identifier.write(&layer.name, file);
+        file.new_line();
+        file.write("(active ");
+        file.write(on_off(layer_settings.active));
+        file.new_line();
+        file.write(if layer_settings.preferred_direction_is_horizontal {
+            "(preferred_direction horizontal)"
+        } else {
+            "(preferred_direction vertical)"
+        });
+        file.new_line();
+        file.write("(preferred_direction_trace_costs ");
+        file.write(&java_double::float_to_string(
+            layer_settings.preferred_direction_trace_costs as f32,
+        ));
+        file.write(")");
+        file.new_line();
+        file.write("(against_preferred_direction_trace_costs ");
+        file.write(&java_double::float_to_string(
+            layer_settings.against_preferred_direction_trace_costs as f32,
+        ));
+        file.write(")");
+        file.end_scope();
+    }
+
+    file.end_scope();
 }

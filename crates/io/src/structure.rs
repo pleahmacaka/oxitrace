@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use indexmap::IndexSet;
 use oxitrace_board::facade::{BasicBoard, ObstacleKind};
-use oxitrace_board::items::ObstacleArea;
+use oxitrace_board::items::{Item, ItemKind, ObstacleArea};
 use oxitrace_board::rules::{BoardRules, ClearanceMatrix, ItemClass, MeanderPatternType};
 use oxitrace_board::state::Communication;
 use oxitrace_board::structure::{
@@ -21,6 +21,8 @@ use crate::autoroute_settings;
 use crate::circuit::parse_double;
 use crate::coordinate_transform::CoordinateTransform;
 use crate::dsn_file::{read_on_off_scope, read_string_scope};
+use crate::indent_file_writer::IndentFileWriter;
+use crate::java_double;
 use crate::keyword::Keyword;
 use crate::lexer::{LexState, Lexer, Token};
 use crate::net::NetId;
@@ -30,7 +32,8 @@ use crate::plane;
 use crate::read_scope_parameter::ReadScopeParameter;
 use crate::rule::{self, Rule};
 use crate::scope_keyword::skip_scope;
-use crate::shape::{Layer, LayerStructure, PolygonPath, ReadAreaScopeResult, Shape};
+use crate::shape::{Layer, LayerStructure, PolygonPath, ReadAreaScopeResult, Rectangle, Shape};
+use crate::write_scope_parameter::WriteScopeParameter;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum KeepoutType {
@@ -1041,4 +1044,206 @@ pub(crate) fn append_clearance_class(rules: &mut BoardRules, name: &str) -> usiz
         .set(item_class, result as i32);
 
     result
+}
+
+pub(crate) fn write_scope(p: &mut WriteScopeParameter) {
+    p.file.start_scope();
+    p.file.write("structure");
+    write_layers(p);
+    write_boundaries(p);
+    write_via_padstacks(p);
+    rule::write_default_rule(p, 0);
+    write_snap_angle(&mut p.file, p.board.rules.trace_angle_restriction());
+    write_control_scope(p);
+    write_conduction_areas(p);
+    write_keepouts(p);
+    p.file.end_scope();
+}
+
+fn write_conduction_areas(p: &mut WriteScopeParameter) {
+    let board = p.board;
+
+    for item in board.items() {
+        let ItemKind::ConductionArea(area) = &item.kind else {
+            continue;
+        };
+
+        if board.layer_structure.layers[area.area.layer as usize].is_signal {
+            continue;
+        }
+
+        plane::write_scope(p, item);
+    }
+}
+
+fn write_keepouts(p: &mut WriteScopeParameter) {
+    let board = p.board;
+
+    for item in board.items() {
+        let (keyword, keepout) = match &item.kind {
+            ItemKind::ObstacleArea(a) | ItemKind::ComponentObstacleArea(a) => ("keepout", a),
+            ItemKind::ViaObstacleArea(a) => ("via_keepout", a),
+            ItemKind::WireObstacleArea(a) => ("wire_keepout", a),
+            _ => continue,
+        };
+
+        if item.component_id != 0 {
+            continue;
+        }
+
+        if keepout.name.as_ref().is_some_and(|n| n.ends_with("_aux")) {
+            continue;
+        }
+
+        write_keepout_scope(p, item, keyword, keepout);
+    }
+}
+
+fn write_keepout_scope(
+    p: &mut WriteScopeParameter,
+    item: &Item,
+    keyword: &str,
+    keepout: &ObstacleArea,
+) {
+    let board = p.board;
+    let layer = p.dsn_layer(keepout.layer);
+
+    p.file.start_scope();
+    p.file.write(keyword);
+
+    if let Some(area) = keepout.area(item, board) {
+        p.write_area(area, layer);
+    }
+
+    if item.clearance_class > 0 {
+        let name = p.clearance_class_name(item.clearance_class);
+
+        if name != "default" {
+            rule::write_item_clearance_class(name, &mut p.file, &p.identifier);
+        }
+    }
+
+    p.file.end_scope();
+}
+
+fn write_boundaries(p: &mut WriteScopeParameter) {
+    let board = p.board;
+    let transform = p.coordinate_transform;
+    let bounding_rectangle = Shape::Rectangle(Rectangle {
+        layer: Layer::pcb(),
+        coor: transform.board_to_dsn_int_box(&board.bounding_box),
+    });
+
+    p.file.start_scope();
+    p.file.write("boundary");
+    bounding_rectangle.write_scope(&mut p.file, &p.identifier);
+    p.file.end_scope();
+
+    let Some(outline) = board.outline().and_then(|i| i.board_outline()) else {
+        return;
+    };
+
+    for shape in &outline.shapes {
+        let outline_shape =
+            transform.board_to_dsn_shape(&BoardShape::from(shape.clone()), Layer::signal());
+
+        p.file.start_scope();
+        p.file.write("boundary");
+        outline_shape.write_scope(&mut p.file, &p.identifier);
+        p.file.end_scope();
+    }
+}
+
+fn write_layers(p: &mut WriteScopeParameter) {
+    let rules = &p.board.rules;
+    let default_class = rule::default_net_class(rules);
+
+    for i in 0..p.board.layer_count() {
+        let write_layer_rule = default_class.trace_half_width(i)
+            != default_class.trace_half_width(0)
+            || !clearance_equals(&rules.clearance_matrix, i, 0);
+
+        write_layer_scope(p, i, write_layer_rule);
+    }
+}
+
+fn write_layer_scope(p: &mut WriteScopeParameter, layer_index: i32, write_rule: bool) {
+    let board_layer = &p.board.layer_structure.layers[layer_index as usize];
+
+    p.file.start_scope();
+    p.file.write("layer ");
+    p.identifier.write(&board_layer.name, &mut p.file);
+    p.file.new_line();
+    p.file.write(if board_layer.is_signal {
+        "(type signal)"
+    } else {
+        "(type power)"
+    });
+
+    if let Some(z_mm) = board_layer.z_mm {
+        p.file.new_line();
+        p.file.write("(property (z_mm ");
+        p.file.write(&java_double::to_string(z_mm));
+        p.file.write("))");
+    }
+
+    if write_rule {
+        rule::write_default_rule(p, layer_index);
+    }
+
+    p.file.end_scope();
+}
+
+fn write_via_padstacks(p: &mut WriteScopeParameter) {
+    let library = &p.board.library;
+
+    p.file.new_line();
+    p.file.write("(via");
+
+    for i in 0..library.via_padstack_count() {
+        if let Some(padstack) = library.via_padstack(i) {
+            p.file.write(" ");
+            p.identifier.write(&padstack.name, &mut p.file);
+        }
+    }
+
+    p.file.write(")");
+}
+
+fn write_control_scope(p: &mut WriteScopeParameter) {
+    let via_infos = &p.board.rules.via_infos;
+    let via_at_smd_allowed = via_infos.iter().any(|(_, v)| v.attach_smd_allowed());
+
+    p.file.start_scope();
+    p.file.write("control");
+    p.file.new_line();
+    p.file.write("(via_at_smd ");
+    p.file
+        .write(if via_at_smd_allowed { "on)" } else { "off)" });
+    p.file.end_scope();
+}
+
+pub(crate) fn write_snap_angle(file: &mut IndentFileWriter, angle_restriction: AngleRestriction) {
+    file.start_scope();
+    file.write("snapAngle ");
+    file.new_line();
+    file.write(match angle_restriction {
+        AngleRestriction::NinetyDegree => "ninety_degree",
+        AngleRestriction::FortyfiveDegree => "fortyfive_degree",
+        AngleRestriction::None => "none",
+    });
+    file.end_scope();
+}
+
+fn clearance_equals(matrix: &ClearanceMatrix, layer_1: i32, layer_2: i32) -> bool {
+    if layer_1 == layer_2 {
+        return true;
+    }
+
+    let class_count = matrix.class_count() as i32;
+
+    (1..class_count).all(|i| {
+        (i..class_count)
+            .all(|j| matrix.value(i, j, layer_1, false) == matrix.value(i, j, layer_2, false))
+    })
 }

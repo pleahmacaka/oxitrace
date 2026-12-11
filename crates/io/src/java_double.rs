@@ -72,6 +72,10 @@ pub(crate) fn to_string(value: f64) -> String {
     format!("{sign}{}.{tail}E{e}", &digits[..1])
 }
 
+pub(crate) fn float_to_string(value: f32) -> String {
+    to_string(value.to_string().parse().unwrap_or(f64::from(value)))
+}
+
 pub(crate) fn plain_stripped(value: f64) -> String {
     let d = decimal(value);
 
