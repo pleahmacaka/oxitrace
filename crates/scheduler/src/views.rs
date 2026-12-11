@@ -1,13 +1,15 @@
 use oxitrace_board::command::{BoardDiff, ItemSnapshot};
+use oxitrace_board::drc::all_clearance_violations;
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind};
 use oxitrace_board::structure::FixedState;
 use oxitrace_board::zone_islands::{IslandKind, zone_island_violations};
 use oxitrace_geometry::{FloatPoint, PolylineShapeOps, Shape};
 use oxitrace_protocol::{
-    BoardView, DiffView, EventKind, Geometry, ItemView, LayerShape, ZoneIslandSummary,
+    AirlineView, BoardView, DiffView, EventKind, Geometry, ItemView, LayerShape, OverlayView,
+    ViolationView, ZoneIslandSummary,
 };
-use oxitrace_router::net_incompletes::incomplete_count;
+use oxitrace_router::net_incompletes::{all_airlines, incomplete_count};
 
 fn round(points: &[FloatPoint]) -> Vec<[i32; 2]> {
     points
@@ -83,6 +85,7 @@ pub fn board_view(board: &BasicBoard, snapshot: &ItemSnapshot) -> BoardView {
                     .unwrap_or_default()
             })
             .collect(),
+        overlay: overlay_view(board),
     }
 }
 
@@ -109,6 +112,30 @@ pub fn diff_view(board: &BasicBoard, diff: &BoardDiff) -> DiffView {
         added: diff.added.iter().map(|i| item_view(board, i)).collect(),
         removed: diff.removed.clone(),
         changed: diff.changed.iter().map(|i| item_view(board, i)).collect(),
+        overlay: Some(overlay_view(board)),
+    }
+}
+
+pub fn overlay_view(board: &BasicBoard) -> OverlayView {
+    let point = |p: FloatPoint| [p.x.round() as i32, p.y.round() as i32];
+
+    OverlayView {
+        airlines: all_airlines(board)
+            .into_iter()
+            .map(|a| AirlineView {
+                net: a.net,
+                from: point(a.from_corner),
+                to: point(a.to_corner),
+            })
+            .collect(),
+        violations: all_clearance_violations(board)
+            .into_iter()
+            .map(|v| ViolationView {
+                layer: v.layer,
+                items: [v.first_item.id, v.second_item.id],
+                points: round(&Shape::Tile(v.shape).corner_approx_arr()),
+            })
+            .collect(),
     }
 }
 

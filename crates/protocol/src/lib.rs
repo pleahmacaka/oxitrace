@@ -249,6 +249,28 @@ pub struct DiffView {
     pub added: Vec<ItemView>,
     pub removed: Vec<i32>,
     pub changed: Vec<ItemView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay: Option<OverlayView>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OverlayView {
+    pub airlines: Vec<AirlineView>,
+    pub violations: Vec<ViolationView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AirlineView {
+    pub net: i32,
+    pub from: [i32; 2],
+    pub to: [i32; 2],
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ViolationView {
+    pub layer: i32,
+    pub items: [i32; 2],
+    pub points: Vec<[i32; 2]>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -259,6 +281,8 @@ pub struct BoardView {
     pub items: Vec<ItemView>,
     #[serde(default)]
     pub net_names: Vec<String>,
+    #[serde(default)]
+    pub overlay: OverlayView,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -35,7 +35,7 @@ const LOG_LINES: usize = 40;
 const PICK_SLACK: f32 = 4.0;
 const MIN_PAINTED_PIXELS: f64 = 0.3;
 
-const KEYS: [(&str, &str); 15] = [
+const KEYS: [(&str, &str); 18] = [
     ("V", "Select"),
     ("W", "Route"),
     ("M", "Move part"),
@@ -48,6 +48,9 @@ const KEYS: [(&str, &str); 15] = [
     ("Shift+Click", "Add to selection"),
     ("L", "Match lengths of selected nets"),
     ("S", "Swap the two selected pins"),
+    ("A", "Show or hide airlines"),
+    ("X", "Show or hide violations"),
+    ("Ctrl+A", "Select all unfixed items"),
     ("Ctrl+Z", "Undo"),
     ("Ctrl+Y", "Redo"),
     ("Ctrl+S", "Save"),
@@ -124,6 +127,8 @@ struct Viewer {
     drag: Option<(Point<Pixels>, Point<Pixels>)>,
     canvas_bounds: Rc<Cell<Bounds<Pixels>>>,
     seen: (u64, u64),
+    show_airlines: bool,
+    show_violations: bool,
 }
 
 impl Viewer {
@@ -173,6 +178,8 @@ impl Viewer {
             drag: None,
             canvas_bounds: Rc::new(Cell::new(Bounds::default())),
             seen: (0, 0),
+            show_airlines: true,
+            show_violations: true,
         }
     }
 
@@ -328,11 +335,42 @@ impl Viewer {
     }
 
     fn key_down(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        let key = e.keystroke.key.as_str();
+        let control = e.keystroke.modifiers.control || e.keystroke.modifiers.platform;
+
+        match (control, key) {
+            (false, "a") => {
+                self.show_airlines = !self.show_airlines;
+
+                return cx.notify();
+            }
+            (false, "x") => {
+                self.show_violations = !self.show_violations;
+
+                return cx.notify();
+            }
+            (true, "a") => {
+                let ids: Vec<i32> = self
+                    .board()
+                    .map(|b| {
+                        b.items
+                            .values()
+                            .filter(|i| !i.fixed)
+                            .map(|i| i.id)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.selected = ids.first().copied();
+                self.also_selected = ids.into_iter().skip(1).collect();
+
+                return cx.notify();
+            }
+            _ => {}
+        }
+
         let Some(editor) = &self.editor else {
             return;
         };
-        let key = e.keystroke.key.as_str();
-        let control = e.keystroke.modifiers.control || e.keystroke.modifiers.platform;
 
         match (control, key) {
             (true, "z") => editor.undo(),
@@ -635,6 +673,8 @@ fn paint_item(
 }
 
 struct Overlay {
+    airlines: bool,
+    violations: bool,
     drag: Option<Point<Pixels>>,
     selected: BTreeSet<i32>,
     route: Option<RouteCursor>,
@@ -666,6 +706,32 @@ fn paint_board(
     for shape in &board.outline {
         if let Some(path) = polygon(&projection, shape, true, Some(px(1.5))) {
             window.paint_path(path, rgba(0xd0d4d8ff));
+        }
+    }
+
+    if overlay.violations {
+        for violation in board
+            .overlay
+            .violations
+            .iter()
+            .filter(|v| !usize::try_from(v.layer).is_ok_and(|l| hidden.contains(&l)))
+        {
+            if let Some(path) = polygon(&projection, &violation.points, true, Some(px(2.))) {
+                window.paint_path(path, rgba(0xff4d4fff));
+            }
+        }
+    }
+
+    if overlay.airlines {
+        for airline in &board.overlay.airlines {
+            if let Some(path) = polygon(
+                &projection,
+                &[airline.from, airline.to],
+                false,
+                Some(px(1.)),
+            ) {
+                window.paint_path(path, rgba(0xf2e6a6c0));
+            }
         }
     }
 
@@ -718,12 +784,20 @@ impl Render for Viewer {
             (state.board.clone(), state.connection, log)
         };
         let status = self.status_bar();
+        let running = self
+            .attachment
+            .state()
+            .job
+            .as_ref()
+            .is_some_and(|j| !j.state.is_finished());
         let hidden = self.hidden.clone();
         let (zoom, pan) = (self.zoom, self.pan);
         let canvas_bounds = Rc::clone(&self.canvas_bounds);
         let layers = board.as_ref().map(|b| b.layers.clone()).unwrap_or_default();
         let selected_component = self.selected_component();
         let overlay = Overlay {
+            airlines: self.show_airlines,
+            violations: self.show_violations,
             selected: board
                 .as_ref()
                 .map(|b| {
@@ -857,9 +931,38 @@ impl Render for Viewer {
             .children(tools)
             .child(div().text_sm().text_color(rgb(0x9aa3ad)).child("Layers"))
             .child(div().flex().flex_col().gap_1().children(layer_rows))
+            .child(div().text_sm().text_color(rgb(0x9aa3ad)).child("View"))
             .child(
-                button("fit", "Fit to view", false)
-                    .on_click(cx.listener(|this, _, _, cx| this.reset_view(cx))),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(
+                        button("fit", "Fit to view", false)
+                            .on_click(cx.listener(|this, _, _, cx| this.reset_view(cx))),
+                    )
+                    .child(button("airlines", "Airlines", self.show_airlines).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.show_airlines = !this.show_airlines;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(
+                        button("violations", "Violations", self.show_violations).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.show_violations = !this.show_violations;
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .children(running.then(|| {
+                        button("stop", "Stop routing", false).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.attachment.cancel_job();
+                                cx.notify();
+                            },
+                        ))
+                    })),
             )
             .child(div().text_sm().text_color(rgb(0x9aa3ad)).child("Events"))
             .child(

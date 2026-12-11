@@ -213,6 +213,7 @@ fn snapshot(seq: u64, ids: &[i32]) -> Event {
                 outline: Vec::new(),
                 items: ids.iter().map(|&id| item(id)).collect(),
                 net_names: Vec::new(),
+                ..BoardView::default()
             },
         },
     )

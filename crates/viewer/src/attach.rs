@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use oxitrace_protocol::transport::{Client, Endpoint};
 use oxitrace_protocol::{
-    BoardView, DiffView, Event, EventKind, ItemView, JobId, JobInfo, JobState, Phase, Request,
-    Response, SessionId, SessionOp,
+    BoardView, DiffView, Event, EventKind, ItemView, JobId, JobInfo, JobState, OverlayView, Phase,
+    Request, Response, SessionId, SessionOp,
 };
 
 const LOG_LIMIT: usize = 200;
@@ -37,6 +37,7 @@ pub struct BoardModel {
     pub outline: Vec<Vec<[i32; 2]>>,
     pub items: BTreeMap<i32, ItemView>,
     pub net_names: Vec<String>,
+    pub overlay: OverlayView,
 }
 
 impl BoardModel {
@@ -47,6 +48,7 @@ impl BoardModel {
             outline: board.outline,
             items: board.items.into_iter().map(|i| (i.id, i)).collect(),
             net_names: board.net_names,
+            overlay: board.overlay,
         }
     }
 
@@ -65,6 +67,10 @@ impl BoardModel {
 
         for item in diff.added.into_iter().chain(diff.changed) {
             self.items.insert(item.id, item);
+        }
+
+        if let Some(overlay) = diff.overlay {
+            self.overlay = overlay;
         }
     }
 }
@@ -235,6 +241,8 @@ pub fn group(value: i64) -> String {
 pub struct Attachment {
     state: Arc<Mutex<ViewState>>,
     stop: Arc<AtomicBool>,
+    endpoint: Endpoint,
+    target: Target,
 }
 
 impl Attachment {
@@ -242,7 +250,7 @@ impl Attachment {
         let state = Arc::new(Mutex::new(ViewState::new(target)));
         let stop = Arc::new(AtomicBool::new(false));
         let worker = Worker {
-            endpoint,
+            endpoint: endpoint.clone(),
             state: Arc::clone(&state),
             stop: Arc::clone(&stop),
         };
@@ -252,7 +260,38 @@ impl Attachment {
             Target::Session(session) => worker.follow_session(session),
         });
 
-        Attachment { state, stop }
+        Attachment {
+            state,
+            stop,
+            endpoint,
+            target,
+        }
+    }
+
+    pub fn cancel_job(&self) {
+        let Target::Job(job) = self.target else {
+            return;
+        };
+        let endpoint = self.endpoint.clone();
+        let state = Arc::clone(&self.state);
+
+        thread::spawn(move || {
+            let outcome = Client::connect(&endpoint)
+                .map_err(|e| e.to_string())
+                .and_then(|mut client| {
+                    client
+                        .request(&Request::Cancel { job })
+                        .map_err(|e| e.to_string())
+                });
+            let mut state = lock(&state);
+
+            match outcome {
+                Ok(Response::Error { message }) | Err(message) => state.push_log(message),
+                Ok(_) => state.push_log("Stop requested".to_string()),
+            }
+
+            state.revision += 1;
+        });
     }
 
     pub fn state(&self) -> MutexGuard<'_, ViewState> {
