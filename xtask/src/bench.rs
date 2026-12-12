@@ -133,7 +133,8 @@ fn reach_seconds(log: &Path, open: i64, fixed: f64) -> Option<f64> {
     Some(reached + fixed)
 }
 
-const USAGE: &str = "usage: bench [--fastroute PATH] [--topola PATH] [--tscircuit PATH] [FILTER]";
+const USAGE: &str =
+    "usage: bench [--runs N] [--fastroute PATH] [--topola PATH] [--tscircuit PATH] [FILTER]";
 
 fn competitor(tool: &str, path: &str, dsn: &Path, ses: &Path) -> Command {
     let mut command = Command::new(path);
@@ -186,6 +187,13 @@ fn run_competitor(tool: &str, bin: &str, dsn: &Path, ses: &Path, log: &Path) -> 
     Ok(side(dsn, ses, timing))
 }
 
+fn median_index<T>(values: &[T], key: impl Fn(&T) -> f64) -> usize {
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    order.sort_by(|&a, &b| key(&values[a]).total_cmp(&key(&values[b])));
+
+    order[(order.len() - 1) / 2]
+}
+
 fn columns(tool: &str) -> String {
     ["s", "mb", "open", "vias", "mm", "drc"]
         .map(|c| format!("{tool}_{c}"))
@@ -195,10 +203,20 @@ fn columns(tool: &str) -> String {
 pub fn bench(args: &[String]) -> Result<()> {
     let mut tools: Vec<(&str, &str)> = Vec::new();
     let mut filter = "";
+    let mut runs = 1;
     let mut rest = args.iter();
 
     while let Some(arg) = rest.next() {
         let tool = match arg.as_str() {
+            "--runs" => {
+                runs = rest
+                    .next()
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .filter(|&n| n > 0)
+                    .ok_or(USAGE)?;
+
+                continue;
+            }
             "--fastroute" => "fr",
             "--topola" => "topola",
             "--tscircuit" => "tsc",
@@ -235,37 +253,57 @@ pub fn bench(args: &[String]) -> Result<()> {
         let path = |suffix: &str| -> PathBuf { out.join(format!("{name}.{suffix}")) };
         fs::create_dir_all(&out)?;
         let input_open = input_open(&dsn).ok();
-        let fixed = fixed_seconds(&oxt, &dsn, &path("load.ses"), &path("load.log"))?;
+        let mut ours = Vec::new();
 
-        let mut ours = Command::new(&oxt);
-        ours.arg("-de")
-            .arg(&dsn)
-            .arg("-do")
-            .arg(path("oxt.ses"))
-            .arg(format!("--router.job_timeout=00:{}:00", MAX_SECONDS / 60));
-        let our_side = side(
-            &dsn,
-            &path("oxt.ses"),
-            run(ours, &path("oxt.ses"), &path("oxt.log"))?,
-        );
+        for i in 0..runs {
+            let fixed = fixed_seconds(&oxt, &dsn, &path("load.ses"), &path("load.log"))?;
+            let ses = path(&format!("oxt.{i}.ses"));
+            let log = path(&format!("oxt.{i}.log"));
+            let mut command = Command::new(&oxt);
+            command
+                .arg("-de")
+                .arg(&dsn)
+                .arg("-do")
+                .arg(&ses)
+                .arg(format!("--router.job_timeout=00:{}:00", MAX_SECONDS / 60));
+            let timing = run(command, &ses, &log)?;
+
+            ours.push((side(&dsn, &ses, timing), log, fixed));
+        }
+
+        let our_side = &ours[median_index(&ours, |(s, ..)| s.seconds)].0;
         let mut cells = vec![name.to_string(), our_side.cells()];
 
         for (tool, bin) in &tools {
-            let ses = path(&format!("{tool}.ses"));
-            let log = path(&format!("{tool}.log"));
+            let mut theirs = Vec::new();
 
-            let theirs = run_competitor(tool, bin, &dsn, &ses, &log)?;
+            for i in 0..runs {
+                let ses = path(&format!("{tool}.{i}.ses"));
+                let log = path(&format!("{tool}.{i}.log"));
+
+                theirs.push(run_competitor(tool, bin, &dsn, &ses, &log)?);
+            }
+
+            let theirs = &theirs[median_index(&theirs, |s| s.seconds)];
             let reach = theirs.metrics.and_then(|m| {
                 if input_open.is_some_and(|open| open <= m.unrouted) {
                     return Some(0.0);
                 }
 
-                reach_seconds(&path("oxt.log"), m.unrouted, fixed).or_else(|| {
-                    our_side
-                        .metrics
-                        .filter(|o| o.unrouted <= m.unrouted)
-                        .map(|_| our_side.seconds)
-                })
+                let reaches: Vec<f64> = ours
+                    .iter()
+                    .map(|(side, log, fixed)| {
+                        reach_seconds(log, m.unrouted, *fixed)
+                            .or_else(|| {
+                                side.metrics
+                                    .filter(|o| o.unrouted <= m.unrouted)
+                                    .map(|_| side.seconds)
+                            })
+                            .unwrap_or(f64::INFINITY)
+                    })
+                    .collect();
+
+                Some(reaches[median_index(&reaches, |&s| s)]).filter(|s| s.is_finite())
             });
 
             cells.push(theirs.cells());
