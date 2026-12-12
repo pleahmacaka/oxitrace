@@ -3,6 +3,8 @@
 use std::collections::BTreeSet;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use rustc_hash::FxHashMap;
+
 use oxitrace_geometry::{
     FloatLine, FloatPoint, IntBox, Point, Polyline, PolylineArea, PolylineShape, PolylineShapeOps,
     RegularTileShape, Shape, TileShape,
@@ -33,6 +35,14 @@ struct SliceCache {
     keepout_tiles: Option<Vec<TileShape>>,
 }
 
+#[derive(Clone, Debug)]
+struct PinGeometry {
+    center: Option<Point>,
+    shapes: Vec<Option<Shape>>,
+    edge_pin: bool,
+    gaps: Vec<f64>,
+}
+
 #[derive(Debug)]
 pub struct BoardOutline {
     pub shapes: Vec<PolylineShape>,
@@ -40,6 +50,7 @@ pub struct BoardOutline {
     edge_pin_nets_cross: bool,
     edge_pin_nets: BTreeSet<i32>,
     cache: Mutex<SliceCache>,
+    pin_geometry: Mutex<FxHashMap<i32, PinGeometry>>,
 }
 
 impl Clone for BoardOutline {
@@ -50,6 +61,12 @@ impl Clone for BoardOutline {
             edge_pin_nets_cross: self.edge_pin_nets_cross,
             edge_pin_nets: self.edge_pin_nets.clone(),
             cache: Mutex::new(self.cache().clone()),
+            pin_geometry: Mutex::new(
+                self.pin_geometry
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone(),
+            ),
         }
     }
 }
@@ -62,6 +79,7 @@ impl BoardOutline {
             edge_pin_nets_cross: false,
             edge_pin_nets: BTreeSet::new(),
             cache: Mutex::new(SliceCache::default()),
+            pin_geometry: Mutex::new(FxHashMap::default()),
         }
     }
 
@@ -458,11 +476,11 @@ impl BoardOutline {
                 continue;
             }
 
-            let edge_pin = self.is_edge_pin(&pin, board);
+            let first_layer = pin.first_layer(board);
+            let geometry = self.pin_geometry(&pin, board);
 
-            for layer in pin.first_layer(board)..=pin.last_layer(board) {
-                let Some(shape) = pin.drill_shape(board, (layer - pin.first_layer(board)) as usize)
-                else {
+            for (index, shape) in geometry.shapes.iter().enumerate() {
+                let Some(shape) = shape else {
                     continue;
                 };
 
@@ -470,10 +488,11 @@ impl BoardOutline {
                     continue;
                 }
 
-                let gap = if edge_pin {
+                let layer = first_layer + index as i32;
+                let gap = if geometry.edge_pin {
                     -1.0
                 } else {
-                    self.shape_gap(&shape)
+                    geometry.gaps[index]
                 };
                 let mut margin = 0;
                 let mut window_nets = Vec::new();
@@ -485,7 +504,7 @@ impl BoardOutline {
                         continue;
                     }
 
-                    if edge_pin || gap < f64::from(clearance) {
+                    if geometry.edge_pin || gap < f64::from(clearance) {
                         window_nets.push(net);
                         margin = margin
                             .max(clearance + board.rules.trace_half_width(net, layer) + HALF_WIDTH);
@@ -508,7 +527,9 @@ impl BoardOutline {
     }
 
     pub fn needs_edge_window(&self, item: &Item, board: &BasicBoard, pin: &Item) -> bool {
-        if self.is_edge_pin(pin, board) {
+        let geometry = self.pin_geometry(pin, board);
+
+        if geometry.edge_pin {
             return true;
         }
 
@@ -518,9 +539,10 @@ impl BoardOutline {
             return false;
         }
 
-        for layer in pin.first_layer(board)..=pin.last_layer(board) {
-            let Some(shape) = pin.drill_shape(board, (layer - pin.first_layer(board)) as usize)
-            else {
+        let first_layer = pin.first_layer(board);
+
+        for (index, shape) in geometry.shapes.iter().enumerate() {
+            let Some(shape) = shape else {
                 continue;
             };
 
@@ -528,7 +550,8 @@ impl BoardOutline {
                 continue;
             }
 
-            let gap = self.shape_gap(&shape);
+            let layer = first_layer + index as i32;
+            let gap = geometry.gaps[index];
 
             for &net in &nets {
                 let clearance = Self::outline_clearance_for_net(item, board, net, layer);
@@ -561,6 +584,43 @@ impl BoardOutline {
             .rules
             .clearance_matrix
             .value(item.clearance_class as i32, trace_class, layer, false)
+    }
+
+    fn pin_geometry(&self, pin: &Item, board: &BasicBoard) -> PinGeometry {
+        let first_layer = pin.first_layer(board);
+        let center = pin.drill_center_point(board);
+        let shapes: Vec<Option<Shape>> = (first_layer..=pin.last_layer(board))
+            .map(|layer| pin.drill_shape(board, (layer - first_layer) as usize))
+            .collect();
+        let mut known = self
+            .pin_geometry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        if let Some(geometry) = known.get(&pin.id)
+            && geometry.center == center
+            && geometry.shapes == shapes
+        {
+            return geometry.clone();
+        }
+
+        let edge_pin = self.is_edge_pin(pin, board);
+        let gaps = shapes
+            .iter()
+            .map(|shape| match shape {
+                Some(shape) if !edge_pin => self.shape_gap(shape),
+                _ => f64::INFINITY,
+            })
+            .collect();
+        let geometry = PinGeometry {
+            center,
+            shapes,
+            edge_pin,
+            gaps,
+        };
+        known.insert(pin.id, geometry.clone());
+
+        geometry
     }
 
     pub fn is_edge_pin(&self, pin: &Item, board: &BasicBoard) -> bool {

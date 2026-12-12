@@ -25,6 +25,12 @@ pub struct PolygonShape {
     convex_pieces: OnceLock<Option<Vec<TileShape>>>,
 }
 
+impl PartialEq for PolygonShape {
+    fn eq(&self, other: &Self) -> bool {
+        self.corners == other.corners
+    }
+}
+
 impl PolygonShape {
     pub fn new(polygon: &Polygon) -> PolygonShape {
         let polygon = if polygon.winding_number_after_closing() < 0 {

@@ -62,7 +62,7 @@ impl Ellipse {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     Tile(TileShape),
     Polygon(PolygonShape),
