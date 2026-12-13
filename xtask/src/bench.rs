@@ -243,6 +243,7 @@ pub fn bench(args: &[String]) -> Result<()> {
         )
         .collect::<Vec<_>>();
     let mut lines = vec![header.join("\t")];
+    println!("{}", lines[0]);
 
     for board in BOARDS.iter().filter(|b| b.contains(filter)) {
         let dsn = fixtures.join(format!("{board}.dsn"));
