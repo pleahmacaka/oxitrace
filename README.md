@@ -9,6 +9,13 @@ A PCB autorouter in Rust, ported from [Freerouting](https://github.com/freerouti
 
 Beyond the one-shot router it runs as a daemon that queues jobs, streams routing events, and serves them to a live viewer, an MCP server for agents, a REST API and a KiCad 9 IPC plugin.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/bench-dark.svg">
+  <img src="assets/bench-light.svg" alt="Routing 20 benchmark boards. Time to match fastroute's result: oxitrace 195.2 s, fastroute 348.0 s. Open connections left: oxitrace 17, fastroute 383, tscircuit 454, Topola 4,266.">
+</picture>
+
+Reproduce with `cargo xtask bench --runs 3 --fastroute PATH`.
+
 ## Installation
 
 ```sh
