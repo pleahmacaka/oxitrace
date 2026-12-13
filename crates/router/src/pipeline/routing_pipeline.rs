@@ -516,6 +516,7 @@ const MAX_RACE_ROUNDS: usize = 4;
 const RESIDUAL_ROUNDS: u32 = 3;
 const MEMORY_DROP_INTERVAL: Duration = Duration::from_millis(500);
 const TAIL_OPEN_LIMIT: i32 = 3;
+const SMALL_BOARD_CONNECTIONS: i32 = 16;
 const LEAD_RACER: usize = 1;
 const LEAD_HEAD_START: Duration = Duration::from_secs(1);
 const MIN_TAIL_GRACE: Duration = Duration::from_secs(8);
@@ -563,7 +564,11 @@ pub fn route_board_with(
         Arc::clone(&job),
     );
     let stop = Arc::new(AtomicBool::new(false));
-    let (racers, tail) = build_racers(settings, board, &job, &stop);
+    let (racers, tail) = if incomplete_count(board) <= SMALL_BOARD_CONNECTIONS {
+        (Vec::new(), Arc::default())
+    } else {
+        build_racers(settings, board, &job, &stop)
+    };
     let exit_stub_items = exit_stubs::apply(settings, board);
 
     if router_enabled && !job.is_timed_out() && racers.len() > 1 {
@@ -723,6 +728,7 @@ fn build_racers(
     let tail = Arc::new(TailWatch {
         racers: variants.len(),
         survivors: AtomicUsize::new(variants.len()),
+        entry_open: incomplete_count(board),
         ..TailWatch::default()
     });
     let racers = variants
@@ -755,6 +761,7 @@ pub struct TailWatch {
     reached: Mutex<Option<Instant>>,
     settled: Mutex<Vec<BTreeSet<i32>>>,
     racers: usize,
+    entry_open: i32,
     survivors: AtomicUsize,
     last_drop: Mutex<Option<Instant>>,
     best_open: Mutex<Option<i32>>,
@@ -812,7 +819,7 @@ impl TailWatch {
     }
 
     fn observe(&self, open: i32) {
-        if open > 0 && open <= TAIL_OPEN_LIMIT {
+        if open > 0 && open <= TAIL_OPEN_LIMIT && open < self.entry_open {
             self.reached
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
