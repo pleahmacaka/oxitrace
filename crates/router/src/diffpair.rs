@@ -12,7 +12,7 @@ use crate::pipeline::{
     ConnectionAttempt, ConnectionRouter, JobControl, RoutingSummary, route_board_with,
 };
 use crate::settings::RouterSettings;
-use crate::tune::{TuneGroup, net_length_mm, tune};
+use crate::tune::{MeanderStyle, Measure, TuneGroup, net_length_mm, tune};
 
 const PIECE_MM: f64 = 0.2;
 const MIN_RUN_MM: f64 = 0.6;
@@ -177,8 +177,9 @@ fn balance(
             tolerance_mm,
             target_mm: None,
             patterns: vec![pair.p.clone(), pair.n.clone()],
+            style: MeanderStyle::Square,
         };
-        tune(board, &[group], &[]);
+        tune(board, &[group], &Measure::default());
     }
 
     PairResult {

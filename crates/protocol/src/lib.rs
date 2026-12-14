@@ -359,6 +359,8 @@ pub enum SessionOp {
         groups: Vec<TuneGroupSpec>,
         #[serde(default)]
         layer_heights_mm: Vec<f64>,
+        #[serde(default)]
+        layer_delays_ps_per_mm: Vec<f64>,
     },
     Export {
         format: ExportFormat,
@@ -508,12 +510,16 @@ pub struct TuneGroupSpec {
     pub tolerance_mm: Option<f64>,
     #[serde(default)]
     pub target_mm: Option<f64>,
+    #[serde(default)]
+    pub style: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TunedNet {
     pub group: String,
     pub net: String,
+    #[serde(default)]
+    pub unit: String,
     pub target_mm: f64,
     pub before_mm: f64,
     pub after_mm: f64,

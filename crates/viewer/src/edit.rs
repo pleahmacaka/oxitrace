@@ -358,8 +358,10 @@ impl Worker {
                 nets,
                 tolerance_mm: None,
                 target_mm: None,
+                style: None,
             }],
             layer_heights_mm: Vec::new(),
+            layer_delays_ps_per_mm: Vec::new(),
         })?
         else {
             return Err("No length matching result received.".to_string());

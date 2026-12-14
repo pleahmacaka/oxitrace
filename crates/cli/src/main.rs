@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use oxitrace_analytics::{AnalyticsSink, JsonlSink, NullSink, default_data_dir};
 use oxitrace_board::drc::all_clearance_violations;
+use oxitrace_board::return_path::{ReturnPathReport, place_return_vias, return_path_report};
 use oxitrace_daemon::{Client, Endpoint, serve_with_analytics};
 use oxitrace_geometry::Point;
 use oxitrace_io::kicad::KiCadProject;
@@ -25,7 +26,7 @@ use oxitrace_router::drc_report::kicad_drc_report;
 use oxitrace_router::impedance::{self, Stackup, geometry};
 use oxitrace_router::net_incompletes::{incomplete_count, maximum_connections};
 use oxitrace_router::pipeline::{JobControl, RoutePhase, RoutingSummary, StopReason};
-use oxitrace_router::tune::{parse_layer_heights, parse_tune_file, tune};
+use oxitrace_router::tune::{Measure, matches_pattern, parse_layer_heights, parse_tune_file, tune};
 use oxitrace_scheduler::{
     LoadedBoard, SchedulerConfig, SessionWriter, unrouted_connections, zone_island_summaries,
 };
@@ -74,6 +75,18 @@ struct Cli {
 
     #[arg(long = "layer-heights", value_name = "MM,..")]
     layer_heights: Option<String>,
+
+    #[arg(long = "layer-delays", value_name = "PS_PER_MM,..")]
+    layer_delays: Option<String>,
+
+    #[arg(long = "si-nets", value_name = "PATTERN,..")]
+    si_nets: Option<String>,
+
+    #[arg(long = "return-vias", value_name = "NET")]
+    return_vias: Option<String>,
+
+    #[arg(long = "return-via-distance", value_name = "MM", default_value_t = 2.0)]
+    return_via_distance: f64,
 
     #[arg(long, value_name = "FILE")]
     pairs: Option<PathBuf>,
@@ -668,9 +681,10 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
     );
     let paired: Vec<serde_json::Value> = paired.iter().map(pair_line).collect();
     let tuned = match &cli.tune {
-        Some(path) => tune_lengths(&mut loaded.board, path, cli.layer_heights.as_deref())?,
+        Some(path) => tune_lengths(&mut loaded.board, path, cli)?,
         None => Vec::new(),
     };
+    let return_path = check_return_path(&mut loaded.board, cli)?;
     loaded.board.communication.observers = BoardObservers::default();
 
     if let Some(path) = &cli.trace_events {
@@ -715,6 +729,10 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
         report["zone_islands"] = serde_json::json!(zone_island_summaries(&loaded.board));
         report["tune"] = serde_json::json!(tuned);
         report["pairs"] = serde_json::json!(paired);
+
+        if let Some(return_path) = &return_path {
+            report["return_path"] = return_path_value(return_path);
+        }
         write_json(path, &report)?;
     }
 
@@ -1162,6 +1180,7 @@ fn impedance(args: &ImpedanceArgs) -> Result<(), String> {
     })?;
 
     println!("width {:.4} mm: {:.2} ohm", design.width_mm, design.ohms);
+    println!("delay {:.3} ps/mm", design.delay_ps_per_mm);
 
     if let (Some(gap), Some(diff)) = (design.gap_mm, design.diff_ohms) {
         println!("gap {gap:.4} mm: {diff:.2} ohm differential");
@@ -1417,18 +1436,110 @@ fn pair_line(r: &PairResult) -> serde_json::Value {
     })
 }
 
+fn check_return_path(
+    board: &mut BasicBoard,
+    cli: &Cli,
+) -> Result<Option<ReturnPathReport>, String> {
+    if cli.si_nets.is_none() && cli.return_vias.is_none() {
+        return Ok(None);
+    }
+
+    let patterns: Vec<&str> = cli
+        .si_nets
+        .as_deref()
+        .unwrap_or("*")
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    let nets = board
+        .rules
+        .nets
+        .all()
+        .iter()
+        .filter(|n| patterns.iter().any(|p| matches_pattern(p, &n.name)))
+        .map(|n| n.net_number)
+        .collect();
+    let return_net = match &cli.return_vias {
+        Some(name) => Some(
+            board
+                .rules
+                .nets
+                .get_by_name(name)
+                .first()
+                .map(|n| n.net_number)
+                .ok_or_else(|| format!("--return-vias: no net named {name}"))?,
+        ),
+        None => None,
+    };
+
+    if let Some(net) = return_net {
+        let placed = place_return_vias(board, &nets, net, cli.return_via_distance);
+        eprintln!("return vias: placed {placed}");
+    }
+
+    let report = return_path_report(board, &nets, return_net, cli.return_via_distance);
+    eprintln!(
+        "return path: {} traces over plane gaps or splits, {} layer changes without a return via within {} mm",
+        report.plane_crossings.len(),
+        report.layer_changes.len(),
+        cli.return_via_distance,
+    );
+
+    Ok(Some(report))
+}
+
+fn return_path_value(report: &ReturnPathReport) -> serde_json::Value {
+    let crossings: Vec<serde_json::Value> = report
+        .plane_crossings
+        .iter()
+        .map(|c| {
+            serde_json::json!({
+                "net": c.net,
+                "trace": c.trace,
+                "layer": c.layer,
+                "reference_layer": c.reference_layer,
+                "reference_nets": c.reference_nets,
+                "uncovered_mm": c.uncovered_mm,
+                "location": c.location,
+            })
+        })
+        .collect();
+    let changes: Vec<serde_json::Value> = report
+        .layer_changes
+        .iter()
+        .map(|c| {
+            serde_json::json!({
+                "net": c.net,
+                "via": c.via,
+                "layers": c.layers,
+                "return_nets": c.return_nets,
+                "nearest_return_mm": c.nearest_return_mm,
+                "location": c.location,
+            })
+        })
+        .collect();
+
+    serde_json::json!({ "plane_crossings": crossings, "layer_changes": changes })
+}
+
 fn tune_lengths(
     board: &mut BasicBoard,
     path: &Path,
-    layer_heights: Option<&str>,
+    cli: &Cli,
 ) -> Result<Vec<serde_json::Value>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let groups = parse_tune_file(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    let heights = layer_heights
-        .map(parse_layer_heights)
-        .transpose()?
-        .unwrap_or_default();
-    let results = tune(board, &groups, &heights);
+    let numbers = |list: Option<&str>| {
+        list.map(parse_layer_heights)
+            .transpose()
+            .map(Option::unwrap_or_default)
+    };
+    let measure = Measure {
+        layer_heights_mm: numbers(cli.layer_heights.as_deref())?,
+        layer_delays_ps_per_mm: numbers(cli.layer_delays.as_deref())?,
+    };
+    let results = tune(board, &groups, &measure);
 
     Ok(results
         .iter()
@@ -1438,16 +1549,17 @@ fn tune_lengths(
                 .find(|g| g.name == r.group)
                 .map_or(0.0, |g| g.tolerance_mm);
             let missing = r.missing_mm(tolerance);
+            let unit = r.unit;
 
             eprintln!(
-                "tune {}: {} {:.2} -> {:.2} mm of {:.2}{}",
+                "tune {}: {} {:.2} -> {:.2} {unit} of {:.2}{}",
                 r.group,
                 r.net,
                 r.before_mm,
                 r.after_mm,
                 r.target_mm,
                 if missing > 0.0 {
-                    format!(", {missing:.2} mm short (no room)")
+                    format!(", {missing:.2} {unit} short (no room)")
                 } else {
                     String::new()
                 },
@@ -1456,6 +1568,7 @@ fn tune_lengths(
             serde_json::json!({
                 "group": r.group,
                 "net": r.net,
+                "unit": r.unit,
                 "target_mm": r.target_mm,
                 "before_mm": r.before_mm,
                 "after_mm": r.after_mm,

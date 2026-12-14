@@ -7,9 +7,80 @@ use oxitrace_board::items::{Item, ItemKind};
 use oxitrace_geometry::{FloatPoint, IntPoint, Point, Polyline};
 use rustc_hash::FxHashMap;
 
+use crate::impedance::PS_PER_MM_IN_VACUUM;
+
 const AMPLITUDES_MM: [f64; 8] = [2.0, 1.5, 1.0, 0.75, 0.45, 0.3, 0.2, 0.15];
 const PROBE_MARGIN_UM: f64 = 5.0;
 const START_POSITIONS: usize = 6;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MeanderStyle {
+    #[default]
+    Square,
+    Mitered,
+}
+
+impl MeanderStyle {
+    pub fn parse(name: &str) -> Result<MeanderStyle, String> {
+        match name {
+            "square" => Ok(MeanderStyle::Square),
+            "mitered" => Ok(MeanderStyle::Mitered),
+            _ => Err(format!(
+                "unknown meander style {name}, expected square or mitered"
+            )),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Measure {
+    pub layer_heights_mm: Vec<f64>,
+    pub layer_delays_ps_per_mm: Vec<f64>,
+}
+
+impl Measure {
+    pub fn unit(&self) -> &'static str {
+        if self.layer_delays_ps_per_mm.is_empty() {
+            "mm"
+        } else {
+            "ps"
+        }
+    }
+
+    fn per_mm(&self, layer: i32) -> f64 {
+        if self.layer_delays_ps_per_mm.is_empty() {
+            return 1.0;
+        }
+
+        self.layer_delays_ps_per_mm
+            .get(layer as usize)
+            .copied()
+            .unwrap_or(PS_PER_MM_IN_VACUUM)
+    }
+
+    fn via_per_mm(&self) -> f64 {
+        let delays = &self.layer_delays_ps_per_mm;
+
+        if delays.is_empty() {
+            1.0
+        } else {
+            delays.iter().sum::<f64>() / delays.len() as f64
+        }
+    }
+
+    pub fn of_net(&self, board: &BasicBoard, net: i32) -> f64 {
+        let mm = board_unit_to_um(board) / 1000.0;
+        let mut total = 0.0;
+
+        for item in board.items().filter(|i| i.contains_net(net)) {
+            if let ItemKind::PolylineTrace(trace) = &item.kind {
+                total += trace.polyline.length_approx() * mm * self.per_mm(trace.layer);
+            }
+        }
+
+        total + via_length_mm(board, net, &self.layer_heights_mm) * self.via_per_mm()
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TuneGroup {
@@ -17,12 +88,14 @@ pub struct TuneGroup {
     pub tolerance_mm: f64,
     pub target_mm: Option<f64>,
     pub patterns: Vec<String>,
+    pub style: MeanderStyle,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TuneResult {
     pub group: String,
     pub net: String,
+    pub unit: &'static str,
     pub target_mm: f64,
     pub before_mm: f64,
     pub after_mm: f64,
@@ -56,19 +129,26 @@ pub fn parse_tune_file(text: &str) -> Result<Vec<TuneGroup>, String> {
                 tolerance_mm: 0.5,
                 target_mm: None,
                 patterns: Vec::new(),
+                style: MeanderStyle::Square,
             };
 
             for option in words {
                 let (key, value) = option
                     .split_once('=')
                     .ok_or_else(|| format!("line {}: expected key=value", number + 1))?;
-                let value: f64 = value
-                    .parse()
-                    .map_err(|_| format!("line {}: invalid number {value}", number + 1))?;
+                let number_value = || {
+                    value
+                        .parse::<f64>()
+                        .map_err(|_| format!("line {}: invalid number {value}", number + 1))
+                };
 
                 match key {
-                    "tolerance" => group.tolerance_mm = value.abs(),
-                    "target" => group.target_mm = Some(value),
+                    "tolerance" => group.tolerance_mm = number_value()?.abs(),
+                    "target" => group.target_mm = Some(number_value()?),
+                    "style" => {
+                        group.style = MeanderStyle::parse(value)
+                            .map_err(|e| format!("line {}: {e}", number + 1))?;
+                    }
                     _ => return Err(format!("line {}: unknown option {key}", number + 1)),
                 }
             }
@@ -118,22 +198,27 @@ pub fn matches_pattern(pattern: &str, name: &str) -> bool {
 }
 
 pub fn net_length_mm(board: &BasicBoard, net: i32, layer_heights_mm: &[f64]) -> f64 {
-    let mm = board_unit_to_um(board) / 1000.0;
+    Measure {
+        layer_heights_mm: layer_heights_mm.to_vec(),
+        layer_delays_ps_per_mm: Vec::new(),
+    }
+    .of_net(board, net)
+}
+
+fn via_length_mm(board: &BasicBoard, net: i32, layer_heights_mm: &[f64]) -> f64 {
+    if layer_heights_mm.is_empty() {
+        return 0.0;
+    }
+
     let mut length = 0.0;
     let mut trace_ends: Vec<(IntPoint, i32)> = Vec::new();
 
     for item in board.items().filter(|i| i.contains_net(net)) {
         if let ItemKind::PolylineTrace(trace) = &item.kind {
-            length += trace.polyline.length_approx() * mm;
-
             for corner in [0, trace.polyline.corner_count() - 1] {
                 trace_ends.push((rounded(trace.polyline.corner_approx(corner)), trace.layer));
             }
         }
-    }
-
-    if layer_heights_mm.is_empty() {
-        return length;
     }
 
     for item in board.items().filter(|i| i.contains_net(net) && i.is_via()) {
@@ -156,11 +241,7 @@ pub fn net_length_mm(board: &BasicBoard, net: i32, layer_heights_mm: &[f64]) -> 
     length
 }
 
-pub fn tune(
-    board: &mut BasicBoard,
-    groups: &[TuneGroup],
-    layer_heights_mm: &[f64],
-) -> Vec<TuneResult> {
+pub fn tune(board: &mut BasicBoard, groups: &[TuneGroup], measure: &Measure) -> Vec<TuneResult> {
     let mut results = Vec::new();
 
     for group in groups {
@@ -174,7 +255,7 @@ pub fn tune(
             .collect();
         let lengths: BTreeMap<i32, f64> = nets
             .iter()
-            .map(|(n, _)| (*n, net_length_mm(board, *n, layer_heights_mm)))
+            .map(|(n, _)| (*n, measure.of_net(board, *n)))
             .collect();
         let target = group
             .target_mm
@@ -185,15 +266,16 @@ pub fn tune(
             let wanted = target - group.tolerance_mm / 2.0 - before;
 
             if before < target - group.tolerance_mm && wanted > 0.0 {
-                lengthen_net(board, net, wanted);
+                lengthen_net(board, net, wanted, measure, group.style);
             }
 
             results.push(TuneResult {
                 group: group.name.clone(),
                 net: name,
+                unit: measure.unit(),
                 target_mm: target,
                 before_mm: before,
-                after_mm: net_length_mm(board, net, layer_heights_mm),
+                after_mm: measure.of_net(board, net),
             });
         }
     }
@@ -201,17 +283,27 @@ pub fn tune(
     results
 }
 
-fn lengthen_net(board: &mut BasicBoard, net: i32, mut missing_mm: f64) {
+fn lengthen_net(
+    board: &mut BasicBoard,
+    net: i32,
+    mut missing: f64,
+    measure: &Measure,
+    style: MeanderStyle,
+) {
     let mut tried = Vec::new();
 
-    while missing_mm > 0.01 {
+    while missing > 0.01 {
         let Some(trace) = longest_untried_trace(board, net, &tried) else {
             return;
         };
         tried.push(trace.id);
-        let before = net_length_mm(board, net, &[]);
-        meander(board, &trace, missing_mm);
-        missing_mm -= net_length_mm(board, net, &[]) - before;
+        let per_mm = match &trace.kind {
+            ItemKind::PolylineTrace(t) => measure.per_mm(t.layer),
+            _ => 1.0,
+        };
+        let before = measure.of_net(board, net);
+        meander(board, &trace, missing / per_mm, style);
+        missing -= measure.of_net(board, net) - before;
     }
 }
 
@@ -247,7 +339,7 @@ pub(crate) fn step(from: FloatPoint, to: FloatPoint) -> Option<(i32, i32)> {
     (straight && (sx, sy) != (0, 0)).then_some((sx, sy))
 }
 
-fn meander(board: &mut BasicBoard, trace_item: &Item, missing_mm: f64) -> f64 {
+fn meander(board: &mut BasicBoard, trace_item: &Item, missing_mm: f64, style: MeanderStyle) -> f64 {
     let ItemKind::PolylineTrace(trace) = &trace_item.kind else {
         return 0.0;
     };
@@ -259,7 +351,10 @@ fn meander(board: &mut BasicBoard, trace_item: &Item, missing_mm: f64) -> f64 {
     segments.sort_by(|a, b| b.1.total_cmp(&a.1));
 
     for (segment, _) in segments {
-        let added = meander_segment(board, trace_item, segment, missing_mm);
+        let added = match style {
+            MeanderStyle::Square => meander_segment(board, trace_item, segment, missing_mm),
+            MeanderStyle::Mitered => mitered_segment(board, trace_item, segment, missing_mm),
+        };
 
         if added > 0.0 {
             return added;
@@ -338,6 +433,177 @@ fn meander_segment(
     }
 
     0.0
+}
+
+fn mitered_segment(
+    board: &mut BasicBoard,
+    trace_item: &Item,
+    segment: usize,
+    missing_mm: f64,
+) -> f64 {
+    let ItemKind::PolylineTrace(trace) = &trace_item.kind else {
+        return 0.0;
+    };
+    let mm = board_unit_to_um(board) / 1000.0;
+    let corners = trace.polyline.corner_approx_arr();
+    let (from, to) = (corners[segment], corners[segment + 1]);
+    let length = from.distance(to);
+
+    if step(from, to).is_none() || length <= 0.0 {
+        return 0.0;
+    }
+
+    let direction = ((to.x - from.x) / length, (to.y - from.y) / length);
+    let width = 2.0 * f64::from(trace.half_width);
+    let clearance = f64::from(board.rules.clearance_matrix.value(
+        trace_item.clearance_class as i32,
+        trace_item.clearance_class as i32,
+        trace.layer,
+        false,
+    ));
+    let pitch = (3.0 * width).max(width + clearance);
+    let available = length - 2.0 * pitch;
+    let missing = missing_mm / mm;
+
+    for amplitude_mm in AMPLITUDES_MM {
+        let most_amplitude = amplitude_mm / mm;
+        let most = ((missing / (2.0 * most_amplitude)).ceil() as usize)
+            .min((available / pitch).floor().max(0.0) as usize);
+        let mut counts = vec![most, most / 2, 1];
+        counts.retain(|&c| c > 0 && c <= most);
+        counts.dedup();
+
+        for runs in counts {
+            let wave = |amplitude: f64, start: f64, side: f64| Wave {
+                base: from,
+                direction,
+                pitch,
+                amplitude,
+                runs,
+                start,
+                side,
+            };
+            let amplitude = fitted_amplitude(most_amplitude, missing, |a| wave(a, 0.0, 1.0).gain());
+            let slack = (available - pitch * runs as f64).max(0.0);
+
+            for position in 0..START_POSITIONS {
+                let start = slack * position as f64 / (START_POSITIONS - 1) as f64;
+
+                for side in [1.0, -1.0] {
+                    let shape = wave(amplitude, start, side);
+                    let mut new_corners: Vec<IntPoint> =
+                        corners[..=segment].iter().map(|c| rounded(*c)).collect();
+                    new_corners.extend(shape.points().into_iter().map(rounded));
+                    new_corners.extend(corners[segment + 1..].iter().map(|c| rounded(*c)));
+                    new_corners.dedup();
+
+                    if replace_if_clear(board, trace_item, &new_corners).is_some() {
+                        return shape.gain() * mm;
+                    }
+                }
+            }
+        }
+    }
+
+    0.0
+}
+
+fn fitted_amplitude(most: f64, wanted: f64, gain: impl Fn(f64) -> f64) -> f64 {
+    if gain(most) <= wanted {
+        return most;
+    }
+
+    let (mut low, mut high) = (0.0, most);
+
+    for _ in 0..40 {
+        let middle = (low + high) / 2.0;
+
+        if gain(middle) < wanted {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+
+    high
+}
+
+struct Wave {
+    base: FloatPoint,
+    direction: (f64, f64),
+    pitch: f64,
+    amplitude: f64,
+    runs: usize,
+    start: f64,
+    side: f64,
+}
+
+impl Wave {
+    fn local_corners(&self) -> Vec<(f64, f64)> {
+        let first = self.pitch + self.start;
+        let mut corners = vec![(first, 0.0)];
+        let mut along = first;
+
+        for run in 0..self.runs {
+            let level = if run % 2 == 0 { 1.0 } else { -1.0 } * self.side * self.amplitude;
+            corners.push((along, level));
+            along += self.pitch;
+            corners.push((along, level));
+        }
+
+        corners.push((along, 0.0));
+
+        corners
+    }
+
+    fn chamfered(&self) -> Vec<(f64, f64)> {
+        let square = self.local_corners();
+        let cut = self.pitch.min(self.amplitude) / 3.0;
+        let last = square.len() - 1;
+        let mut points = Vec::new();
+
+        for (i, &(x, y)) in square.iter().enumerate() {
+            let previous = if i == 0 { (x - 1.0, y) } else { square[i - 1] };
+            let next = if i == last {
+                (x + 1.0, y)
+            } else {
+                square[i + 1]
+            };
+            let toward = |(tx, ty): (f64, f64)| {
+                let length = (tx - x).hypot(ty - y);
+
+                (x + cut * (tx - x) / length, y + cut * (ty - y) / length)
+            };
+
+            points.push(toward(previous));
+            points.push(toward(next));
+        }
+
+        points
+    }
+
+    fn gain(&self) -> f64 {
+        let points = self.chamfered();
+        let path: f64 = points
+            .windows(2)
+            .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+            .sum();
+        let first = points.first().map_or(0.0, |p| p.0);
+        let last = points.last().map_or(0.0, |p| p.0);
+
+        path - (last - first)
+    }
+
+    fn points(&self) -> Vec<FloatPoint> {
+        let (dx, dy) = self.direction;
+
+        self.chamfered()
+            .into_iter()
+            .map(|(a, h)| {
+                FloatPoint::new(self.base.x + a * dx - h * dy, self.base.y + a * dy + h * dx)
+            })
+            .collect()
+    }
 }
 
 struct Bumps {

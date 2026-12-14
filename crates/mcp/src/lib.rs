@@ -214,6 +214,10 @@ pub struct TuneGroupParams {
     pub nets: Vec<String>,
     pub tolerance_mm: Option<f64>,
     pub target_mm: Option<f64>,
+    #[schemars(
+        description = "Meander shape: square (default, one-sided bumps) or mitered (45 degree corners, alternating both sides of the trace)"
+    )]
+    pub style: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -253,6 +257,10 @@ pub struct TuneParams {
         description = "Height of each copper layer from the top in mm, so via lengths count as in KiCad"
     )]
     pub layer_heights_mm: Option<Vec<f64>>,
+    #[schemars(
+        description = "Propagation delay of each copper layer in ps/mm (the impedance tool reports it). When given, nets are matched by delay: tolerance and target are then in ps"
+    )]
+    pub layer_delays_ps_per_mm: Option<Vec<f64>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -596,6 +604,7 @@ impl OxtServer {
                 "ohms": d.ohms,
                 "gap_mm": d.gap_mm,
                 "diff_ohms": d.diff_ohms,
+                "delay_ps_per_mm": d.delay_ps_per_mm,
             })),
             Err(e) => failure(e),
         }
@@ -614,9 +623,11 @@ impl OxtServer {
                     nets: g.nets,
                     tolerance_mm: g.tolerance_mm,
                     target_mm: g.target_mm,
+                    style: g.style,
                 })
                 .collect(),
             layer_heights_mm: p.layer_heights_mm.unwrap_or_default(),
+            layer_delays_ps_per_mm: p.layer_delays_ps_per_mm.unwrap_or_default(),
         };
 
         self.session_tool(p.session, op).await

@@ -1,0 +1,436 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::TAU;
+
+use geo::{
+    BooleanOps, Coord, Euclidean, Intersects, Length, LineString, MultiLineString, MultiPolygon,
+};
+use oxitrace_geometry::{FloatPoint, IntPoint, Point};
+
+use crate::actions::forced_via_inserter::{self, ViaRequest};
+use crate::drc::board_unit_to_um;
+use crate::facade::BasicBoard;
+use crate::items::{Item, ItemKind};
+use crate::optimize::trace_shover::ShoveDepths;
+use crate::rules::via_info::ViaInfo;
+use crate::zone_islands::area_polygon;
+
+const PLACEMENT_ANGLES: usize = 16;
+const PLACEMENT_STEP_UM: f64 = 50.0;
+
+#[derive(Clone, Debug)]
+pub struct PlaneCrossing {
+    pub net: String,
+    pub trace: i32,
+    pub layer: String,
+    pub reference_layer: String,
+    pub reference_nets: Vec<String>,
+    pub uncovered_mm: f64,
+    pub location: [f64; 2],
+}
+
+#[derive(Clone, Debug)]
+pub struct LayerChange {
+    pub net: String,
+    pub via: i32,
+    pub layers: Vec<String>,
+    pub return_nets: Vec<String>,
+    pub nearest_return_mm: Option<f64>,
+    pub location: [f64; 2],
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ReturnPathReport {
+    pub plane_crossings: Vec<PlaneCrossing>,
+    pub layer_changes: Vec<LayerChange>,
+}
+
+struct Planes {
+    by_layer: BTreeMap<i32, Vec<(i32, MultiPolygon)>>,
+    copper: BTreeMap<i32, MultiPolygon>,
+}
+
+impl Planes {
+    fn of(board: &BasicBoard) -> Planes {
+        let mut by_layer: BTreeMap<i32, Vec<(i32, MultiPolygon)>> = BTreeMap::new();
+
+        for item in board.items().filter(|i| i.is_conduction_area()) {
+            let ItemKind::ConductionArea(conduction) = &item.kind else {
+                continue;
+            };
+            let Some(polygon) = conduction.area.area(item, board).and_then(area_polygon) else {
+                continue;
+            };
+            let net = item.net_numbers.first().copied().unwrap_or(0);
+            let planes = by_layer.entry(item.first_layer(board)).or_default();
+
+            match planes.iter_mut().find(|(n, _)| *n == net) {
+                Some((_, copper)) => *copper = copper.union(&MultiPolygon(vec![polygon])),
+                None => planes.push((net, MultiPolygon(vec![polygon]))),
+            }
+        }
+
+        let copper = by_layer
+            .iter()
+            .map(|(&layer, planes)| {
+                let all = planes
+                    .iter()
+                    .fold(MultiPolygon(Vec::new()), |all, (_, c)| all.union(c));
+
+                (layer, all)
+            })
+            .collect();
+
+        Planes { by_layer, copper }
+    }
+
+    fn nets(&self) -> BTreeSet<i32> {
+        self.by_layer
+            .values()
+            .flatten()
+            .map(|(net, _)| *net)
+            .collect()
+    }
+
+    fn references(&self, board: &BasicBoard, layer: i32) -> Vec<i32> {
+        let distance = |other: i32| layer_distance(board, layer, other);
+        let nearest = self
+            .by_layer
+            .keys()
+            .filter(|&&l| l != layer)
+            .map(|&l| distance(l))
+            .fold(f64::INFINITY, f64::min);
+
+        self.by_layer
+            .keys()
+            .copied()
+            .filter(|&l| l != layer && distance(l) <= nearest + 1e-9)
+            .collect()
+    }
+
+    fn nets_at(&self, layer: i32, at: FloatPoint) -> Vec<i32> {
+        let point = Coord { x: at.x, y: at.y };
+
+        self.by_layer
+            .get(&layer)
+            .into_iter()
+            .flatten()
+            .filter(|(_, copper)| copper.intersects(&point))
+            .map(|(net, _)| *net)
+            .collect()
+    }
+}
+
+fn layer_distance(board: &BasicBoard, a: i32, b: i32) -> f64 {
+    let z = |l: i32| {
+        board
+            .layer_structure
+            .layers
+            .get(l as usize)
+            .and_then(|l| l.z_mm)
+    };
+
+    match (z(a), z(b)) {
+        (Some(za), Some(zb)) => (za - zb).abs(),
+        _ => f64::from((a - b).abs()),
+    }
+}
+
+fn net_name(board: &BasicBoard, net: i32) -> String {
+    board
+        .rules
+        .nets
+        .get(net)
+        .map_or_else(|| net.to_string(), |n| n.name.clone())
+}
+
+fn layer_name(board: &BasicBoard, layer: i32) -> String {
+    board
+        .layer_structure
+        .layers
+        .get(layer as usize)
+        .map_or_else(|| layer.to_string(), |l| l.name.clone())
+}
+
+fn trace_line(item: &Item) -> Option<(i32, LineString)> {
+    let ItemKind::PolylineTrace(trace) = &item.kind else {
+        return None;
+    };
+    let corners: Vec<(f64, f64)> = trace
+        .polyline
+        .corner_approx_arr()
+        .iter()
+        .map(|c| (c.x, c.y))
+        .collect();
+
+    Some((trace.layer, LineString::from(corners)))
+}
+
+fn signal_nets(nets: &BTreeSet<i32>, excluded: &BTreeSet<i32>) -> BTreeSet<i32> {
+    nets.iter()
+        .copied()
+        .filter(|n| !excluded.contains(n))
+        .collect()
+}
+
+pub fn return_path_report(
+    board: &BasicBoard,
+    nets: &BTreeSet<i32>,
+    return_net: Option<i32>,
+    max_distance_mm: f64,
+) -> ReturnPathReport {
+    let planes = Planes::of(board);
+    let mm = board_unit_to_um(board) / 1000.0;
+    let mut excluded = planes.nets();
+    excluded.extend(return_net);
+    let nets = signal_nets(nets, &excluded);
+    let mut report = ReturnPathReport::default();
+
+    for item in board
+        .items()
+        .filter(|i| i.net_numbers.iter().any(|n| nets.contains(n)))
+    {
+        let Some((layer, line)) = trace_line(item) else {
+            continue;
+        };
+        let ItemKind::PolylineTrace(trace) = &item.kind else {
+            continue;
+        };
+        let lines = MultiLineString(vec![line]);
+        let minimum = 4.0 * f64::from(trace.half_width);
+
+        for reference in planes.references(board, layer) {
+            let uncovered = planes.copper[&reference].clip(&lines, true);
+            let length = Euclidean.length(&uncovered);
+            let reference_nets: Vec<i32> = planes.by_layer[&reference]
+                .iter()
+                .filter(|(_, c)| Euclidean.length(&c.clip(&lines, false)) > minimum)
+                .map(|(net, _)| *net)
+                .collect();
+
+            if length <= minimum && reference_nets.len() < 2 {
+                continue;
+            }
+
+            let at = uncovered
+                .0
+                .first()
+                .and_then(|l| l.0.first())
+                .or_else(|| lines.0[0].0.first())
+                .map_or([0.0, 0.0], |c| [c.x, c.y]);
+
+            report.plane_crossings.push(PlaneCrossing {
+                net: net_name(board, item.net_numbers[0]),
+                trace: item.id,
+                layer: layer_name(board, layer),
+                reference_layer: layer_name(board, reference),
+                reference_nets: reference_nets.iter().map(|&n| net_name(board, n)).collect(),
+                uncovered_mm: length * mm,
+                location: at,
+            });
+        }
+    }
+
+    for change in layer_changes(board, &planes, &nets, return_net) {
+        let nearest = nearest_return(board, change.center, &change.return_nets);
+
+        if nearest.is_some_and(|d| d * mm <= max_distance_mm) {
+            continue;
+        }
+
+        report.layer_changes.push(LayerChange {
+            net: net_name(board, change.net),
+            via: change.via,
+            layers: change
+                .layers
+                .iter()
+                .map(|&l| layer_name(board, l))
+                .collect(),
+            return_nets: change
+                .return_nets
+                .iter()
+                .map(|&n| net_name(board, n))
+                .collect(),
+            nearest_return_mm: nearest.map(|d| d * mm),
+            location: [change.center.x, change.center.y],
+        });
+    }
+
+    report
+}
+
+struct Change {
+    net: i32,
+    via: i32,
+    center: FloatPoint,
+    layers: BTreeSet<i32>,
+    return_nets: BTreeSet<i32>,
+}
+
+fn layer_changes(
+    board: &BasicBoard,
+    planes: &Planes,
+    nets: &BTreeSet<i32>,
+    return_net: Option<i32>,
+) -> Vec<Change> {
+    let mut changes = Vec::new();
+
+    for via in board.items().filter(|i| i.is_via()) {
+        let Some(&net) = via.net_numbers.iter().find(|n| nets.contains(n)) else {
+            continue;
+        };
+        let Some(center) = via.drill_center_point(board).map(|p| p.to_float()) else {
+            continue;
+        };
+        let layers: BTreeSet<i32> = board
+            .items()
+            .filter(|i| i.contains_net(net))
+            .filter_map(|i| match &i.kind {
+                ItemKind::PolylineTrace(t) => {
+                    let corners = t.polyline.corner_approx_arr();
+                    let ends = [corners.first(), corners.last()];
+
+                    ends.into_iter()
+                        .flatten()
+                        .any(|c| c.distance(center) < 1.0)
+                        .then_some(t.layer)
+                }
+                _ => None,
+            })
+            .collect();
+
+        if layers.len() < 2 {
+            continue;
+        }
+
+        let return_nets: BTreeSet<i32> = match return_net {
+            Some(n) => BTreeSet::from([n]),
+            None => layers
+                .iter()
+                .flat_map(|&l| planes.references(board, l))
+                .flat_map(|r| planes.nets_at(r, center))
+                .collect(),
+        };
+
+        if return_nets.is_empty() {
+            continue;
+        }
+
+        changes.push(Change {
+            net,
+            via: via.id,
+            center,
+            layers,
+            return_nets,
+        });
+    }
+
+    changes
+}
+
+fn spans_layers(item: &Item, board: &BasicBoard) -> bool {
+    item.first_layer(board) < item.last_layer(board)
+}
+
+fn nearest_return(
+    board: &BasicBoard,
+    center: FloatPoint,
+    return_nets: &BTreeSet<i32>,
+) -> Option<f64> {
+    board
+        .items()
+        .filter(|i| matches!(i.kind, ItemKind::Via(_) | ItemKind::Pin(_)))
+        .filter(|i| i.net_numbers.iter().any(|n| return_nets.contains(n)))
+        .filter(|i| spans_layers(i, board))
+        .filter_map(|i| i.drill_center_point(board))
+        .map(|p| p.to_float().distance(center))
+        .min_by(f64::total_cmp)
+}
+
+fn return_via_info(board: &BasicBoard, net: i32, layers: &BTreeSet<i32>) -> Option<ViaInfo> {
+    let padstacks = board.library.padstacks.as_ref()?;
+    let rule = board
+        .rules
+        .nets
+        .get(net)
+        .and_then(|n| board.rules.net_classes.get(n.net_class()).via_rule())
+        .or_else(|| board.rules.default_via_rule())?;
+    let (low, high) = (*layers.first()?, *layers.last()?);
+
+    board
+        .rules
+        .via_rules
+        .get(rule)
+        .vias()
+        .iter()
+        .map(|&v| board.rules.via_infos.get(v))
+        .find(|info| {
+            padstacks
+                .get(info.padstack())
+                .is_some_and(|p| p.from_layer() <= low && p.to_layer() >= high)
+        })
+        .cloned()
+}
+
+pub fn place_return_vias(
+    board: &mut BasicBoard,
+    nets: &BTreeSet<i32>,
+    return_net: i32,
+    max_distance_mm: f64,
+) -> usize {
+    let planes = Planes::of(board);
+    let mut excluded = planes.nets();
+    excluded.insert(return_net);
+    let nets = signal_nets(nets, &excluded);
+    let units_per_mm = 1000.0 / board_unit_to_um(board);
+    let max_distance = max_distance_mm * units_per_mm;
+    let step = PLACEMENT_STEP_UM * units_per_mm / 1000.0;
+    let return_nets = BTreeSet::from([return_net]);
+    let clearance_class = board.rules.nets.get(return_net).map_or(1, |n| {
+        board
+            .rules
+            .net_classes
+            .get(n.net_class())
+            .trace_clearance_class()
+    });
+    let mut placed = 0;
+
+    for change in layer_changes(board, &planes, &nets, Some(return_net)) {
+        if nearest_return(board, change.center, &return_nets).is_some_and(|d| d <= max_distance) {
+            continue;
+        }
+
+        let Some(info) = return_via_info(board, return_net, &change.layers) else {
+            continue;
+        };
+        let mut radius = step;
+
+        'search: while radius <= max_distance {
+            for k in 0..PLACEMENT_ANGLES {
+                let angle = TAU * k as f64 / PLACEMENT_ANGLES as f64;
+                let at = Point::Int(IntPoint::new(
+                    (change.center.x + radius * angle.cos()).round() as i32,
+                    (change.center.y + radius * angle.sin()).round() as i32,
+                ));
+                let request = || ViaRequest {
+                    via_info: &info,
+                    location: &at,
+                    net_numbers: std::slice::from_ref(&return_net),
+                    trace_pen_half_width_arr: None,
+                    trace_clearance_class: clearance_class,
+                    attach_smd_allowed: Some(false),
+                };
+
+                if forced_via_inserter::check(board, request(), ShoveDepths::new(0, 0))
+                    && forced_via_inserter::insert(board, request(), ShoveDepths::new(0, 0))
+                {
+                    placed += 1;
+                    break 'search;
+                }
+            }
+
+            radius += step;
+        }
+    }
+
+    placed
+}

@@ -222,7 +222,7 @@ fn shape_polygon(shape: &Shape) -> Option<Polygon> {
     (points.len() >= 3).then(|| Polygon::new(ring(&points), Vec::new()))
 }
 
-fn area_polygon(area: &Area) -> Option<Polygon> {
+pub(crate) fn area_polygon(area: &Area) -> Option<Polygon> {
     match area {
         Area::Shape(shape) => shape_polygon(shape),
         Area::Polyline(polyline) => {

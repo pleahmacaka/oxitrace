@@ -16,7 +16,7 @@ use oxitrace_protocol::{
 };
 use oxitrace_router::net_incompletes::{incomplete_count, incomplete_counts, maximum_connections};
 use oxitrace_router::pipeline::{ConnectionAttempt, ConnectionRouter};
-use oxitrace_router::tune::{TuneGroup, tune};
+use oxitrace_router::tune::{MeanderStyle, Measure, TuneGroup, tune};
 
 use crate::diagnosis::{net_name, unrouted_connections};
 use crate::render::render_png;
@@ -201,7 +201,14 @@ impl Session {
             SessionOp::Tune {
                 groups,
                 layer_heights_mm,
-            } => self.tune(groups, &layer_heights_mm),
+                layer_delays_ps_per_mm,
+            } => self.tune(
+                groups,
+                Measure {
+                    layer_heights_mm,
+                    layer_delays_ps_per_mm,
+                },
+            ),
             SessionOp::Export { format } => self.export(format)?,
             SessionOp::Render { width, height } => Response::File {
                 name: "preview.png".to_string(),
@@ -670,23 +677,34 @@ impl Session {
         Response::Unrouted { total, connections }
     }
 
-    fn tune(&mut self, groups: Vec<TuneGroupSpec>, layer_heights_mm: &[f64]) -> Response {
+    fn tune(&mut self, groups: Vec<TuneGroupSpec>, measure: Measure) -> Response {
+        let groups = match groups
+            .into_iter()
+            .map(|g| {
+                Ok(TuneGroup {
+                    name: g.name,
+                    tolerance_mm: g.tolerance_mm.unwrap_or(0.5).abs(),
+                    target_mm: g.target_mm,
+                    patterns: g.nets,
+                    style: g
+                        .style
+                        .as_deref()
+                        .map_or(Ok(MeanderStyle::Square), MeanderStyle::parse)?,
+                })
+            })
+            .collect::<Result<Vec<TuneGroup>, String>>()
+        {
+            Ok(groups) => groups,
+            Err(message) => return Response::Error { message },
+        };
         let before = ItemSnapshot::of(self.board());
         self.checkpoint();
-        let groups: Vec<TuneGroup> = groups
-            .into_iter()
-            .map(|g| TuneGroup {
-                name: g.name,
-                tolerance_mm: g.tolerance_mm.unwrap_or(0.5).abs(),
-                target_mm: g.target_mm,
-                patterns: g.nets,
-            })
-            .collect();
-        let results = tune(&mut self.loaded.board, &groups, layer_heights_mm)
+        let results = tune(&mut self.loaded.board, &groups, &measure)
             .into_iter()
             .map(|r| TunedNet {
                 group: r.group,
                 net: r.net,
+                unit: r.unit.to_string(),
                 target_mm: r.target_mm,
                 before_mm: r.before_mm,
                 after_mm: r.after_mm,

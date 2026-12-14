@@ -1,6 +1,7 @@
 use std::f64::consts::{E, PI};
 
 const FREE_SPACE_OHMS: f64 = 376.730_313_668;
+pub const PS_PER_MM_IN_VACUUM: f64 = 3.335_640_952;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Geometry {
@@ -50,6 +51,21 @@ impl Stackup {
                 2.0 * z0 * (1.0 - 0.347 * (-2.9 * gap_mm / spacing).exp())
             }
         }
+    }
+
+    pub fn effective_permittivity(&self, width_mm: f64) -> f64 {
+        let er = self.permittivity;
+
+        match self.geometry {
+            Geometry::Microstrip { height_mm } => {
+                (er + 1.0) / 2.0 + (er - 1.0) / 2.0 / (1.0 + 12.0 * height_mm / width_mm).sqrt()
+            }
+            Geometry::Stripline { .. } => er,
+        }
+    }
+
+    pub fn delay_ps_per_mm(&self, width_mm: f64) -> f64 {
+        PS_PER_MM_IN_VACUUM * self.effective_permittivity(width_mm).sqrt()
     }
 
     pub fn width_for(&self, ohms: f64) -> Option<f64> {
@@ -153,6 +169,7 @@ pub struct Target {
 pub struct Design {
     pub width_mm: f64,
     pub ohms: f64,
+    pub delay_ps_per_mm: f64,
     pub gap_mm: Option<f64>,
     pub diff_ohms: Option<f64>,
 }
@@ -202,6 +219,7 @@ impl Stackup {
         Ok(Design {
             width_mm,
             ohms: self.single_ended_ohms(width_mm),
+            delay_ps_per_mm: self.delay_ps_per_mm(width_mm),
             gap_mm,
             diff_ohms: gap_mm.map(|g| self.differential_ohms(width_mm, g)),
         })

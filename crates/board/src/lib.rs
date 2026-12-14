@@ -9,6 +9,7 @@ pub mod library;
 pub mod optimize;
 pub mod plane_connectivity;
 mod registry;
+pub mod return_path;
 pub mod rules;
 pub mod searchtree;
 pub mod state;
