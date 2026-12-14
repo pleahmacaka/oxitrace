@@ -567,7 +567,7 @@ pub fn route_board_with(
     let (racers, tail) = if incomplete_count(board) <= SMALL_BOARD_CONNECTIONS {
         (Vec::new(), Arc::default())
     } else {
-        build_racers(settings, board, &job, &stop)
+        build_racers(settings, board, Vec::new(), &job, &stop)
     };
     let exit_stub_items = exit_stubs::apply(settings, board);
 
@@ -582,7 +582,7 @@ pub fn route_board_with(
             let entry = restarted_from
                 .take()
                 .or_else(|| (rounds > 1).then(|| board.clone()));
-            let (winner, cut) = race(board, round.0, &stop, &round.1);
+            let (winner, cut, mut alternates) = race(board, round.0, &stop, &round.1);
 
             let improved = match entry {
                 Some(entry)
@@ -612,10 +612,17 @@ pub fn route_board_with(
             if retry {
                 residual_rounds += 1;
                 restarted_from = Some(std::mem::replace(board, input.clone()));
+                alternates.clear();
             }
 
             rounds += 1;
-            round = build_racers(&perturbed(settings, residual_rounds), board, &job, &stop);
+            round = build_racers(
+                &perturbed(settings, residual_rounds),
+                board,
+                alternates,
+                &job,
+                &stop,
+            );
         }
     } else if router_enabled && !job.is_timed_out() {
         router = autoroute(board, router, true);
@@ -721,10 +728,14 @@ fn repair_new_violations(board: &mut BasicBoard, settings: &RouterSettings, job:
 fn build_racers(
     settings: &RouterSettings,
     board: &BasicBoard,
+    alternates: Vec<BasicBoard>,
     job: &Arc<JobBudget>,
     stop: &Arc<AtomicBool>,
-) -> (Vec<BatchAutorouter>, Arc<TailWatch>) {
+) -> (Vec<(BatchAutorouter, Option<BasicBoard>)>, Arc<TailWatch>) {
     let variants = race_variants(settings, board);
+    let neck = Strategy::find("continue-auto-neck")
+        .filter(|s| !applicable(&[*s], settings, false).is_empty());
+    let mut spare = alternates.into_iter();
     let tail = Arc::new(TailWatch {
         racers: variants.len(),
         survivors: AtomicUsize::new(variants.len()),
@@ -734,7 +745,24 @@ fn build_racers(
     let racers = variants
         .into_iter()
         .enumerate()
-        .map(|(rank, (variant, forward, name))| {
+        .map(|(rank, (mut variant, forward, mut name))| {
+            let start = if name.starts_with("shuffle-") {
+                spare.next()
+            } else {
+                None
+            };
+
+            if start.is_some() {
+                variant = settings.clone();
+                variant.autoroute_max_threads = 1;
+
+                if let Some(neck) = neck {
+                    neck.apply(&mut variant);
+                }
+
+                name = format!("alternate-{rank}");
+            }
+
             let control = RaceControl {
                 parent: Arc::clone(job),
                 stop: Arc::clone(stop),
@@ -746,10 +774,11 @@ fn build_racers(
 
             let remove = !variant.fanout_enabled;
 
-            let mut racer = BatchAutorouter::new(board, variant, remove, budget);
+            let source = start.as_ref().unwrap_or(board);
+            let mut racer = BatchAutorouter::new(source, variant, remove, budget);
             racer.strategy_name = Some(name);
 
-            racer
+            (racer, start)
         })
         .collect();
 
@@ -978,10 +1007,10 @@ fn autoroute(
 
 fn race(
     board: &mut BasicBoard,
-    racers: Vec<BatchAutorouter>,
+    racers: Vec<(BatchAutorouter, Option<BasicBoard>)>,
     stop: &AtomicBool,
     tail: &TailWatch,
-) -> (BatchAutorouter, bool) {
+) -> (BatchAutorouter, bool, Vec<BasicBoard>) {
     let winner = OnceLock::new();
     let started = Instant::now();
     let (done, finishes) = mpsc::channel();
@@ -989,7 +1018,7 @@ fn race(
         let handles = racers
             .into_iter()
             .enumerate()
-            .map(|(i, racer)| {
+            .map(|(i, (racer, start))| {
                 let shared = &*board;
                 let winner = &winner;
                 let done = done.clone();
@@ -999,7 +1028,7 @@ fn race(
                         tail.wait_for_lead(started, stop);
                     }
 
-                    let mut copy = shared.clone();
+                    let mut copy = start.unwrap_or_else(|| shared.clone());
 
                     let racer = autoroute(&mut copy, racer, false);
                     let cancelled = racer.job.is_cancelled();
@@ -1043,10 +1072,28 @@ fn race(
                 .unwrap_or_default()
         });
     let (_, _, copy, racer) = finished.swap_remove(pick);
+    let mut seen = vec![open_nets(&copy)];
     *board = copy;
     stop.store(false, AtomicOrdering::Relaxed);
+    finished.sort_by(|a, b| a.1.rank(&b.1));
 
-    (racer, cut && winner.get().is_none())
+    let alternates = finished
+        .into_iter()
+        .filter(|f| f.1.unrouted <= TAIL_OPEN_LIMIT)
+        .filter_map(|(_, _, copy, _)| {
+            let open = open_nets(&copy);
+
+            if seen.contains(&open) {
+                return None;
+            }
+
+            seen.push(open);
+
+            Some(copy)
+        })
+        .collect();
+
+    (racer, cut && winner.get().is_none(), alternates)
 }
 
 fn open_nets(board: &BasicBoard) -> BTreeSet<i32> {
