@@ -54,7 +54,7 @@ struct Planes {
 
 impl Planes {
     fn of(board: &BasicBoard) -> Planes {
-        let mut by_layer: BTreeMap<i32, Vec<(i32, MultiPolygon)>> = BTreeMap::new();
+        let mut zones: BTreeMap<i32, Vec<(i32, geo::Polygon)>> = BTreeMap::new();
 
         for item in board.items().filter(|i| i.is_conduction_area()) {
             let ItemKind::ConductionArea(conduction) = &item.kind else {
@@ -64,13 +64,17 @@ impl Planes {
                 continue;
             };
             let net = item.net_numbers.first().copied().unwrap_or(0);
-            let planes = by_layer.entry(item.first_layer(board)).or_default();
 
-            match planes.iter_mut().find(|(n, _)| *n == net) {
-                Some((_, copper)) => *copper = copper.union(&MultiPolygon(vec![polygon])),
-                None => planes.push((net, MultiPolygon(vec![polygon]))),
-            }
+            zones
+                .entry(item.first_layer(board))
+                .or_default()
+                .push((net, polygon));
         }
+
+        let by_layer: BTreeMap<i32, Vec<(i32, MultiPolygon)>> = zones
+            .into_iter()
+            .map(|(layer, zones)| (layer, nested_zones_first(zones)))
+            .collect();
 
         let copper = by_layer
             .iter()
@@ -121,6 +125,31 @@ impl Planes {
             .map(|(net, _)| *net)
             .collect()
     }
+}
+
+fn nested_zones_first(mut zones: Vec<(i32, geo::Polygon)>) -> Vec<(i32, MultiPolygon)> {
+    let mut planes: Vec<(i32, MultiPolygon)> = Vec::new();
+
+    for (net, _) in &zones {
+        if !planes.iter().any(|(n, _)| n == net) {
+            planes.push((*net, MultiPolygon(Vec::new())));
+        }
+    }
+
+    zones.sort_by(|a, b| a.1.unsigned_area().total_cmp(&b.1.unsigned_area()));
+    let mut taken = MultiPolygon(Vec::new());
+
+    for (net, polygon) in zones {
+        let zone = MultiPolygon(vec![polygon]);
+        let free = zone.difference(&taken);
+        taken = taken.union(&zone);
+
+        if let Some((_, copper)) = planes.iter_mut().find(|(n, _)| *n == net) {
+            *copper = copper.union(&free);
+        }
+    }
+
+    planes
 }
 
 fn layer_distance(board: &BasicBoard, a: i32, b: i32) -> f64 {
@@ -192,49 +221,29 @@ pub fn plane_gap_keepouts(board: &BasicBoard, net: i32) -> Vec<(i32, Area)> {
         )
         .to_polygon(),
     ]);
-    let pins: Vec<geo::Point> = board
+    let pins: Vec<(geo::Point, f64)> = board
         .items()
         .filter(|i| i.is_pin() && i.contains_net(net))
         .map(|i| {
             let b = i.bounding_box(board);
-
-            geo::Point::new(
+            let center = geo::Point::new(
                 (f64::from(b.ll.x) + f64::from(b.ur.x)) / 2.0,
                 (f64::from(b.ll.y) + f64::from(b.ur.y)) / 2.0,
-            )
+            );
+            let half_size = f64::from((b.ur.x - b.ll.x).max(b.ur.y - b.ll.y)) / 2.0;
+
+            (center, half_size)
         })
         .collect();
 
     (0..board.layer_structure.layers.len() as i32)
-        .filter_map(|layer| Some((layer, *planes.references(board, layer).first()?)))
-        .flat_map(|(layer, reference)| {
-            let copper = &planes.copper[&reference];
-            let escapes = pins.iter().fold(MultiPolygon(Vec::new()), |all, pin| {
-                let reach = Euclidean.distance(copper, pin) + margin;
-                let square = Rect::new(
-                    Coord {
-                        x: pin.x() - reach,
-                        y: pin.y() - reach,
-                    },
-                    Coord {
-                        x: pin.x() + reach,
-                        y: pin.y() + reach,
-                    },
-                );
-
-                all.union(&MultiPolygon(vec![square.to_polygon()]))
-            });
-            let splits = planes.by_layer[&reference]
-                .iter()
-                .filter(|_| planes.by_layer[&reference].len() > 1)
-                .flat_map(|(_, c)| &c.0)
-                .fold(MultiPolygon(Vec::new()), |all, p| {
-                    all.union(&p.exterior().buffer(margin))
-                });
-            let gaps = everything
-                .difference(copper)
-                .union(&splits)
-                .difference(&escapes);
+        .flat_map(|layer| {
+            let gaps = planes
+                .references(board, layer)
+                .into_iter()
+                .map(|reference| reference_gaps(&planes, reference, &everything, &pins, margin))
+                .reduce(|all, gaps| all.intersection(&gaps))
+                .unwrap_or(MultiPolygon(Vec::new()));
 
             gaps.0
                 .into_iter()
@@ -244,6 +253,45 @@ pub fn plane_gap_keepouts(board: &BasicBoard, net: i32) -> Vec<(i32, Area)> {
                 .collect::<Vec<_>>()
         })
         .collect()
+}
+
+fn reference_gaps(
+    planes: &Planes,
+    reference: i32,
+    everything: &MultiPolygon,
+    pins: &[(geo::Point, f64)],
+    margin: f64,
+) -> MultiPolygon {
+    let copper = &planes.copper[&reference];
+    let escapes = pins
+        .iter()
+        .fold(MultiPolygon(Vec::new()), |all, (pin, half_size)| {
+            let reach = Euclidean.distance(copper, pin) + margin + half_size;
+            let square = Rect::new(
+                Coord {
+                    x: pin.x() - reach,
+                    y: pin.y() - reach,
+                },
+                Coord {
+                    x: pin.x() + reach,
+                    y: pin.y() + reach,
+                },
+            );
+
+            all.union(&MultiPolygon(vec![square.to_polygon()]))
+        });
+    let splits = planes.by_layer[&reference]
+        .iter()
+        .filter(|_| planes.by_layer[&reference].len() > 1)
+        .flat_map(|(_, c)| &c.0)
+        .fold(MultiPolygon(Vec::new()), |all, p| {
+            all.union(&p.exterior().buffer(margin))
+        });
+
+    everything
+        .difference(copper)
+        .union(&splits)
+        .difference(&escapes)
 }
 
 fn polyline(ring: &LineString) -> Option<PolylineShape> {
@@ -292,26 +340,38 @@ pub fn return_path_report(
         let lines = MultiLineString(vec![line]);
         let minimum = 4.0 * f64::from(trace.half_width);
 
-        for reference in planes.references(board, layer) {
-            let uncovered = planes.copper[&reference].clip(&lines, true);
-            let length = Euclidean.length(&uncovered);
-            let reference_nets: Vec<i32> = planes.by_layer[&reference]
-                .iter()
-                .filter(|(_, c)| Euclidean.length(&c.clip(&lines, false)) > minimum)
-                .map(|(net, _)| *net)
-                .collect();
+        let references = planes.references(board, layer);
+        let broken: Vec<(i32, f64, Vec<i32>, [f64; 2])> = references
+            .iter()
+            .filter_map(|&reference| {
+                let uncovered = planes.copper[&reference].clip(&lines, true);
+                let length = Euclidean.length(&uncovered);
+                let reference_nets: Vec<i32> = planes.by_layer[&reference]
+                    .iter()
+                    .filter(|(_, c)| Euclidean.length(&c.clip(&lines, false)) > minimum)
+                    .map(|(net, _)| *net)
+                    .collect();
 
-            if length <= minimum && reference_nets.len() < 2 {
-                continue;
-            }
+                if length <= minimum && reference_nets.len() < 2 {
+                    return None;
+                }
 
-            let at = uncovered
-                .0
-                .first()
-                .and_then(|l| l.0.first())
-                .or_else(|| lines.0[0].0.first())
-                .map_or([0.0, 0.0], |c| [c.x, c.y]);
+                let at = uncovered
+                    .0
+                    .first()
+                    .and_then(|l| l.0.first())
+                    .or_else(|| lines.0[0].0.first())
+                    .map_or([0.0, 0.0], |c| [c.x, c.y]);
 
+                Some((reference, length, reference_nets, at))
+            })
+            .collect();
+
+        if broken.len() < references.len() {
+            continue;
+        }
+
+        for (reference, length, reference_nets, at) in broken {
             report.plane_crossings.push(PlaneCrossing {
                 net: net_name(board, item.net_numbers[0]),
                 trace: item.id,
