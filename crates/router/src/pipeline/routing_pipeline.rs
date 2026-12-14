@@ -514,6 +514,7 @@ impl FallbackRunner<'_> {
 
 const MAX_RACE_ROUNDS: usize = 4;
 const RESIDUAL_ROUNDS: u32 = 3;
+const FIRST_RESIDUAL_LEVEL: u32 = 3;
 const MEMORY_DROP_INTERVAL: Duration = Duration::from_millis(500);
 const TAIL_OPEN_LIMIT: i32 = 3;
 const SMALL_BOARD_CONNECTIONS: i32 = 16;
@@ -1170,8 +1171,9 @@ fn perturbed(settings: &RouterSettings, residual_rounds: u32) -> RouterSettings 
     let mut next = settings.clone();
 
     if residual_rounds > 0 {
-        next.via_costs = settings.via_costs * (1 + residual_rounds as i32);
-        next.shuffle_seed = settings.shuffle_seed + u64::from(residual_rounds);
+        let level = residual_rounds + FIRST_RESIDUAL_LEVEL - 1;
+        next.via_costs = settings.via_costs * (1 + level as i32);
+        next.shuffle_seed = settings.shuffle_seed + u64::from(level);
     }
 
     next
