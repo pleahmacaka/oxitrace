@@ -160,6 +160,10 @@ pub enum Response {
         results: Vec<TunedNet>,
         diff: DiffCounts,
     },
+    ReturnPath {
+        summary: ReturnPathSummary,
+        diff: DiffCounts,
+    },
     File {
         name: String,
         bytes: Vec<u8>,
@@ -362,6 +366,16 @@ pub enum SessionOp {
         #[serde(default)]
         layer_delays_ps_per_mm: Vec<f64>,
     },
+    ReturnPath {
+        #[serde(default)]
+        nets: Vec<String>,
+        #[serde(default)]
+        return_net: Option<String>,
+        #[serde(default)]
+        place: bool,
+        #[serde(default)]
+        max_distance_mm: Option<f64>,
+    },
     Export {
         format: ExportFormat,
     },
@@ -532,6 +546,34 @@ pub struct NetLength {
     pub traces: usize,
     pub vias: usize,
     pub unrouted: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlaneCrossingSummary {
+    pub net: String,
+    pub trace: i32,
+    pub layer: String,
+    pub reference_layer: String,
+    pub reference_nets: Vec<String>,
+    pub uncovered_mm: f64,
+    pub location: [f64; 2],
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LayerChangeSummary {
+    pub net: String,
+    pub via: i32,
+    pub layers: Vec<String>,
+    pub return_nets: Vec<String>,
+    pub nearest_return_mm: Option<f64>,
+    pub location: [f64; 2],
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReturnPathSummary {
+    pub placed: usize,
+    pub plane_crossings: Vec<PlaneCrossingSummary>,
+    pub layer_changes: Vec<LayerChangeSummary>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

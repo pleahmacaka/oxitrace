@@ -14,21 +14,22 @@ use std::sync::Arc;
 
 use oxitrace_analytics::{AnalyticsSink, JsonlSink, NullSink, default_data_dir};
 use oxitrace_board::drc::all_clearance_violations;
-use oxitrace_board::return_path::{ReturnPathReport, place_return_vias, return_path_report};
 use oxitrace_daemon::{Client, Endpoint, serve_with_analytics};
 use oxitrace_geometry::Point;
 use oxitrace_io::kicad::KiCadProject;
 use oxitrace_protocol::{
-    JobId, JobInfo, JobState, Request, Response, RouteOptions, SessionId, ViolationSummary,
+    JobId, JobInfo, JobState, Request, Response, ReturnPathSummary, RouteOptions, SessionId,
+    ViolationSummary,
 };
 use oxitrace_router::diffpair::{DiffPair, PairResult, parse_pairs_file, route_with_pairs};
 use oxitrace_router::drc_report::kicad_drc_report;
 use oxitrace_router::impedance::{self, Stackup, geometry};
 use oxitrace_router::net_incompletes::{incomplete_count, maximum_connections};
 use oxitrace_router::pipeline::{JobControl, RoutePhase, RoutingSummary, StopReason};
-use oxitrace_router::tune::{Measure, matches_pattern, parse_layer_heights, parse_tune_file, tune};
+use oxitrace_router::tune::{Measure, parse_layer_heights, parse_tune_file, tune};
 use oxitrace_scheduler::{
-    LoadedBoard, SchedulerConfig, SessionWriter, unrouted_connections, zone_island_summaries,
+    DEFAULT_RETURN_VIA_DISTANCE_MM, LoadedBoard, SchedulerConfig, SessionWriter, check_return_path,
+    unrouted_connections, zone_island_summaries,
 };
 
 #[global_allocator]
@@ -85,7 +86,7 @@ struct Cli {
     #[arg(long = "return-vias", value_name = "NET")]
     return_vias: Option<String>,
 
-    #[arg(long = "return-via-distance", value_name = "MM", default_value_t = 2.0)]
+    #[arg(long = "return-via-distance", value_name = "MM", default_value_t = DEFAULT_RETURN_VIA_DISTANCE_MM)]
     return_via_distance: f64,
 
     #[arg(long, value_name = "FILE")]
@@ -684,7 +685,7 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
         Some(path) => tune_lengths(&mut loaded.board, path, cli)?,
         None => Vec::new(),
     };
-    let return_path = check_return_path(&mut loaded.board, cli)?;
+    let return_path = return_path_check(&mut loaded.board, cli)?;
     loaded.board.communication.observers = BoardObservers::default();
 
     if let Some(path) = &cli.trace_events {
@@ -731,7 +732,7 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
         report["pairs"] = serde_json::json!(paired);
 
         if let Some(return_path) = &return_path {
-            report["return_path"] = return_path_value(return_path);
+            report["return_path"] = serde_json::json!(return_path);
         }
         write_json(path, &report)?;
     }
@@ -1436,91 +1437,44 @@ fn pair_line(r: &PairResult) -> serde_json::Value {
     })
 }
 
-fn check_return_path(
+fn return_path_check(
     board: &mut BasicBoard,
     cli: &Cli,
-) -> Result<Option<ReturnPathReport>, String> {
+) -> Result<Option<ReturnPathSummary>, String> {
     if cli.si_nets.is_none() && cli.return_vias.is_none() {
         return Ok(None);
     }
 
-    let patterns: Vec<&str> = cli
+    let patterns: Vec<String> = cli
         .si_nets
         .as_deref()
-        .unwrap_or("*")
+        .unwrap_or_default()
         .split(',')
         .map(str::trim)
         .filter(|p| !p.is_empty())
+        .map(str::to_string)
         .collect();
-    let nets = board
-        .rules
-        .nets
-        .all()
-        .iter()
-        .filter(|n| patterns.iter().any(|p| matches_pattern(p, &n.name)))
-        .map(|n| n.net_number)
-        .collect();
-    let return_net = match &cli.return_vias {
-        Some(name) => Some(
-            board
-                .rules
-                .nets
-                .get_by_name(name)
-                .first()
-                .map(|n| n.net_number)
-                .ok_or_else(|| format!("--return-vias: no net named {name}"))?,
-        ),
-        None => None,
-    };
+    let summary = check_return_path(
+        board,
+        &patterns,
+        cli.return_vias.as_deref(),
+        true,
+        cli.return_via_distance,
+    )
+    .map_err(|e| format!("--return-vias: {e}"))?;
 
-    if let Some(net) = return_net {
-        let placed = place_return_vias(board, &nets, net, cli.return_via_distance);
-        eprintln!("return vias: placed {placed}");
+    if cli.return_vias.is_some() {
+        eprintln!("return vias: placed {}", summary.placed);
     }
 
-    let report = return_path_report(board, &nets, return_net, cli.return_via_distance);
     eprintln!(
         "return path: {} traces over plane gaps or splits, {} layer changes without a return via within {} mm",
-        report.plane_crossings.len(),
-        report.layer_changes.len(),
+        summary.plane_crossings.len(),
+        summary.layer_changes.len(),
         cli.return_via_distance,
     );
 
-    Ok(Some(report))
-}
-
-fn return_path_value(report: &ReturnPathReport) -> serde_json::Value {
-    let crossings: Vec<serde_json::Value> = report
-        .plane_crossings
-        .iter()
-        .map(|c| {
-            serde_json::json!({
-                "net": c.net,
-                "trace": c.trace,
-                "layer": c.layer,
-                "reference_layer": c.reference_layer,
-                "reference_nets": c.reference_nets,
-                "uncovered_mm": c.uncovered_mm,
-                "location": c.location,
-            })
-        })
-        .collect();
-    let changes: Vec<serde_json::Value> = report
-        .layer_changes
-        .iter()
-        .map(|c| {
-            serde_json::json!({
-                "net": c.net,
-                "via": c.via,
-                "layers": c.layers,
-                "return_nets": c.return_nets,
-                "nearest_return_mm": c.nearest_return_mm,
-                "location": c.location,
-            })
-        })
-        .collect();
-
-    serde_json::json!({ "plane_crossings": crossings, "layer_changes": changes })
+    Ok(Some(summary))
 }
 
 fn tune_lengths(

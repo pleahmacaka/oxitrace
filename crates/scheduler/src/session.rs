@@ -20,6 +20,7 @@ use oxitrace_router::tune::{MeanderStyle, Measure, TuneGroup, tune};
 
 use crate::diagnosis::{net_name, unrouted_connections};
 use crate::render::render_png;
+use crate::return_path::{DEFAULT_RETURN_VIA_DISTANCE_MM, check_return_path};
 use crate::routing::{LoadedBoard, apply_route_options, diff_pairs, route_with};
 use crate::views::{board_view, diff_view, zone_island_summaries};
 use crate::{JobHandle, JobOutput, Scheduler};
@@ -209,6 +210,17 @@ impl Session {
                     layer_delays_ps_per_mm,
                 },
             ),
+            SessionOp::ReturnPath {
+                nets,
+                return_net,
+                place,
+                max_distance_mm,
+            } => self.return_path(
+                &nets,
+                return_net.as_deref(),
+                place,
+                max_distance_mm.unwrap_or(DEFAULT_RETURN_VIA_DISTANCE_MM),
+            )?,
             SessionOp::Export { format } => self.export(format)?,
             SessionOp::Render { width, height } => Response::File {
                 name: "preview.png".to_string(),
@@ -715,6 +727,33 @@ impl Session {
             results,
             diff: self.changed_since(&before),
         }
+    }
+
+    fn return_path(
+        &mut self,
+        nets: &[String],
+        return_net: Option<&str>,
+        place: bool,
+        max_distance_mm: f64,
+    ) -> Result<Response, String> {
+        let before = ItemSnapshot::of(self.board());
+
+        if place {
+            self.checkpoint();
+        }
+
+        let summary = check_return_path(
+            &mut self.loaded.board,
+            nets,
+            return_net,
+            place,
+            max_distance_mm,
+        )?;
+
+        Ok(Response::ReturnPath {
+            summary,
+            diff: self.changed_since(&before),
+        })
     }
 
     fn net_lengths(&self, net: Option<&str>, limit: Option<usize>) -> Result<Response, String> {

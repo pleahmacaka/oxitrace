@@ -247,6 +247,25 @@ pub struct ImpedanceParams {
 }
 
 #[derive(Deserialize, JsonSchema)]
+pub struct ReturnPathParams {
+    pub session: Option<SessionId>,
+    #[schemars(description = "Signal nets to check (names, * matches any text); default all nets")]
+    pub nets: Option<Vec<String>>,
+    #[schemars(
+        description = "Net of the return vias, for example GND. Without it the return nets are the plane nets under each via"
+    )]
+    pub return_net: Option<String>,
+    #[schemars(
+        description = "Place a via of return_net next to each signal via that changes layers without one nearby"
+    )]
+    pub place: Option<bool>,
+    #[schemars(
+        description = "Largest distance from a signal via to its return via in mm (default 2)"
+    )]
+    pub max_distance_mm: Option<f64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub struct TuneParams {
     pub session: Option<SessionId>,
     #[schemars(
@@ -608,6 +627,20 @@ impl OxtServer {
             })),
             Err(e) => failure(e),
         }
+    }
+
+    #[tool(
+        description = "Return path check: traces that run over a gap or a split in their reference plane, and signal vias that change layers without a return via nearby. With place, adds the missing return vias where they fit without clearance violations (undoable)."
+    )]
+    async fn return_path(&self, Parameters(p): Parameters<ReturnPathParams>) -> ToolResult {
+        let op = SessionOp::ReturnPath {
+            nets: p.nets.unwrap_or_default(),
+            return_net: p.return_net,
+            place: p.place.unwrap_or(false),
+            max_distance_mm: p.max_distance_mm,
+        };
+
+        self.session_tool(p.session, op).await
     }
 
     #[tool(
