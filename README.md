@@ -11,7 +11,7 @@ Beyond the one-shot router it runs as a daemon that queues jobs, streams routing
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/bench-dark.svg">
-  <img src="assets/bench-light.svg" alt="Routing 20 benchmark boards. Time to match fastroute's result: oxitrace 110.0 s, fastroute 347.1 s. Open connections left: oxitrace 16, fastroute 383, tscircuit 454, Topola 4,266.">
+  <img src="assets/bench-light.svg" alt="Routing 20 benchmark boards. Time to match fastroute's result: oxitrace 99.2 s, fastroute 347.5 s. Open connections left: oxitrace 16, fastroute 383, tscircuit 454, Topola 4,266.">
 </picture>
 
 Reproduce with `cargo xtask bench --runs 3 --fastroute PATH`.
