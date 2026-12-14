@@ -710,7 +710,12 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
 
     if cli.avoid_plane_gaps {
         let nets = si_nets(&loaded.board, &si_patterns(cli));
-        let moved = avoid_plane_gaps(&mut loaded.board, &loaded.settings, &nets);
+        let moved = avoid_plane_gaps(
+            &mut loaded.board,
+            &loaded.settings,
+            &nets,
+            cli.return_via_distance,
+        );
         eprintln!("plane gaps: rerouted {moved} nets off gaps and splits");
     }
 

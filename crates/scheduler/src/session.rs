@@ -750,7 +750,12 @@ impl Session {
         let rerouted = if avoid_gaps {
             let checked = si_nets(self.board(), nets);
 
-            avoid_plane_gaps(&mut self.loaded.board, &self.loaded.settings, &checked)
+            avoid_plane_gaps(
+                &mut self.loaded.board,
+                &self.loaded.settings,
+                &checked,
+                max_distance_mm,
+            )
         } else {
             0
         };
