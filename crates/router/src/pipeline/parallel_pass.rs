@@ -337,51 +337,57 @@ impl BatchAutorouter {
                     break;
                 }
 
-                let Ok((ticket, outcome)) = results.recv() else {
+                let Ok(first) = results.recv() else {
                     break;
                 };
-                let Some(work) = in_flight.remove(&ticket) else {
-                    break;
-                };
+                let ready: Vec<_> = std::iter::once(first).chain(results.try_iter()).collect();
 
-                if stopping {
-                    continue;
-                }
-                let raced = net_commits.get(&work.net).copied().unwrap_or(0) != work.commits_seen;
-                let fresh = !raced || !already_joined(board, &work, &outcome);
-                let (state, ripped) = if fresh && outcome.copyable && apply(board, &outcome) {
-                    self.job.progress(board);
-                    self.connection_router
-                        .necked_route_nets
-                        .extend(&outcome.necked_nets);
+                for (ticket, outcome) in ready {
+                    let Some(work) = in_flight.remove(&ticket) else {
+                        continue;
+                    };
 
-                    (outcome.state, outcome.ripped)
-                } else if work.retries < MAX_RETRIES {
-                    queue.push_front(Work {
-                        retries: work.retries + 1,
-                        ..work
-                    });
+                    if stopping {
+                        continue;
+                    }
+                    let raced =
+                        net_commits.get(&work.net).copied().unwrap_or(0) != work.commits_seen;
+                    let fresh = !raced || !already_joined(board, &work, &outcome);
+                    let (state, ripped) = if fresh && outcome.copyable && apply(board, &outcome) {
+                        self.job.progress(board);
+                        self.job.candidate(board);
+                        self.connection_router
+                            .necked_route_nets
+                            .extend(&outcome.necked_nets);
 
-                    continue;
-                } else {
-                    self.route_live(board, &work, pass_no)
-                };
+                        (outcome.state, outcome.ripped)
+                    } else if work.retries < MAX_RETRIES {
+                        queue.push_front(Work {
+                            retries: work.retries + 1,
+                            ..work
+                        });
 
-                stale = true;
-                *net_commits.entry(work.net).or_default() += 1;
+                        continue;
+                    } else {
+                        self.route_live(board, &work, pass_no)
+                    };
 
-                if self.ripup_memory.is_kept_away(work.net) {
-                    kept_away_nets_attempted.insert(work.net);
-                }
+                    stale = true;
+                    *net_commits.entry(work.net).or_default() += 1;
 
-                self.record_attempt(board, &work.item, work.net, state, &ripped, pass_no);
+                    if self.ripup_memory.is_kept_away(work.net) {
+                        kept_away_nets_attempted.insert(work.net);
+                    }
 
-                match state {
-                    AutorouteAttemptState::Routed => routed += 1,
-                    AutorouteAttemptState::AlreadyConnected
-                    | AutorouteAttemptState::NoUnconnectedNets
-                    | AutorouteAttemptState::ConnectedToPlane => {}
-                    _ => not_routed += 1,
+                    self.record_attempt(board, &work.item, work.net, state, &ripped, pass_no);
+
+                    match state {
+                        AutorouteAttemptState::Routed => routed += 1,
+                        AutorouteAttemptState::AlreadyConnected
+                        | AutorouteAttemptState::NoUnconnectedNets
+                        | AutorouteAttemptState::ConnectedToPlane => {}
+                        _ => not_routed += 1,
+                    }
                 }
             }
             drop(job_sender);

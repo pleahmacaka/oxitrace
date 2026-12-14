@@ -393,6 +393,7 @@ impl BatchAutorouter {
 
         'items: for item in &items {
             self.job.progress(board);
+            self.job.candidate(board);
 
             for &net in &item.net_numbers {
                 if self.is_stop_requested() {

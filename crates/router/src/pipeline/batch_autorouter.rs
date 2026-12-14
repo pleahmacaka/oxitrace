@@ -54,6 +54,8 @@ pub trait JobControl: Send + Sync {
 
     fn progress(&self, _board: &BasicBoard) {}
 
+    fn candidate(&self, _board: &BasicBoard) {}
+
     fn settled(&self, _open: &BTreeSet<i32>) -> bool {
         false
     }
@@ -104,6 +106,14 @@ impl JobBudget {
     pub fn progress(&self, board: &BasicBoard) {
         if let Some(control) = &self.control {
             control.progress(board);
+        }
+    }
+
+    pub fn candidate(&self, board: &BasicBoard) {
+        if let Some(control) = &self.control
+            && !self.deterministic
+        {
+            control.candidate(board);
         }
     }
 

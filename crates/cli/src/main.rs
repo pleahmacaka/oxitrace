@@ -406,6 +406,9 @@ const IGNORED_VALUE_FLAGS: [&str; 7] = ["-host", "-l", "-dct", "-ll", "-us", "-h
 
 const IGNORED_FLAGS: [&str; 4] = ["-dl", "-im", "-da", "-help"];
 
+const CANDIDATE_COST_RATIO: u32 = 20;
+const MIN_CANDIDATE_INTERVAL: Duration = Duration::from_millis(5);
+
 const IGNORED_SETTING_PREFIXES: [&str; 8] = [
     "--gui.",
     "--logging.",
@@ -655,6 +658,7 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
         writer: loaded.session_writer(&file_name(output)),
         output: output.to_path_buf(),
         best: Mutex::new(i32::MAX),
+        next_candidate: Mutex::new(started),
         ndjson: match cli.progress_format.as_str() {
             "none" => false,
             "ndjson" => true,
@@ -1372,7 +1376,16 @@ struct Progress {
     writer: SessionWriter,
     output: PathBuf,
     best: Mutex<i32>,
+    next_candidate: Mutex<Instant>,
     ndjson: bool,
+}
+
+impl Progress {
+    fn save(&self, board: &BasicBoard) {
+        if let Ok(bytes) = self.writer.write(board) {
+            let _ = std::fs::write(&self.output, bytes);
+        }
+    }
 }
 
 impl JobControl for Progress {
@@ -1407,15 +1420,40 @@ impl JobControl for Progress {
             println!("{line}");
         }
 
+        *self
+            .next_candidate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Instant::now();
         let mut best = self.best.lock().unwrap_or_else(PoisonError::into_inner);
 
         if unrouted <= *best {
             *best = unrouted;
-
-            if let Ok(bytes) = self.writer.write(board) {
-                let _ = std::fs::write(&self.output, bytes);
-            }
+            self.save(board);
         }
+    }
+
+    fn candidate(&self, board: &BasicBoard) {
+        let Ok(mut next) = self.next_candidate.try_lock() else {
+            return;
+        };
+        let checked = Instant::now();
+
+        if checked < *next {
+            return;
+        }
+
+        let unrouted = incomplete_count(board);
+        let mut best = self.best.lock().unwrap_or_else(PoisonError::into_inner);
+
+        if unrouted < *best {
+            *best = unrouted;
+            let seconds = self.started.elapsed().as_secs_f64();
+            eprintln!("{seconds:9.3}s autoroute progress: {unrouted} unrouted");
+            self.save(board);
+        }
+
+        *next =
+            Instant::now() + (checked.elapsed() * CANDIDATE_COST_RATIO).max(MIN_CANDIDATE_INTERVAL);
     }
 }
 

@@ -895,6 +895,10 @@ impl JobControl for RaceControl {
             self.parent.progress(board);
         }
     }
+
+    fn candidate(&self, board: &BasicBoard) {
+        self.parent.candidate(board);
+    }
 }
 
 fn race_variants(
