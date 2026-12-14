@@ -3,12 +3,13 @@
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind};
 use oxitrace_board::structure::FixedState;
-use oxitrace_geometry::{Line, Polyline, PolylineShapeOps};
+use oxitrace_geometry::{FloatPoint, Line, Polyline, PolylineShapeOps};
 
 use super::autoroute_engine::TRACE_WIDTH_TOLERANCE;
 use super::maze_list_element::MazeListElement;
 use super::maze_search_element::Adjustment;
 use super::maze_search_engine::{ALREADY_RIPPED_COSTS, MazeSearchEngine};
+use crate::congestion::RIPUP_WEIGHT;
 use crate::expansion::ExpandableObject;
 use crate::path::connection::Connection;
 
@@ -162,6 +163,16 @@ impl MazeSearchEngine<'_> {
 
         ripup_cost /= detour;
         ripup_cost *= fanout_via_cost_factor;
+
+        if let Some(congestion) = &ctrl.congestion {
+            let b = obstacle_item.bounding_box(self.board);
+            let center = FloatPoint::new(
+                (f64::from(b.ll.x) + f64::from(b.ur.x)) / 2.0,
+                (f64::from(b.ll.y) + f64::from(b.ur.y)) / 2.0,
+            );
+            let layer = obstacle_item.first_layer(self.board);
+            ripup_cost *= 1.0 + RIPUP_WEIGHT * congestion.at(layer, center);
+        }
 
         (ripup_cost as i32).clamp(1, i32::MAX / 100)
     }

@@ -1,6 +1,7 @@
 pub mod autoroute_attempt_result;
 pub mod board_statistics;
 pub mod chamfer;
+pub mod congestion;
 pub mod connectable;
 pub mod diffpair;
 pub mod drc_report;

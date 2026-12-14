@@ -1,5 +1,7 @@
 // ported from: autoroute/maze/AutorouteControl.java
 
+use std::sync::Arc;
+
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::ItemKind;
 pub use oxitrace_board::optimize::ExpansionCostFactor;
@@ -8,6 +10,7 @@ use oxitrace_board::structure::Unit;
 use oxitrace_geometry::Point;
 
 use super::autoroute_engine::TRACE_WIDTH_TOLERANCE;
+use crate::congestion::Congestion;
 use crate::connectable::is_connectable;
 use crate::settings::RouterSettings;
 
@@ -26,6 +29,7 @@ pub struct ViaMask {
 #[derive(Clone, Debug)]
 pub struct AutorouteControl {
     pub settings: RouterSettings,
+    pub congestion: Option<Arc<Congestion>>,
     pub trace_costs: Vec<ExpansionCostFactor>,
     pub bend_costs: Vec<f64>,
     pub with_neckdown: bool,
@@ -122,6 +126,7 @@ impl AutorouteControl {
             .map(|i| board.layer_structure.layers[i].is_signal && settings.layer_active(i))
             .collect();
         let mut control = AutorouteControl {
+            congestion: None,
             vias_allowed: settings.vias_allowed,
             with_neckdown: settings.automatic_neckdown
                 && settings.neckdown_allowed(board, net_number),

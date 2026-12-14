@@ -290,6 +290,10 @@ impl BatchAutorouter {
                 .collect();
             self.ripup_memory
                 .record_ripup_of_nets(net, &ripped_nets, pass_no);
+
+            if let Some(congestion) = &mut self.connection_router.congestion {
+                Arc::make_mut(congestion).record(board, ripped);
+            }
         }
 
         board

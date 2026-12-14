@@ -12,6 +12,7 @@ use oxitrace_geometry::{FloatLine, IntBox};
 use super::autoroute_airline_calculator::calculate_airline;
 use super::batch_autorouter::JobBudget;
 use crate::autoroute_attempt_result::{AutorouteAttemptResult, AutorouteAttemptState};
+use crate::congestion::Congestion;
 use crate::maze::{
     AutorouteControl, AutorouteDatabase, AutorouteEngine, ConnectionRequest, ExpansionCostFactor,
     connectable_items,
@@ -39,6 +40,7 @@ pub struct ConnectionRouter {
     pub air_line: Option<FloatLine>,
     pub database: AutorouteDatabase,
     pub job: Option<Arc<JobBudget>>,
+    pub congestion: Option<Arc<Congestion>>,
     aimed_at_plane_only: bool,
 }
 
@@ -162,6 +164,7 @@ impl ConnectionRouter {
             air_line: None,
             database: AutorouteDatabase::default(),
             job: self.job.clone(),
+            congestion: self.congestion.clone(),
             aimed_at_plane_only: false,
         }
     }
@@ -196,6 +199,7 @@ impl ConnectionRouter {
             air_line: None,
             database: AutorouteDatabase::default(),
             job: None,
+            congestion: (!settings.deterministic).then(|| Arc::new(Congestion::new(board))),
             aimed_at_plane_only: false,
             settings,
         }
@@ -259,6 +263,7 @@ impl ConnectionRouter {
         ctrl.ripup_costs = self.start_ripup_costs * attempt.pass_no;
         ctrl.nets_not_to_rip = nets_not_to_rip;
         ctrl.remove_unconnected_vias = self.remove_unconnected_vias;
+        ctrl.congestion = self.congestion.clone();
 
         ctrl
     }

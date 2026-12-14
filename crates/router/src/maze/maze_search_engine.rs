@@ -21,6 +21,7 @@ use super::destination_distance::DestinationDistance;
 use super::maze_list_element::MazeListElement;
 use super::maze_search_element::Adjustment;
 use super::maze_trace_shover::check_shove_trace_line;
+use crate::congestion::TRAVERSAL_WEIGHT;
 use crate::connectable::{is_connectable, trace_connection_shape};
 use crate::drill::DrillId;
 use crate::expansion::{DoorId, ExpandableObject, RoomId, TargetDoorId};
@@ -994,10 +995,15 @@ impl<'a> MazeSearchEngine<'a> {
         }
 
         let cost = ctrl.trace_costs[layer_index];
-        let expansion_value = from_element.expansion_value
-            + f64::from(add_costs)
-            + bend_cost_penalty
-            + shape_entry_middle.weighted_distance(from_middle, cost.horizontal, cost.vertical);
+        let mut distance =
+            shape_entry_middle.weighted_distance(from_middle, cost.horizontal, cost.vertical);
+
+        if let Some(congestion) = &ctrl.congestion {
+            distance *= 1.0 + TRAVERSAL_WEIGHT * congestion.at(layer, shape_entry_middle);
+        }
+
+        let expansion_value =
+            from_element.expansion_value + f64::from(add_costs) + bend_cost_penalty + distance;
         let sorting_value = expansion_value
             + self
                 .destination_distance
