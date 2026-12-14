@@ -35,7 +35,7 @@ pub fn avoid_plane_gaps(
 
     for (&net, &crossed) in &before {
         let snapshot = board.deep_copy();
-        let open = open_count(board, net);
+        let open = total_open(board);
         let keep: Vec<i32> = all_nets.iter().copied().filter(|&n| n != net).collect();
         let keepouts: ItemSet = plane_gap_keepouts(board, net)
             .into_iter()
@@ -57,8 +57,7 @@ pub fn avoid_plane_gaps(
 
         let still = crossings(board, &BTreeSet::from([net]));
 
-        if open_count(board, net) > open || still.get(&net).copied().unwrap_or_default() >= crossed
-        {
+        if total_open(board) > open || still.get(&net).copied().unwrap_or_default() >= crossed {
             *board = snapshot;
         } else {
             moved += 1;
@@ -89,8 +88,8 @@ fn crossings(board: &BasicBoard, nets: &BTreeSet<i32>) -> BTreeMap<i32, (usize, 
     crossed
 }
 
-fn open_count(board: &BasicBoard, net: i32) -> i32 {
-    incomplete_counts(board).get(&net).copied().unwrap_or(0)
+fn total_open(board: &BasicBoard) -> i32 {
+    incomplete_counts(board).values().sum()
 }
 
 fn rip_net(board: &mut BasicBoard, net: i32) {

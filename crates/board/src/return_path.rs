@@ -206,7 +206,6 @@ pub fn plane_gap_keepouts(board: &BasicBoard, net: i32) -> Vec<(i32, Area)> {
         .collect();
 
     (0..board.layer_structure.layers.len() as i32)
-        .filter(|layer| !planes.by_layer.contains_key(layer))
         .filter_map(|layer| Some((layer, *planes.references(board, layer).first()?)))
         .flat_map(|(layer, reference)| {
             let copper = &planes.copper[&reference];
