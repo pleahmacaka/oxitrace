@@ -26,7 +26,9 @@ use oxitrace_router::drc_report::kicad_drc_report;
 use oxitrace_router::impedance::{self, Stackup, geometry};
 use oxitrace_router::net_incompletes::{incomplete_count, maximum_connections};
 use oxitrace_router::pipeline::{JobControl, RoutePhase, RoutingSummary, StopReason};
-use oxitrace_router::tune::{Measure, parse_layer_heights, parse_tune_file, tune};
+use oxitrace_router::tune::{
+    Measure, TuneGroup, parse_layer_heights, parse_tune_file, reserve_room, tune,
+};
 use oxitrace_scheduler::{
     DEFAULT_RETURN_VIA_DISTANCE_MM, LoadedBoard, SchedulerConfig, SessionWriter, check_return_path,
     unrouted_connections, zone_island_summaries,
@@ -659,6 +661,19 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
             }
         },
     });
+    let tune_groups = cli
+        .tune
+        .as_deref()
+        .map(|path| {
+            std::fs::read_to_string(path)
+                .map_err(|e| e.to_string())
+                .and_then(|text| parse_tune_file(&text))
+                .map_err(|e| format!("{}: {e}", path.display()))
+        })
+        .transpose()?;
+    let reservation = tune_groups
+        .as_deref()
+        .map(|groups| reserve_room(&mut loaded.board, groups));
     let pairs = match &cli.pairs {
         Some(path) => read_pairs(&loaded.board, path)?,
         None => Vec::new(),
@@ -681,8 +696,12 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
         summary.strategy.as_deref().unwrap_or("default"),
     );
     let paired: Vec<serde_json::Value> = paired.iter().map(pair_line).collect();
-    let tuned = match &cli.tune {
-        Some(path) => tune_lengths(&mut loaded.board, path, cli)?,
+    if let Some(reservation) = reservation {
+        reservation.release(&mut loaded.board);
+    }
+
+    let tuned = match &tune_groups {
+        Some(groups) => tune_lengths(&mut loaded.board, groups, cli)?,
         None => Vec::new(),
     };
     let return_path = return_path_check(&mut loaded.board, cli)?;
@@ -1479,11 +1498,9 @@ fn return_path_check(
 
 fn tune_lengths(
     board: &mut BasicBoard,
-    path: &Path,
+    groups: &[TuneGroup],
     cli: &Cli,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let groups = parse_tune_file(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let numbers = |list: Option<&str>| {
         list.map(parse_layer_heights)
             .transpose()
@@ -1493,7 +1510,7 @@ fn tune_lengths(
         layer_heights_mm: numbers(cli.layer_heights.as_deref())?,
         layer_delays_ps_per_mm: numbers(cli.layer_delays.as_deref())?,
     };
-    let results = tune(board, &groups, &measure);
+    let results = tune(board, groups, &measure);
 
     Ok(results
         .iter()

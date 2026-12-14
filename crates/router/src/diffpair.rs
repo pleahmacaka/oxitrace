@@ -178,6 +178,7 @@ fn balance(
             target_mm: None,
             patterns: vec![pair.p.clone(), pair.n.clone()],
             style: MeanderStyle::Square,
+            reserve_mm: 0.0,
         };
         tune(board, &[group], &Measure::default());
     }

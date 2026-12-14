@@ -702,6 +702,7 @@ impl Session {
                         .style
                         .as_deref()
                         .map_or(Ok(MeanderStyle::Square), MeanderStyle::parse)?,
+                    reserve_mm: 0.0,
                 })
             })
             .collect::<Result<Vec<TuneGroup>, String>>()

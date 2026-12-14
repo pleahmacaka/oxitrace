@@ -89,6 +89,7 @@ pub struct TuneGroup {
     pub target_mm: Option<f64>,
     pub patterns: Vec<String>,
     pub style: MeanderStyle,
+    pub reserve_mm: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -130,6 +131,7 @@ pub fn parse_tune_file(text: &str) -> Result<Vec<TuneGroup>, String> {
                 target_mm: None,
                 patterns: Vec::new(),
                 style: MeanderStyle::Square,
+                reserve_mm: 0.0,
             };
 
             for option in words {
@@ -145,6 +147,7 @@ pub fn parse_tune_file(text: &str) -> Result<Vec<TuneGroup>, String> {
                 match key {
                     "tolerance" => group.tolerance_mm = number_value()?.abs(),
                     "target" => group.target_mm = Some(number_value()?),
+                    "reserve" => group.reserve_mm = number_value()?.abs(),
                     "style" => {
                         group.style = MeanderStyle::parse(value)
                             .map_err(|e| format!("line {}: {e}", number + 1))?;
@@ -239,6 +242,111 @@ fn via_length_mm(board: &BasicBoard, net: i32, layer_heights_mm: &[f64]) -> f64 
     }
 
     length
+}
+
+#[derive(Debug, Default)]
+pub struct Reservation {
+    nets: Vec<(i32, usize)>,
+    clearance_classes: Vec<(usize, usize)>,
+}
+
+impl Reservation {
+    pub fn release(self, board: &mut BasicBoard) {
+        for &(net, class) in &self.nets {
+            if let Some(n) = board.rules.nets.get_mut(net) {
+                n.set_class(class);
+            }
+        }
+
+        let changes: Vec<(i32, usize)> = board
+            .items()
+            .filter_map(|i| {
+                self.clearance_classes
+                    .iter()
+                    .find(|(reserved, _)| *reserved == i.clearance_class)
+                    .map(|&(_, original)| (i.id, original))
+            })
+            .collect();
+
+        for (id, class) in changes {
+            board.change_clearance_class_index(id, class);
+        }
+    }
+}
+
+pub fn reserve_room(board: &mut BasicBoard, groups: &[TuneGroup]) -> Reservation {
+    let units_per_mm = 1000.0 / board_unit_to_um(board);
+    let mut reservation = Reservation::default();
+    let mut reserved_classes: BTreeMap<(usize, i32), usize> = BTreeMap::new();
+
+    for group in groups.iter().filter(|g| g.reserve_mm > 0.0) {
+        let extra = (group.reserve_mm * units_per_mm).round() as i32;
+        let nets: Vec<(i32, usize)> = board
+            .rules
+            .nets
+            .all()
+            .iter()
+            .filter(|n| group.patterns.iter().any(|p| matches_pattern(p, &n.name)))
+            .map(|n| (n.net_number, n.net_class()))
+            .collect();
+
+        for (net, original) in nets {
+            let class = match reserved_classes.get(&(original, extra)) {
+                Some(&class) => class,
+                None => {
+                    let class = reserved_net_class(board, original, extra, &mut reservation);
+                    reserved_classes.insert((original, extra), class);
+                    class
+                }
+            };
+
+            if let Some(n) = board.rules.nets.get_mut(net) {
+                n.set_class(class);
+                reservation.nets.push((net, original));
+            }
+        }
+    }
+
+    reservation
+}
+
+fn reserved_net_class(
+    board: &mut BasicBoard,
+    original: usize,
+    extra: i32,
+    reservation: &mut Reservation,
+) -> usize {
+    let source = board.rules.net_classes.get(original).clone();
+    let clearance = source.trace_clearance_class().max(0) as usize;
+    let matrix = &mut board.rules.clearance_matrix;
+    let name = format!("{}+{extra}", matrix.name(clearance).unwrap_or("default"));
+    matrix.append_class(&name);
+    let reserved = matrix.get_no(&name).unwrap_or(clearance);
+
+    for other in 0..matrix.class_count() {
+        for layer in 0..matrix.layer_count() {
+            let value = if other == reserved {
+                matrix.value(clearance as i32, clearance as i32, layer as i32, false) + extra
+            } else {
+                matrix.value(clearance as i32, other as i32, layer as i32, false)
+            };
+            matrix.set_value_on_layer(reserved, other, layer, value);
+            matrix.set_value_on_layer(other, reserved, layer, value);
+        }
+    }
+
+    reservation.clearance_classes.push((reserved, clearance));
+
+    let id = board.rules.net_classes.append(
+        format!("{}+reserve", source.name()),
+        &board.layer_structure,
+        false,
+    );
+    let class = board.rules.net_classes.get_mut(id);
+    class.copy_settings_from(&source);
+    class.set_trace_clearance_class(reserved as i32);
+
+    id
 }
 
 pub fn tune(board: &mut BasicBoard, groups: &[TuneGroup], measure: &Measure) -> Vec<TuneResult> {
