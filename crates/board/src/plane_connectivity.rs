@@ -1,5 +1,6 @@
 // ported from: autoroute/plane/FastPlaneConnectivityGrid.java
 
+use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -627,6 +628,22 @@ impl Grid {
         -1
     }
 
+    fn largest_island(&self, island_count: usize) -> usize {
+        let mut sizes = vec![0usize; island_count];
+        let mut first_cell = vec![usize::MAX; island_count];
+
+        for (cell, &island) in self.island_of_cell.iter().enumerate() {
+            if let Ok(island) = usize::try_from(island) {
+                sizes[island] += 1;
+                first_cell[island] = first_cell[island].min(cell);
+            }
+        }
+
+        (0..island_count)
+            .max_by_key(|&i| (sizes[i], Reverse(first_cell[i])))
+            .unwrap_or(0)
+    }
+
     fn seed_cell(&self, seeds: &mut [i32], index: usize, location: IntPoint) -> i32 {
         if seeds[index] == SEED_UNKNOWN {
             seeds[index] = self
@@ -881,6 +898,12 @@ impl Grid {
             return PlaneFractureResult::single(items, trace_ends);
         }
 
+        let main_island = if unseeded.is_empty() {
+            0
+        } else {
+            self.largest_island(islands.len())
+        };
+
         for &i in &unseeded {
             let item = &items[i];
 
@@ -888,7 +911,7 @@ impl Grid {
                 continue;
             }
 
-            let mut assigned = 0;
+            let mut assigned = main_island;
 
             if let Some(pt) = item_location(board, item, area) {
                 let nearest = self.find_nearest_mapped_island(
