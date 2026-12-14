@@ -26,12 +26,13 @@ use oxitrace_router::drc_report::kicad_drc_report;
 use oxitrace_router::impedance::{self, Stackup, geometry};
 use oxitrace_router::net_incompletes::{incomplete_count, maximum_connections};
 use oxitrace_router::pipeline::{JobControl, RoutePhase, RoutingSummary, StopReason};
+use oxitrace_router::plane_gaps::avoid_plane_gaps;
 use oxitrace_router::tune::{
     Measure, TuneGroup, parse_layer_heights, parse_tune_file, reserve_room, tune,
 };
 use oxitrace_scheduler::{
     DEFAULT_RETURN_VIA_DISTANCE_MM, LoadedBoard, SchedulerConfig, SessionWriter, check_return_path,
-    unrouted_connections, zone_island_summaries,
+    si_nets, unrouted_connections, zone_island_summaries,
 };
 
 #[global_allocator]
@@ -84,6 +85,9 @@ struct Cli {
 
     #[arg(long = "si-nets", value_name = "PATTERN,..")]
     si_nets: Option<String>,
+
+    #[arg(long = "avoid-plane-gaps", requires = "si_nets")]
+    avoid_plane_gaps: bool,
 
     #[arg(long = "return-vias", value_name = "NET")]
     return_vias: Option<String>,
@@ -698,6 +702,12 @@ fn route_once(cli: &Cli, input: &Path, output: &Path) -> Result<(), String> {
     let paired: Vec<serde_json::Value> = paired.iter().map(pair_line).collect();
     if let Some(reservation) = reservation {
         reservation.release(&mut loaded.board);
+    }
+
+    if cli.avoid_plane_gaps {
+        let nets = si_nets(&loaded.board, &si_patterns(cli));
+        let moved = avoid_plane_gaps(&mut loaded.board, &loaded.settings, &nets);
+        eprintln!("plane gaps: rerouted {moved} nets off gaps and splits");
     }
 
     let tuned = match &tune_groups {
@@ -1456,6 +1466,17 @@ fn pair_line(r: &PairResult) -> serde_json::Value {
     })
 }
 
+fn si_patterns(cli: &Cli) -> Vec<String> {
+    cli.si_nets
+        .as_deref()
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 fn return_path_check(
     board: &mut BasicBoard,
     cli: &Cli,
@@ -1464,15 +1485,7 @@ fn return_path_check(
         return Ok(None);
     }
 
-    let patterns: Vec<String> = cli
-        .si_nets
-        .as_deref()
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map(str::to_string)
-        .collect();
+    let patterns = si_patterns(cli);
     let summary = check_return_path(
         board,
         &patterns,

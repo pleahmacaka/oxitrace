@@ -20,10 +20,11 @@ use oxitrace_router::tune::{MeanderStyle, Measure, TuneGroup, tune};
 
 use crate::diagnosis::{net_name, unrouted_connections};
 use crate::render::render_png;
-use crate::return_path::{DEFAULT_RETURN_VIA_DISTANCE_MM, check_return_path};
+use crate::return_path::{DEFAULT_RETURN_VIA_DISTANCE_MM, check_return_path, si_nets};
 use crate::routing::{LoadedBoard, apply_route_options, diff_pairs, route_with};
 use crate::views::{board_view, diff_view, zone_island_summaries};
 use crate::{JobHandle, JobOutput, Scheduler};
+use oxitrace_router::plane_gaps::avoid_plane_gaps;
 
 const UNDO_DEPTH: usize = 32;
 const DEFAULT_LIMIT: usize = 50;
@@ -215,11 +216,13 @@ impl Session {
                 return_net,
                 place,
                 max_distance_mm,
+                avoid_gaps,
             } => self.return_path(
                 &nets,
                 return_net.as_deref(),
                 place,
                 max_distance_mm.unwrap_or(DEFAULT_RETURN_VIA_DISTANCE_MM),
+                avoid_gaps,
             )?,
             SessionOp::Export { format } => self.export(format)?,
             SessionOp::Render { width, height } => Response::File {
@@ -736,20 +739,29 @@ impl Session {
         return_net: Option<&str>,
         place: bool,
         max_distance_mm: f64,
+        avoid_gaps: bool,
     ) -> Result<Response, String> {
         let before = ItemSnapshot::of(self.board());
 
-        if place {
+        if place || avoid_gaps {
             self.checkpoint();
         }
 
-        let summary = check_return_path(
+        let rerouted = if avoid_gaps {
+            let checked = si_nets(self.board(), nets);
+
+            avoid_plane_gaps(&mut self.loaded.board, &self.loaded.settings, &checked)
+        } else {
+            0
+        };
+        let mut summary = check_return_path(
             &mut self.loaded.board,
             nets,
             return_net,
             place,
             max_distance_mm,
         )?;
+        summary.rerouted = rerouted;
 
         Ok(Response::ReturnPath {
             summary,

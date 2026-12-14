@@ -375,6 +375,8 @@ pub enum SessionOp {
         place: bool,
         #[serde(default)]
         max_distance_mm: Option<f64>,
+        #[serde(default)]
+        avoid_gaps: bool,
     },
     Export {
         format: ExportFormat,
@@ -571,6 +573,8 @@ pub struct LayerChangeSummary {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReturnPathSummary {
+    #[serde(default)]
+    pub rerouted: usize,
     pub placed: usize,
     pub plane_crossings: Vec<PlaneCrossingSummary>,
     pub layer_changes: Vec<LayerChangeSummary>,

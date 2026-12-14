@@ -20,7 +20,7 @@ use oxitrace_router::net_incompletes::incomplete_count;
 use oxitrace_router::pipeline::{JobControl, RoutePhase};
 
 pub use diagnosis::unrouted_connections;
-pub use return_path::{DEFAULT_RETURN_VIA_DISTANCE_MM, check_return_path};
+pub use return_path::{DEFAULT_RETURN_VIA_DISTANCE_MM, check_return_path, si_nets};
 pub use routing::{
     LoadedBoard, SessionWriter, apply_route_options, apply_settings, diff_pairs,
     has_json_extension, route_with,

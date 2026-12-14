@@ -7,6 +7,17 @@ use oxitrace_router::tune::matches_pattern;
 
 pub const DEFAULT_RETURN_VIA_DISTANCE_MM: f64 = 2.0;
 
+pub fn si_nets(board: &BasicBoard, patterns: &[String]) -> BTreeSet<i32> {
+    board
+        .rules
+        .nets
+        .all()
+        .iter()
+        .filter(|n| patterns.is_empty() || patterns.iter().any(|p| matches_pattern(p, &n.name)))
+        .map(|n| n.net_number)
+        .collect()
+}
+
 pub fn check_return_path(
     board: &mut BasicBoard,
     patterns: &[String],
@@ -14,14 +25,7 @@ pub fn check_return_path(
     place: bool,
     max_distance_mm: f64,
 ) -> Result<ReturnPathSummary, String> {
-    let nets: BTreeSet<i32> = board
-        .rules
-        .nets
-        .all()
-        .iter()
-        .filter(|n| patterns.is_empty() || patterns.iter().any(|p| matches_pattern(p, &n.name)))
-        .map(|n| n.net_number)
-        .collect();
+    let nets = si_nets(board, patterns);
     let return_net = return_net
         .map(|name| {
             board
@@ -40,6 +44,7 @@ pub fn check_return_path(
     let report = return_path_report(board, &nets, return_net, max_distance_mm);
 
     Ok(ReturnPathSummary {
+        rerouted: 0,
         placed,
         plane_crossings: report
             .plane_crossings

@@ -15,6 +15,7 @@ pub mod maze;
 pub mod net_incompletes;
 pub mod path;
 pub mod pipeline;
+pub mod plane_gaps;
 pub mod post_load;
 pub mod searchtree;
 pub mod settings;

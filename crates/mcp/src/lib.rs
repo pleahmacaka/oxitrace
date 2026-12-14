@@ -263,6 +263,10 @@ pub struct ReturnPathParams {
         description = "Largest distance from a signal via to its return via in mm (default 2)"
     )]
     pub max_distance_mm: Option<f64>,
+    #[schemars(
+        description = "Reroute each checked net that runs over a plane gap or split, keeping the new route only when it crosses less"
+    )]
+    pub avoid_gaps: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -638,6 +642,7 @@ impl OxtServer {
             return_net: p.return_net,
             place: p.place.unwrap_or(false),
             max_distance_mm: p.max_distance_mm,
+            avoid_gaps: p.avoid_gaps.unwrap_or(false),
         };
 
         self.session_tool(p.session, op).await

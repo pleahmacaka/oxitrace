@@ -2,9 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
 use geo::{
-    BooleanOps, Coord, Euclidean, Intersects, Length, LineString, MultiLineString, MultiPolygon,
+    Area as _, BooleanOps, Buffer, Coord, Distance, Euclidean, Intersects, Length, LineString,
+    MultiLineString, MultiPolygon, Rect,
 };
-use oxitrace_geometry::{FloatPoint, IntPoint, Point};
+use oxitrace_geometry::{
+    Area, FloatPoint, IntPoint, Point, PolygonShape, PolylineArea, PolylineShape, Shape,
+};
 
 use crate::actions::forced_via_inserter::{self, ViaRequest};
 use crate::drc::board_unit_to_um;
@@ -170,6 +173,98 @@ fn signal_nets(nets: &BTreeSet<i32>, excluded: &BTreeSet<i32>) -> BTreeSet<i32> 
         .copied()
         .filter(|n| !excluded.contains(n))
         .collect()
+}
+
+pub fn plane_gap_keepouts(board: &BasicBoard, net: i32) -> Vec<(i32, Area)> {
+    let planes = Planes::of(board);
+    let margin = 500.0 / board_unit_to_um(board);
+    let bounds = board.bounding_box;
+    let everything = MultiPolygon(vec![
+        Rect::new(
+            Coord {
+                x: f64::from(bounds.ll.x),
+                y: f64::from(bounds.ll.y),
+            },
+            Coord {
+                x: f64::from(bounds.ur.x),
+                y: f64::from(bounds.ur.y),
+            },
+        )
+        .to_polygon(),
+    ]);
+    let pins: Vec<geo::Point> = board
+        .items()
+        .filter(|i| i.is_pin() && i.contains_net(net))
+        .map(|i| {
+            let b = i.bounding_box(board);
+
+            geo::Point::new(
+                (f64::from(b.ll.x) + f64::from(b.ur.x)) / 2.0,
+                (f64::from(b.ll.y) + f64::from(b.ur.y)) / 2.0,
+            )
+        })
+        .collect();
+
+    (0..board.layer_structure.layers.len() as i32)
+        .filter(|layer| !planes.by_layer.contains_key(layer))
+        .filter_map(|layer| Some((layer, *planes.references(board, layer).first()?)))
+        .flat_map(|(layer, reference)| {
+            let copper = &planes.copper[&reference];
+            let escapes = pins.iter().fold(MultiPolygon(Vec::new()), |all, pin| {
+                let reach = Euclidean.distance(copper, pin) + margin;
+                let square = Rect::new(
+                    Coord {
+                        x: pin.x() - reach,
+                        y: pin.y() - reach,
+                    },
+                    Coord {
+                        x: pin.x() + reach,
+                        y: pin.y() + reach,
+                    },
+                );
+
+                all.union(&MultiPolygon(vec![square.to_polygon()]))
+            });
+            let splits = planes.by_layer[&reference]
+                .iter()
+                .filter(|_| planes.by_layer[&reference].len() > 1)
+                .flat_map(|(_, c)| &c.0)
+                .fold(MultiPolygon(Vec::new()), |all, p| {
+                    all.union(&p.exterior().buffer(margin))
+                });
+            let gaps = everything
+                .difference(copper)
+                .union(&splits)
+                .difference(&escapes);
+
+            gaps.0
+                .into_iter()
+                .filter(|p| p.unsigned_area() > margin * margin)
+                .filter_map(|p| polygon_area(&p))
+                .map(move |area| (layer, area))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn polyline(ring: &LineString) -> Option<PolylineShape> {
+    let corners: Vec<Point> = ring
+        .0
+        .iter()
+        .skip(1)
+        .map(|c| Point::Int(IntPoint::new(c.x.round() as i32, c.y.round() as i32)))
+        .collect();
+
+    (corners.len() >= 3)
+        .then(|| Shape::Polygon(PolygonShape::from_corners(&corners)).polyline_shape())
+        .flatten()
+}
+
+fn polygon_area(polygon: &geo::Polygon) -> Option<Area> {
+    let border = polyline(polygon.exterior())?;
+    let holes: Vec<PolylineShape> = polygon.interiors().iter().filter_map(polyline).collect();
+
+    Some(Area::Polyline(PolylineArea::new(border, holes)))
 }
 
 pub fn return_path_report(
