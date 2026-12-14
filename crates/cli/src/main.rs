@@ -407,7 +407,7 @@ const IGNORED_VALUE_FLAGS: [&str; 7] = ["-host", "-l", "-dct", "-ll", "-us", "-h
 const IGNORED_FLAGS: [&str; 4] = ["-dl", "-im", "-da", "-help"];
 
 const CANDIDATE_COST_RATIO: u32 = 20;
-const MIN_CANDIDATE_INTERVAL: Duration = Duration::from_millis(5);
+const MIN_CANDIDATE_INTERVAL: Duration = Duration::from_millis(20);
 
 const IGNORED_SETTING_PREFIXES: [&str; 8] = [
     "--gui.",
@@ -1423,7 +1423,7 @@ impl JobControl for Progress {
         *self
             .next_candidate
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Instant::now();
+            .unwrap_or_else(PoisonError::into_inner) = Instant::now() + MIN_CANDIDATE_INTERVAL;
         let mut best = self.best.lock().unwrap_or_else(PoisonError::into_inner);
 
         if unrouted <= *best {
