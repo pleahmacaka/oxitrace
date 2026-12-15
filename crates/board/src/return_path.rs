@@ -20,6 +20,7 @@ use crate::zone_islands::{area_polygon, shape_polygon};
 
 const PLACEMENT_ANGLES: usize = 16;
 const PLACEMENT_STEP_UM: f64 = 50.0;
+const BRIDGE_CORRIDOR_UM: f64 = 1000.0;
 
 #[derive(Clone, Debug)]
 pub struct PlaneCrossing {
@@ -214,6 +215,99 @@ fn signal_nets(nets: &BTreeSet<i32>, excluded: &BTreeSet<i32>) -> BTreeSet<i32> 
         .collect()
 }
 
+fn pin_exit(board: &BasicBoard, net: i32, layer: i32) -> f64 {
+    let keepout_class = board.rules.clearance_matrix.get_no("null").unwrap_or(0) as i32;
+
+    board.rules.nets.get(net).map_or(0.0, |n| {
+        let class = board.rules.net_classes.get(n.net_class());
+        let clearance = board.rules.clearance_matrix.value(
+            class.trace_clearance_class(),
+            keepout_class,
+            layer,
+            true,
+        );
+
+        f64::from(class.trace_half_width(layer) + clearance)
+    }) + split_tolerance(board)
+}
+
+fn pin_clearings(pins: &[&PinEscape], reach: f64) -> MultiPolygon {
+    pins.iter().fold(MultiPolygon(Vec::new()), |all, p| {
+        let square = Rect::new(
+            Coord {
+                x: p.center.x() - reach,
+                y: p.center.y() - reach,
+            },
+            Coord {
+                x: p.center.x() + reach,
+                y: p.center.y() + reach,
+            },
+        );
+
+        all.union(&p.pad).union(&square.to_polygon())
+    })
+}
+
+pub fn bridge_keepouts(board: &BasicBoard, net: i32) -> Vec<(i32, Area)> {
+    let planes = Planes::of(board);
+    let margin = 500.0 / board_unit_to_um(board);
+    let width = BRIDGE_CORRIDOR_UM / board_unit_to_um(board);
+    let tolerance = split_tolerance(board);
+    let pins = pin_escapes(board, net);
+    let mut corridors: BTreeMap<i32, MultiPolygon> = BTreeMap::new();
+
+    for item in board
+        .items()
+        .filter(|i| i.trace().is_some() && i.net_numbers == [net])
+    {
+        let Some((layer, line)) = trace_line(item) else {
+            continue;
+        };
+        let lines = MultiLineString(vec![line.clone()]);
+        let corridor = planes
+            .references(board, layer)
+            .into_iter()
+            .map(|reference| {
+                let over: Vec<i32> = planes.by_layer[&reference]
+                    .iter()
+                    .filter(|(_, c)| Euclidean.length(&c.clip(&lines, false)) > tolerance)
+                    .map(|(n, _)| *n)
+                    .collect();
+                let [own] = over[..] else {
+                    return MultiPolygon(Vec::new());
+                };
+
+                planes.by_layer[&reference]
+                    .iter()
+                    .filter(|(n, _)| *n != own)
+                    .fold(MultiPolygon(Vec::new()), |all, (_, c)| all.union(c))
+                    .intersection(&line.buffer(width))
+            })
+            .reduce(|all, c| all.intersection(&c))
+            .unwrap_or(MultiPolygon(Vec::new()));
+        let entry = corridors.entry(layer).or_insert(MultiPolygon(Vec::new()));
+
+        *entry = entry.union(&corridor);
+    }
+
+    corridors
+        .into_iter()
+        .flat_map(|(layer, corridor)| {
+            let on_layer: Vec<&PinEscape> =
+                pins.iter().filter(|p| p.layers.contains(&layer)).collect();
+
+            corridor
+                .difference(&pin_clearings(&on_layer, pin_exit(board, net, layer)))
+                .0
+                .into_iter()
+                .filter(|p| p.unsigned_area() > margin * margin)
+                .filter_map(|p| polygon_area(&p))
+                .map(move |area| (layer, area))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 pub fn plane_gap_keepouts(board: &BasicBoard, net: i32) -> Vec<Vec<(i32, Area)>> {
     let planes = Planes::of(board);
     let margin = 500.0 / board_unit_to_um(board);
@@ -221,20 +315,6 @@ pub fn plane_gap_keepouts(board: &BasicBoard, net: i32) -> Vec<Vec<(i32, Area)>>
     let everything = board_rect(board);
     let pins = pin_escapes(board, net);
     let layers = board.layer_structure.layers.len() as i32;
-    let keepout_class = board.rules.clearance_matrix.get_no("null").unwrap_or(0) as i32;
-    let exit = |layer: i32| {
-        board.rules.nets.get(net).map_or(0.0, |n| {
-            let class = board.rules.net_classes.get(n.net_class());
-            let clearance = board.rules.clearance_matrix.value(
-                class.trace_clearance_class(),
-                keepout_class,
-                layer,
-                true,
-            );
-
-            f64::from(class.trace_half_width(layer) + clearance)
-        }) + tolerance
-    };
     let state = |pin: &PinEscape, layer: i32| -> BTreeSet<i32> {
         let at = FloatPoint {
             x: pin.center.x(),
@@ -272,24 +352,9 @@ pub fn plane_gap_keepouts(board: &BasicBoard, net: i32) -> Vec<Vec<(i32, Area)>>
 
                             at.is_empty() || own.is_none_or(|n| at.contains(&n))
                         });
-                    let reach = exit(layer);
-                    let pads = |list: &[&PinEscape]| {
-                        list.iter().fold(MultiPolygon(Vec::new()), |all, p| {
-                            let square = Rect::new(
-                                Coord {
-                                    x: p.center.x() - reach,
-                                    y: p.center.y() - reach,
-                                },
-                                Coord {
-                                    x: p.center.x() + reach,
-                                    y: p.center.y() + reach,
-                                },
-                            );
-
-                            all.union(&p.pad).union(&square.to_polygon())
-                        })
-                    };
-                    let (free, blocked) = (pads(&free), pads(&blocked));
+                    let reach = pin_exit(board, net, layer);
+                    let (free, blocked) =
+                        (pin_clearings(&free, reach), pin_clearings(&blocked, reach));
                     let gaps = planes
                         .references(board, layer)
                         .into_iter()
@@ -528,6 +593,8 @@ pub fn return_path_report(
 
 type PieceKey = (usize, usize, usize);
 
+type SplitEnds = (bool, Vec<FloatPoint>);
+
 struct Measured {
     trace: i32,
     net: i32,
@@ -535,6 +602,8 @@ struct Measured {
     minimum: f64,
     references: Vec<i32>,
     split: Vec<Vec<i32>>,
+    junction_only: Vec<bool>,
+    ends: Vec<Vec<FloatPoint>>,
     pieces: Vec<Vec<LineString>>,
     void_pins: Vec<Vec<(i64, i64)>>,
     start: [f64; 2],
@@ -617,30 +686,46 @@ fn plane_crossings(
         let lines = MultiLineString(vec![LineString(coords)]);
         let half_width = f64::from(trace.half_width);
         let references = planes.references(board, layer);
-        let split = references
+        let (split, ends): (Vec<Vec<i32>>, Vec<SplitEnds>) = references
             .iter()
             .map(|&reference| {
-                let mut touched: BTreeSet<i32> = planes.by_layer[&reference]
+                let body: BTreeSet<i32> = planes.by_layer[&reference]
                     .iter()
                     .filter(|(_, c)| Euclidean.length(&c.clip(&lines, false)) > tolerance)
                     .map(|(n, _)| *n)
                     .collect();
 
-                if !touched.is_empty() {
-                    touched.extend(
-                        free_ends
-                            .iter()
-                            .flat_map(|&end| planes.nets_near(reference, end, half_width)),
-                    );
+                if body.is_empty() {
+                    return (Vec::new(), (false, Vec::new()));
+                }
+
+                let mut touched = body.clone();
+                let mut junctions = Vec::new();
+
+                for &end in &free_ends {
+                    let near = planes.nets_near(reference, end, half_width);
+
+                    if body.len() < 2 && !near.is_subset(&body) {
+                        junctions.push(end);
+                    }
+
+                    touched.extend(near);
                 }
 
                 if touched.len() < 2 {
-                    return Vec::new();
+                    return (Vec::new(), (false, Vec::new()));
                 }
 
-                touched.into_iter().collect()
+                let ends = if body.len() < 2 {
+                    (true, junctions)
+                } else {
+                    (false, free_ends.clone())
+                };
+
+                (touched.into_iter().collect(), ends)
             })
-            .collect();
+            .unzip();
+        let (junction_only, ends) = ends.into_iter().unzip();
         let pieces = references
             .iter()
             .map(|reference| planes.copper[reference].clip(&lines, true).0)
@@ -669,6 +754,8 @@ fn plane_crossings(
             minimum: 4.0 * half_width,
             references,
             split,
+            junction_only,
+            ends,
             pieces,
             void_pins,
             start,
@@ -726,6 +813,21 @@ fn plane_crossings(
     let mut claimed_pins = BTreeSet::new();
     let mut crossings = Vec::new();
     let mut pinned = BTreeSet::new();
+    let mut claimed_ends: Vec<(i32, i32, FloatPoint)> = Vec::new();
+    let near_claimed =
+        |claimed: &[(i32, i32, FloatPoint)], net: i32, reference: i32, at: FloatPoint| {
+            claimed
+                .iter()
+                .any(|&(n, r, c)| n == net && r == reference && c.distance(at) <= 2.0 * tolerance)
+        };
+
+    for trace in &measured {
+        for (r, &reference) in trace.references.iter().enumerate() {
+            if !trace.split[r].is_empty() && !trace.junction_only[r] {
+                claimed_ends.extend(trace.ends[r].iter().map(|&end| (trace.net, reference, end)));
+            }
+        }
+    }
 
     for (m, trace) in measured.iter().enumerate() {
         for r in 0..trace.references.len() {
@@ -781,8 +883,18 @@ fn plane_crossings(
                 }
             }
 
-            if !trace.split[r].is_empty() {
+            let fresh = !trace.junction_only[r]
+                || trace.ends[r]
+                    .iter()
+                    .any(|&end| !near_claimed(&claimed_ends, trace.net, reference, end));
+
+            if !trace.split[r].is_empty() && fresh {
                 units = units.max(1);
+
+                if trace.junction_only[r] {
+                    claimed_ends
+                        .extend(trace.ends[r].iter().map(|&end| (trace.net, reference, end)));
+                }
             }
 
             let uncovered = trace.pieces[r]
