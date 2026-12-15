@@ -108,7 +108,7 @@ const type = {
 
 type Row = { tool: string, value?: number, failed?: string }
 
-type Chart = { title: string, caption: string, unit: (v: number) => string, rows: Row[] }
+type Chart = { title: string, unit: (v: number) => string, rows: Row[] }
 
 const seconds = new Intl.NumberFormat("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 const count = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 })
@@ -132,31 +132,13 @@ function inputOpen(logs: string, board: string) {
     return Number(open)
 }
 
-function wrap(text: string, face: Typeface, size: number, width: number) {
-    const lines: string[] = []
-    let line = ""
-
-    for (const word of text.split(" ")) {
-        const next = line ? `${line} ${word}` : word
-
-        if (line && face.width(next, size) > width) {
-            lines.push(line)
-            line = word
-        } else {
-            line = next
-        }
-    }
-
-    return [...lines, line]
-}
-
 function bar(x: number, y: number, w: number) {
     const r = Math.min(RADIUS, w)
 
     return `M${x} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + BAR_HEIGHT - r}Q${x + w} ${y + BAR_HEIGHT} ${x + w - r} ${y + BAR_HEIGHT}H${x}Z`
 }
 
-function render(theme: Theme, title: string, charts: Chart[], note: string) {
+function render(theme: Theme, title: string, charts: Chart[]) {
     const ink = (d: string, opacity = 1) =>
         `<path d="${d}" fill="${theme.ink}"${opacity < 1 ? ` fill-opacity="${opacity}"` : ""}/>`
     const parts: string[] = []
@@ -167,14 +149,7 @@ function render(theme: Theme, title: string, charts: Chart[], note: string) {
 
     for (const chart of charts) {
         parts.push(ink(type.metric.path(chart.title, 20, MARGIN, y + type.metric.capHeight * 20)))
-        y += type.metric.capHeight * 20 + 12
-
-        for (const line of wrap(chart.caption, type.note, 13, WIDTH - 2 * MARGIN)) {
-            parts.push(ink(type.note.path(line, 13, MARGIN, y + type.note.capHeight * 13), FAINT))
-            y += 20
-        }
-
-        y += 16
+        y += type.metric.capHeight * 20 + 20
 
         const labels = chart.rows.map(r => (r.value === undefined ? "" : chart.unit(r.value)))
         const room = Math.max(...labels.map(l => type.value.width(l, 16, true)))
@@ -211,12 +186,7 @@ function render(theme: Theme, title: string, charts: Chart[], note: string) {
         y += 40 - ROW_GAP
     }
 
-    for (const line of wrap(note, type.note, 13, WIDTH - 2 * MARGIN)) {
-        parts.push(ink(type.note.path(line, 13, MARGIN, y + type.note.capHeight * 13), FAINT))
-        y += 20
-    }
-
-    const height = Math.ceil(y - 20 + type.note.capHeight * 13 + MARGIN)
+    const height = Math.ceil(y - 40 + MARGIN)
 
     return [
         `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${height}" viewBox="0 0 ${WIDTH} ${height}" role="img">`,
@@ -228,20 +198,18 @@ function render(theme: Theme, title: string, charts: Chart[], note: string) {
 }
 
 const args = process.argv.slice(2)
-const extra = args.find(a => a.startsWith("--note="))?.slice("--note=".length)
-const [logs, out, png, ...inputs] = args.filter(a => !a.startsWith("--note="))
+const [logs, out, png, ...inputs] = args
 
 if (!logs || !out || !png || inputs.length === 0) {
-    console.error("usage: bun run chart [--note=TEXT] LOG_DIR SVG_DIR PNG_FILE TABLE.tsv=RUNS...")
+    console.error("usage: bun run chart LOG_DIR SVG_DIR PNG_FILE TABLE.tsv...")
     process.exit(1)
 }
 
-const runs = new Map<string, number>()
+const found = new Set<string>(["oxt"])
 const boards = new Map<string, Record<string, string>>()
 
 for (const input of inputs) {
-    const [file, times = "1"] = input.split("=")
-    const table = readTable(file!)
+    const table = readTable(input)
 
     for (const row of table) {
         boards.set(row.board!, { ...boards.get(row.board!), ...row })
@@ -250,15 +218,13 @@ for (const input of inputs) {
     for (const column of Object.keys(table[0] ?? {})) {
         const tool = column.endsWith("_open") && !column.startsWith("oxt_s_at") ? column.slice(0, -5) : undefined
 
-        if (tool && tool !== "oxt") {
-            runs.set(tool, Number(times))
+        if (tool) {
+            found.add(tool)
         }
     }
-
-    runs.set("oxt", Math.max(runs.get("oxt") ?? 0, Number(times)))
 }
 
-const tools = ["oxt", ...runs.keys()].filter((t, i, all) => all.indexOf(t) === i)
+const tools = [...found]
 const rows = [...boards.values()]
 const num = (v: string | undefined) => (v === undefined || v === "-" ? undefined : Number(v))
 
@@ -272,43 +238,28 @@ const fastroute: Row[] = [
     { tool: "fr", value: rows.reduce((sum, r) => sum + (num(r.fr_s) ?? NaN), 0) },
 ]
 
-const grouped = new Map<number, string[]>()
-
-for (const tool of tools) {
-    const n = runs.get(tool)!
-
-    grouped.set(n, [...(grouped.get(n) ?? []), TOOLS[tool] ?? tool])
-}
-
-const runText = [...grouped]
-    .map(([n, names]) => `${names.join(", ")}: ${n === 1 ? "1 run" : `median of ${n} runs`} per board.`)
-    .join(" ")
-
 const charts: Chart[] = [
     {
         title: "Time to match fastroute",
-        caption: `Lower is better. Seconds until oxitrace reaches fastroute's final open count, against fastroute's full run.`,
         unit: v => `${seconds.format(v)} s`,
         rows: fastroute,
     },
     {
         title: "Open connections left",
-        caption: "Lower is better. Connections each tool leaves unrouted.",
         unit: v => count.format(v),
         rows: open,
     },
 ]
 
-const note = `AMD Ryzen 7 3700X, 8 cores, 16 threads, NixOS. Totals over ${rows.length} boards from the Freerouting benchmark fixtures, 30 minute limit per board. ${runText} A run that fails counts every connection on its board as open.${extra ? ` ${extra}` : ""}`
 const title = `Routing ${rows.length} benchmark boards`
 
 mkdirSync(out, { recursive: true })
 
 for (const [name, theme] of Object.entries(THEMES)) {
-    writeFileSync(join(out, `bench-${name}.svg`), render(theme, title, charts, note))
+    writeFileSync(join(out, `bench-${name}.svg`), render(theme, title, charts))
 }
 
-const image = new Resvg(render(THEMES.dark, title, charts, note), { fitTo: { mode: "zoom", value: 2 } }).render().asPng()
+const image = new Resvg(render(THEMES.dark, title, charts), { fitTo: { mode: "zoom", value: 2 } }).render().asPng()
 
 mkdirSync(dirname(png), { recursive: true })
 writeFileSync(png, image)

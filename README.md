@@ -51,4 +51,4 @@ oxt api --addr 127.0.0.1:37864
 
 ## License
 
-[GPL-3.0](LICENSE), like Freerouting.
+[GPL-3.0](LICENSE).
