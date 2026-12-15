@@ -89,6 +89,8 @@ jobs:
       - uses: docker/setup-buildx-action@v4.4.1
 
       - uses: docker/build-push-action@v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
         with:
           context: .
           push: ${{ github.ref_type == 'tag' }}
