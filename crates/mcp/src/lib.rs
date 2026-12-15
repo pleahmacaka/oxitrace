@@ -634,7 +634,7 @@ impl OxtServer {
     }
 
     #[tool(
-        description = "Return path check: traces that run over a gap or a split in their reference plane, and signal vias that change layers without a return via nearby. With place, adds the missing return vias where they fit without clearance violations (undoable)."
+        description = "Return path check: traces that run over a gap or a split in their reference plane, and signal vias that change layers over a gap or split or without a return via nearby. unavoidable gives per net how many gap or split crossings the pin positions force. With place, adds the missing return vias where they fit without clearance violations (undoable)."
     )]
     async fn return_path(&self, Parameters(p): Parameters<ReturnPathParams>) -> ToolResult {
         let op = SessionOp::ReturnPath {

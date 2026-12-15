@@ -567,6 +567,8 @@ pub struct LayerChangeSummary {
     pub via: i32,
     pub layers: Vec<String>,
     pub return_nets: Vec<String>,
+    #[serde(default)]
+    pub over_gap: bool,
     pub nearest_return_mm: Option<f64>,
     pub location: [f64; 2],
 }
@@ -578,6 +580,8 @@ pub struct ReturnPathSummary {
     pub placed: usize,
     pub plane_crossings: Vec<PlaneCrossingSummary>,
     pub layer_changes: Vec<LayerChangeSummary>,
+    #[serde(default)]
+    pub unavoidable: std::collections::BTreeMap<String, usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

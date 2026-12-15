@@ -67,9 +67,11 @@ pub fn check_return_path(
                 via: c.via,
                 layers: c.layers,
                 return_nets: c.return_nets,
+                over_gap: c.over_gap,
                 nearest_return_mm: c.nearest_return_mm,
                 location: c.location,
             })
             .collect(),
+        unavoidable: report.unavoidable,
     })
 }

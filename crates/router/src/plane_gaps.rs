@@ -4,7 +4,7 @@ use oxitrace_board::facade::{BasicBoard, ObstacleKind};
 use oxitrace_board::items::ItemSet;
 use oxitrace_board::return_path::{plane_gap_keepouts, return_path_report, split_via_keepouts};
 use oxitrace_board::structure::FixedState;
-use oxitrace_geometry::Area;
+use oxitrace_geometry::{Area, TileShape};
 
 use crate::net_incompletes::{all_airlines, incomplete_counts};
 use crate::pipeline::{ConnectionAttempt, ConnectionRouter};
@@ -12,13 +12,20 @@ use crate::settings::RouterSettings;
 
 const MAX_ROUTE_ATTEMPTS: usize = 64;
 const MAX_PASSES: usize = 3;
+const MAX_TRIES: usize = 3;
+
+type Keepout = (ObstacleKind, i32, Area);
+
+type Path = Vec<(i32, TileShape)>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
 struct Issues {
+    events: usize,
     count: usize,
     uncovered_mm: f64,
     crossings: usize,
     split_vias: usize,
+    unavoidable: usize,
 }
 
 struct Pass<'a> {
@@ -49,15 +56,18 @@ pub fn avoid_plane_gaps(
         return_via_mm,
     };
     let mut moved = BTreeSet::new();
+    let tries = if settings.deterministic { 1 } else { MAX_TRIES };
 
     for _ in 0..MAX_PASSES {
         let mut progress = false;
 
         for (net, crossed) in pass.issues(board) {
-            let movable =
-                crossed.crossings > 0 || crossed.split_vias > 0 && !pass.via_keepouts.is_empty();
+            let excess = crossed.events > crossed.unavoidable;
+            let movable = excess
+                && (crossed.crossings > 0
+                    || crossed.split_vias > 0 && !pass.via_keepouts.is_empty());
 
-            if movable && move_off_gaps(board, &pass, net, crossed) {
+            if movable && (0..tries).any(|_| move_off_gaps(board, &pass, net, crossed)) {
                 moved.insert(net);
                 progress = true;
             }
@@ -76,14 +86,19 @@ fn move_off_gaps(board: &mut BasicBoard, pass: &Pass, net: i32, crossed: Issues)
     let open: i32 = open_before.values().sum();
     let before = total(&pass.issues(board));
     let keep = all_except(&pass.all_nets, net);
-    let keepouts: Vec<(ObstacleKind, i32, Area)> = plane_gap_keepouts(board, net)
+    let keepouts: Vec<Vec<Keepout>> = plane_gap_keepouts(board, net)
         .into_iter()
-        .map(|(layer, area)| (ObstacleKind::Obstacle, layer, area))
-        .chain(
-            pass.via_keepouts
-                .iter()
-                .map(|(layer, area)| (ObstacleKind::Via, *layer, area.clone())),
-        )
+        .map(|phase| {
+            phase
+                .into_iter()
+                .map(|(layer, area)| (ObstacleKind::Obstacle, layer, area))
+                .chain(
+                    pass.via_keepouts
+                        .iter()
+                        .map(|(layer, area)| (ObstacleKind::Via, *layer, area.clone())),
+                )
+                .collect()
+        })
         .collect();
 
     for variant in via_cost_variants(pass.settings) {
@@ -101,11 +116,83 @@ fn move_off_gaps(board: &mut BasicBoard, pass: &Pass, net: i32, crossed: Issues)
         *board = snapshot;
 
         if complete && still >= crossed {
-            return false;
+            break;
         }
     }
 
+    let Some(path) = alone_path(board, pass, net, &keepouts, crossed) else {
+        return false;
+    };
+    let blockers = blocking_nets(board, net, &path);
+
+    if blockers.is_empty() {
+        return false;
+    }
+
+    let snapshot = board.deep_copy();
+    rip_nets(board, &blockers);
+    reroute(board, pass.settings, net, &keep, &keepouts);
+    reconnect(board, pass.settings, &open_before, &pass.all_nets);
+
+    let after = pass.issues(board);
+    let still = after.get(&net).copied().unwrap_or_default();
+
+    if still < crossed && total_open(board) <= open && total(&after) < before {
+        return true;
+    }
+
+    *board = snapshot;
+
     false
+}
+
+fn alone_path(
+    board: &BasicBoard,
+    pass: &Pass,
+    net: i32,
+    keepouts: &[Vec<Keepout>],
+    crossed: Issues,
+) -> Option<Path> {
+    let mut alone = board.deep_copy();
+    rip_nets(&mut alone, &pass.all_nets.iter().copied().collect());
+    reroute(&mut alone, pass.settings, net, &[], keepouts);
+    route_net(&mut alone, pass.settings, net, &[]);
+
+    let issues = pass.issues(&alone).get(&net).copied().unwrap_or_default();
+
+    if issues.events >= crossed.events || incomplete(&alone, net) {
+        return None;
+    }
+
+    Some(
+        alone
+            .items()
+            .filter(|i| (i.trace().is_some() || i.is_via()) && i.net_numbers == [net])
+            .flat_map(|i| {
+                (0..i.tile_shape_count(&alone))
+                    .filter_map(|k| Some((i.shape_layer(&alone, k), i.tile_shape(&alone, k)?)))
+                    .collect::<Vec<_>>()
+            })
+            .collect(),
+    )
+}
+
+fn blocking_nets(board: &BasicBoard, net: i32, path: &Path) -> BTreeSet<i32> {
+    let clearance_class = board.rules.clearance_matrix.get_no("default").unwrap_or(1);
+
+    path.iter()
+        .flat_map(|(layer, shape)| {
+            board
+                .overlapping_items_with_clearance(shape, *layer, &[net], clearance_class as i32)
+                .into_values()
+        })
+        .filter(|i| (i.trace().is_some() || i.is_via()) && !i.is_user_fixed())
+        .flat_map(|i| i.net_numbers.clone())
+        .collect()
+}
+
+fn incomplete(board: &BasicBoard, net: i32) -> bool {
+    incomplete_counts(board).get(&net).copied().unwrap_or(0) > 0
 }
 
 impl Pass<'_> {
@@ -123,6 +210,7 @@ impl Pass<'_> {
         for crossing in &report.plane_crossings {
             if let Some(&net) = numbers.get(crossing.net.as_str()) {
                 let entry = issues.entry(net).or_default();
+                entry.events += 1;
                 entry.count += 1;
                 entry.uncovered_mm += crossing.uncovered_mm;
                 entry.crossings += 1;
@@ -134,9 +222,16 @@ impl Pass<'_> {
                 let entry = issues.entry(net).or_default();
                 entry.count += 1;
 
-                if change.return_nets.len() > 1 {
+                if change.over_gap || change.return_nets.len() > 1 {
+                    entry.events += 1;
                     entry.split_vias += 1;
                 }
+            }
+        }
+
+        for (name, count) in &report.unavoidable {
+            if let Some(entry) = numbers.get(name.as_str()).and_then(|n| issues.get_mut(n)) {
+                entry.unavoidable = *count;
             }
         }
 
@@ -146,10 +241,12 @@ impl Pass<'_> {
 
 fn total(issues: &BTreeMap<i32, Issues>) -> Issues {
     issues.values().fold(Issues::default(), |all, i| Issues {
+        events: all.events + i.events,
         count: all.count + i.count,
         uncovered_mm: all.uncovered_mm + i.uncovered_mm,
         crossings: all.crossings + i.crossings,
         split_vias: all.split_vias + i.split_vias,
+        unavoidable: all.unavoidable + i.unavoidable,
     })
 }
 
@@ -167,29 +264,32 @@ fn reroute(
     settings: &RouterSettings,
     net: i32,
     keep: &[i32],
-    keepouts: &[(ObstacleKind, i32, Area)],
+    phases: &[Vec<Keepout>],
 ) -> bool {
-    let clearance_class = board.rules.clearance_matrix.get_no("default").unwrap_or(1);
-    let keepouts: ItemSet = keepouts
-        .iter()
-        .filter_map(|(kind, layer, area)| {
-            board.insert_simple_obstacle(
-                *kind,
-                Some(area.clone()),
-                *layer,
-                clearance_class,
-                FixedState::Unfixed,
-            )
-        })
-        .map(|item| (item.key(), item))
-        .collect();
+    let clearance_class = board.rules.clearance_matrix.get_no("null").unwrap_or(0);
 
-    rip_net(board, net);
-    route_net(board, settings, net, keep);
-    let complete = incomplete_counts(board).get(&net).copied().unwrap_or(0) == 0;
-    board.remove_items(&keepouts);
+    rip_nets(board, &BTreeSet::from([net]));
 
-    complete
+    for keepouts in phases {
+        let inserted: ItemSet = keepouts
+            .iter()
+            .filter_map(|(kind, layer, area)| {
+                board.insert_simple_obstacle(
+                    *kind,
+                    Some(area.clone()),
+                    *layer,
+                    clearance_class,
+                    FixedState::Unfixed,
+                )
+            })
+            .map(|item| (item.key(), item))
+            .collect();
+
+        route_net(board, settings, net, keep);
+        board.remove_items(&inserted);
+    }
+
+    !incomplete(board, net)
 }
 
 fn reconnect(
@@ -217,11 +317,13 @@ fn total_open(board: &BasicBoard) -> i32 {
     incomplete_counts(board).values().sum()
 }
 
-fn rip_net(board: &mut BasicBoard, net: i32) {
+fn rip_nets(board: &mut BasicBoard, nets: &BTreeSet<i32>) {
     let items: ItemSet = board
         .items()
         .filter(|i| {
-            (i.trace().is_some() || i.is_via()) && !i.is_user_fixed() && i.net_numbers == [net]
+            (i.trace().is_some() || i.is_via())
+                && !i.is_user_fixed()
+                && matches!(i.net_numbers[..], [n] if nets.contains(&n))
         })
         .map(|i| (i.key(), i.clone()))
         .collect();
@@ -240,19 +342,28 @@ fn route_net(board: &mut BasicBoard, settings: &RouterSettings, net: i32, keep: 
         else {
             return;
         };
-        let Some(item) = board.item(airline.from_item.id).cloned() else {
-            return;
-        };
-        let mut ripped = ItemSet::new();
-        let mut attempt = ConnectionAttempt {
-            item: &item,
-            net_number: net,
-            ripped_items: &mut ripped,
-            ripup_costs: None,
-            pass_no: 1,
-            nets_not_to_rip: keep,
-        };
-        router.route(board, &mut attempt);
+        let open = incomplete_counts(board).get(&net).copied().unwrap_or(0);
+
+        for start in [airline.from_item.id, airline.to_item.id] {
+            if incomplete_counts(board).get(&net).copied().unwrap_or(0) < open {
+                break;
+            }
+
+            let Some(item) = board.item(start).cloned() else {
+                continue;
+            };
+            let mut ripped = ItemSet::new();
+            let mut attempt = ConnectionAttempt {
+                item: &item,
+                net_number: net,
+                ripped_items: &mut ripped,
+                ripup_costs: None,
+                pass_no: 1,
+                nets_not_to_rip: keep,
+            };
+            router.route(board, &mut attempt);
+        }
+
         tried.insert((airline.from_item.id, airline.to_item.id));
     }
 }

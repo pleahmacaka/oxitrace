@@ -1543,10 +1543,11 @@ fn return_path_check(
     }
 
     eprintln!(
-        "return path: {} traces over plane gaps or splits, {} layer changes without a return via within {} mm",
+        "return path: {} traces over plane gaps or splits, {} layer changes over a gap or split or without a return via within {} mm, at least {} forced by pin positions",
         summary.plane_crossings.len(),
         summary.layer_changes.len(),
         cli.return_via_distance,
+        summary.unavoidable.values().sum::<usize>(),
     );
 
     Ok(Some(summary))

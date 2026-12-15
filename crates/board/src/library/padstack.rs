@@ -127,7 +127,7 @@ impl Padstack {
         None
     }
 
-    fn smallest_radius(&self) -> f64 {
+    pub fn smallest_radius(&self) -> f64 {
         let mut min_radius = f64::MAX;
 
         for shape in self.shapes.iter().flatten() {

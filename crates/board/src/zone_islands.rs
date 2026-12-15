@@ -216,7 +216,7 @@ fn ring(points: &[FloatPoint]) -> LineString {
     LineString::from(points.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>())
 }
 
-fn shape_polygon(shape: &Shape) -> Option<Polygon> {
+pub(crate) fn shape_polygon(shape: &Shape) -> Option<Polygon> {
     let points = shape.corner_approx_arr();
 
     (points.len() >= 3).then(|| Polygon::new(ring(&points), Vec::new()))
