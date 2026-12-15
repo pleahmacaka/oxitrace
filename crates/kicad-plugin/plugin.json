@@ -11,6 +11,8 @@
       "description": "Route the open board and commit the tracks and vias",
       "entrypoint": "oxitrace-kicad-plugin",
       "scopes": ["pcb"],
+      "icons-light": ["oxitrace-24.png", "oxitrace-48.png"],
+      "icons-dark": ["oxitrace-dark-24.png", "oxitrace-dark-48.png"],
       "show-button": true
     },
     {
@@ -20,6 +22,8 @@
       "entrypoint": "oxitrace-kicad-plugin",
       "args": ["--view"],
       "scopes": ["pcb"],
+      "icons-light": ["oxitrace-24.png", "oxitrace-48.png"],
+      "icons-dark": ["oxitrace-dark-24.png", "oxitrace-dark-48.png"],
       "show-button": false
     }
   ]

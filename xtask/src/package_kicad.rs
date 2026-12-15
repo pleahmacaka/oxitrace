@@ -8,6 +8,10 @@ use crate::Result;
 
 const PLUGIN_BINARY: &str = "oxitrace-kicad-plugin";
 const DAEMON_BINARY: &str = "oxt";
+const ICONS: [(&str, &str); 2] = [
+    ("assets/icon.svg", "oxitrace"),
+    ("assets/icon-dark.svg", "oxitrace-dark"),
+];
 
 pub fn package_kicad(root: &Path) -> Result<()> {
     let status = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
@@ -45,6 +49,16 @@ pub fn package_kicad(root: &Path) -> Result<()> {
         fs::copy(release.join(&name), out.join(&name))?;
     }
 
+    for (svg, name) in ICONS {
+        for size in [24, 48] {
+            render_icon(
+                &root.join(svg),
+                size,
+                &out.join(format!("{name}-{size}.png")),
+            )?;
+        }
+    }
+
     let manifest = fs::read(root.join("crates/kicad-plugin/plugin.json"))?;
     let mut manifest: Value = serde_json::from_slice(&manifest)?;
 
@@ -65,6 +79,8 @@ pub fn package_kicad(root: &Path) -> Result<()> {
     }
 
     fs::create_dir_all(pcm.join("plugins"))?;
+    fs::create_dir_all(pcm.join("resources"))?;
+    render_icon(&root.join(ICONS[0].0), 64, &pcm.join("resources/icon.png"))?;
 
     for entry in fs::read_dir(&out)? {
         let entry = entry?;
@@ -80,6 +96,21 @@ pub fn package_kicad(root: &Path) -> Result<()> {
     Ok(())
 }
 
+fn render_icon(svg: &Path, size: u32, png: &Path) -> Result<()> {
+    let tree = resvg::usvg::Tree::from_data(&fs::read(svg)?, &resvg::usvg::Options::default())?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size).ok_or("icon size is zero")?;
+    let scale = size as f32 / tree.size().width();
+
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    pixmap.save_png(png)?;
+
+    Ok(())
+}
+
 fn pcm_metadata(manifest: &Value) -> Value {
     let version =
         std::env::var("OXITRACE_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string());
@@ -91,14 +122,18 @@ fn pcm_metadata(manifest: &Value) -> Value {
         "description_full": "Autoroutes the open board with oxitrace, a fast Freerouting-compatible autorouter, and commits the tracks and vias back to KiCad.",
         "identifier": manifest["identifier"],
         "type": "plugin",
-        "author": { "name": "oxitrace" },
+        "author": {
+            "name": "oxitrace",
+            "contact": { "web": "https://github.com/pleahmacaka/oxitrace" },
+        },
         "license": "GPL-3.0",
         "resources": {},
         "versions": [{
             "version": version,
             "status": "stable",
-            "kicad_version": "9.0",
+            "kicad_version": "9.0.1",
             "platforms": [std::env::consts::OS],
+            "runtime": "ipc",
         }],
     })
 }

@@ -6855,6 +6855,7 @@ dependencies = [
  "oxitrace-geometry",
  "oxitrace-io",
  "oxitrace-router",
+ "resvg",
  "serde_json",
  "sysinfo 0.40.5",
 ]
