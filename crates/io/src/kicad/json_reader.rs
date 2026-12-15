@@ -152,17 +152,20 @@ fn build_board(json: &KiCadBoardJson) -> Result<(BasicBoard, bool), String> {
     }
 
     let mut matrix = ClearanceMatrix::new(class_count, layer_count, &class_names);
-    matrix.set_default_value(round_i32(Unit::scale(0.2, Unit::Mm, unit) * sf));
+    let fallback = round_i32(Unit::scale(0.2, Unit::Mm, unit) * sf);
+    matrix.set_default_value(fallback);
 
-    if let Some(class) = kicad_default.filter(|c| c.clearance > 0.0) {
-        matrix.set_value(1, 1, round_i32(class.clearance * sf));
-    }
+    let default_clearance = kicad_default
+        .filter(|c| c.clearance > 0.0)
+        .map_or(fallback, |c| round_i32(c.clearance * sf));
+    let clearances: Vec<i32> = std::iter::once(default_clearance)
+        .chain(additional.iter().map(|c| round_i32(c.clearance * sf)))
+        .collect();
 
-    for (i, class) in additional.iter().enumerate() {
-        let cl_no = i + 2;
-        let value = round_i32(class.clearance * sf);
-        matrix.set_value(cl_no, cl_no, value);
-        matrix.set_value(1, cl_no, value);
+    for (i, &a) in clearances.iter().enumerate() {
+        for (j, &b) in clearances.iter().enumerate() {
+            matrix.set_value(i + 1, j + 1, if i == j { a } else { a.max(b) });
+        }
     }
 
     let edge_class_no = if has_edge_clearance {
@@ -186,6 +189,7 @@ fn build_board(json: &KiCadBoardJson) -> Result<(BasicBoard, bool), String> {
 
         if let (Some(a), Some(b)) = (a, b) {
             matrix.set_value(a, b, round_i32(rule.clearance * sf));
+            matrix.set_value(b, a, round_i32(rule.clearance * sf));
         }
     }
 
@@ -365,7 +369,14 @@ fn build_board(json: &KiCadBoardJson) -> Result<(BasicBoard, bool), String> {
 
         for (pad_index, pad) in comp.pads.iter().enumerate() {
             let nets = net_numbers(&board, pad.net_name.as_deref());
-            board.insert_pin(component_id, pad_index, &nets, 1, FixedState::SystemFixed);
+            let clearance_class = net_clearance_class(&board, &nets);
+            board.insert_pin(
+                component_id,
+                pad_index,
+                &nets,
+                clearance_class,
+                FixedState::SystemFixed,
+            );
             insert_custom_pad_areas(
                 &mut board,
                 component_id,
@@ -431,7 +442,7 @@ fn insert_routing_items(
             trace.layer_index,
             half_width,
             &nets,
-            1,
+            net_clearance_class(board, &nets),
             FixedState::UserFixed,
         );
     }
@@ -463,7 +474,15 @@ fn insert_routing_items(
             fixed(via.drill * 1000.0, 0)
         );
         let padstack_id = find_or_add_padstack(board, name, shapes, true);
-        board.insert_via(padstack_id, center, &nets, 1, FixedState::UserFixed, true);
+        let clearance_class = net_clearance_class(board, &nets);
+        board.insert_via(
+            padstack_id,
+            center,
+            &nets,
+            clearance_class,
+            FixedState::UserFixed,
+            true,
+        );
     }
 
     Ok(())
@@ -483,6 +502,20 @@ fn net_numbers(board: &BasicBoard, name: Option<&str>) -> Vec<i32> {
         .filter(|n| *n > 0)
         .into_iter()
         .collect()
+}
+
+fn net_clearance_class(board: &BasicBoard, nets: &[i32]) -> usize {
+    nets.first()
+        .and_then(|&n| board.rules.nets.get(n))
+        .map(|net| {
+            board
+                .rules
+                .net_classes
+                .get(net.net_class())
+                .trace_clearance_class()
+        })
+        .filter(|&c| c > 0)
+        .map_or(1, |c| c as usize)
 }
 
 fn insert_custom_pad_areas(
@@ -533,7 +566,7 @@ fn insert_custom_pad_areas(
                 ObstacleKind::Obstacle,
                 obstacle,
                 nets,
-                1,
+                net_clearance_class(board, nets),
                 component_id,
                 FixedState::SystemFixed,
             );
