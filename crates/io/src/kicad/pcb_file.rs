@@ -12,6 +12,9 @@ use super::sexpr::SexprNode;
 
 const ENDPOINT_TOLERANCE_MM: f64 = 0.001;
 const ARC_MAX_SAGITTA_MM: f64 = 0.005;
+const TEXT_LINE_SPACING: f64 = 1.62;
+const TEXT_ADVANCE: f64 = 1.1;
+const TEXT_DESCENT: f64 = 0.25;
 
 pub fn is_kicad_pcb(bytes: &[u8]) -> bool {
     let start = bytes
@@ -85,6 +88,11 @@ pub fn read_kicad_pcb(
             "arc" => reader.arc_track(node),
             "via" => reader.via(node),
             "zone" => reader.zone(node),
+            "gr_text" => reader.copper_obstacle(node, || vec![text_outline(node)]),
+            "gr_text_box" => reader.copper_obstacle(node, || vec![text_box_outline(node)]),
+            "gr_line" | "gr_arc" | "gr_circle" | "gr_rect" | "gr_poly" => {
+                reader.copper_obstacle(node, || primitive_outlines(primitives(node), false))
+            }
             _ => {}
         }
     }
@@ -496,6 +504,100 @@ impl BoardReader<'_> {
             }
         }
     }
+
+    fn copper_obstacle(&mut self, node: &SexprNode, outlines: impl FnOnce() -> Vec<Vec<Point2D>>) {
+        let layers: Vec<i32> = self
+            .copper_of(node.child("layer"))
+            .iter()
+            .filter_map(|l| self.layer_index(l))
+            .collect();
+
+        if layers.is_empty() {
+            return;
+        }
+
+        let outlines = outlines();
+
+        for layer_index in layers {
+            for polygon in &outlines {
+                self.json.conduction_areas.push(ConductionAreaJson {
+                    id: self.json.conduction_areas.len() as i32 + 1,
+                    net_name: None,
+                    layer_index,
+                    is_obstacle: true,
+                    polygon: polygon.clone(),
+                });
+            }
+        }
+    }
+}
+
+fn text_outline(node: &SexprNode) -> Vec<Point2D> {
+    let at = node.child("at");
+    let anchor = xy(at);
+    let angle = at.map_or(0.0, |a| a.number(2, 0.0));
+    let effects = node.child("effects");
+    let font = effects.and_then(|e| e.child("font"));
+    let (height, width) = font
+        .and_then(|f| f.child("size"))
+        .map_or((1.0, 1.0), |s| (s.number(0, 1.0), s.number(1, 1.0)));
+    let thickness = font
+        .and_then(|f| f.child("thickness"))
+        .map_or(height * 0.15, |t| t.number(0, 0.0));
+    let justify: Vec<&str> = effects
+        .and_then(|e| e.child("justify"))
+        .map(|j| j.atoms().collect())
+        .unwrap_or_default();
+    let lines: Vec<&str> = node.atom(0).split('\n').collect();
+    let columns = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+    let w = columns as f64 * width * TEXT_ADVANCE;
+    let h = height * (1.0 + TEXT_LINE_SPACING * (lines.len() - 1) as f64);
+    let mirrored = justify.contains(&"mirror");
+    let x0 = match (justify.contains(&"left"), justify.contains(&"right")) {
+        (true, _) if mirrored => -w,
+        (true, _) => 0.0,
+        (_, true) if mirrored => 0.0,
+        (_, true) => -w,
+        _ => -w / 2.0,
+    };
+    let y0 = match (justify.contains(&"top"), justify.contains(&"bottom")) {
+        (true, _) => 0.0,
+        (_, true) => -h,
+        _ => -h / 2.0,
+    };
+    let half = thickness / 2.0;
+    let descent = half + height * TEXT_DESCENT;
+    let (cos, sin) = (angle.to_radians().cos(), angle.to_radians().sin());
+
+    [
+        (x0 - half, y0 - descent),
+        (x0 + w + half, y0 - descent),
+        (x0 + w + half, y0 + h + descent),
+        (x0 - half, y0 + h + descent),
+    ]
+    .into_iter()
+    .map(|(dx, dy)| {
+        Point2D::new(
+            anchor.x + dx * cos + dy * sin,
+            anchor.y - dx * sin + dy * cos,
+        )
+    })
+    .collect()
+}
+
+fn text_box_outline(node: &SexprNode) -> Vec<Point2D> {
+    if let Some(points) = node.child("pts") {
+        return pts(Some(points));
+    }
+
+    let (start, end) = (xy(node.child("start")), xy(node.child("end")));
+
+    vec![
+        start,
+        Point2D::new(end.x, start.y),
+        end,
+        Point2D::new(start.x, end.y),
+    ]
 }
 
 pub enum PadPrimitive {
@@ -507,33 +609,60 @@ pub enum PadPrimitive {
 }
 
 fn pad_primitives(node: &SexprNode, back: bool) -> Vec<Vec<Point2D>> {
-    let primitives = node.lists().filter_map(|primitive| {
-        let width = primitive.child("width").map_or(0.0, |w| w.number(0, 0.0));
-        let start = xy(primitive.child("start"));
-        let end = xy(primitive.child("end"));
+    primitive_outlines(node.lists().flat_map(primitives), back)
+}
 
-        match primitive.keyword.as_str() {
-            "gr_line" => Some(PadPrimitive::Segment(start, end, width)),
-            "gr_arc" => {
-                let points = match primitive.child("mid") {
-                    Some(mid) => arc_points(start, xy(Some(mid)), end),
-                    None => legacy_arc(primitive),
-                };
-
-                Some(PadPrimitive::Arc(points, width))
-            }
-            "gr_circle" => {
-                let center = primitive.child("center").map_or(start, |c| xy(Some(c)));
-
-                Some(PadPrimitive::Circle(center, end, width))
-            }
-            "gr_rect" => Some(PadPrimitive::Rect(start, end, width)),
-            "gr_poly" => Some(PadPrimitive::Polygon(pts(primitive.child("pts")), width)),
-            _ => None,
+fn primitives(node: &SexprNode) -> Vec<PadPrimitive> {
+    let width = node
+        .child("width")
+        .or_else(|| node.child("stroke").and_then(|s| s.child("width")))
+        .map_or(0.0, |w| w.number(0, 0.0));
+    let filled = node
+        .child("fill")
+        .is_none_or(|f| !matches!(f.atom(0), "none" | "no"));
+    let start = xy(node.child("start"));
+    let end = xy(node.child("end"));
+    let ring = |mut points: Vec<Point2D>| {
+        if let Some(&first) = points.first() {
+            points.push(first);
         }
-    });
 
-    primitive_outlines(primitives, back)
+        vec![PadPrimitive::Arc(points, width)]
+    };
+
+    match node.keyword.as_str() {
+        "gr_line" => vec![PadPrimitive::Segment(start, end, width)],
+        "gr_arc" => {
+            let points = match node.child("mid") {
+                Some(mid) => arc_points(start, xy(Some(mid)), end),
+                None => legacy_arc(node),
+            };
+
+            vec![PadPrimitive::Arc(points, width)]
+        }
+        "gr_circle" => {
+            let center = node.child("center").map_or(start, |c| xy(Some(c)));
+
+            if filled {
+                vec![PadPrimitive::Circle(center, end, width)]
+            } else {
+                ring(circle_polygon(
+                    center,
+                    (end.x - center.x).hypot(end.y - center.y),
+                ))
+            }
+        }
+        "gr_rect" if filled => vec![PadPrimitive::Rect(start, end, width)],
+        "gr_rect" => ring(vec![
+            start,
+            Point2D::new(end.x, start.y),
+            end,
+            Point2D::new(start.x, end.y),
+        ]),
+        "gr_poly" if filled => vec![PadPrimitive::Polygon(pts(node.child("pts")), width)],
+        "gr_poly" => ring(pts(node.child("pts"))),
+        _ => Vec::new(),
+    }
 }
 
 pub fn primitive_outlines(
