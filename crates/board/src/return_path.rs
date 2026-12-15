@@ -221,18 +221,27 @@ pub fn plane_gap_keepouts(board: &BasicBoard, net: i32) -> Vec<(i32, Area)> {
         )
         .to_polygon(),
     ]);
-    let pins: Vec<(geo::Point, f64)> = board
+    let pins: Vec<PinEscape> = board
         .items()
         .filter(|i| i.is_pin() && i.contains_net(net))
         .map(|i| {
             let b = i.bounding_box(board);
-            let center = geo::Point::new(
-                (f64::from(b.ll.x) + f64::from(b.ur.x)) / 2.0,
-                (f64::from(b.ll.y) + f64::from(b.ur.y)) / 2.0,
+            let pad = Rect::new(
+                Coord {
+                    x: f64::from(b.ll.x),
+                    y: f64::from(b.ll.y),
+                },
+                Coord {
+                    x: f64::from(b.ur.x),
+                    y: f64::from(b.ur.y),
+                },
             );
-            let half_size = f64::from((b.ur.x - b.ll.x).max(b.ur.y - b.ll.y)) / 2.0;
 
-            (center, half_size)
+            PinEscape {
+                center: pad.center().into(),
+                half_size: pad.width().max(pad.height()) / 2.0,
+                pad: MultiPolygon(vec![pad.to_polygon()]),
+            }
         })
         .collect();
 
@@ -255,37 +264,96 @@ pub fn plane_gap_keepouts(board: &BasicBoard, net: i32) -> Vec<(i32, Area)> {
         .collect()
 }
 
+pub fn split_via_keepouts(board: &BasicBoard) -> Vec<(i32, Area)> {
+    let planes = Planes::of(board);
+    let margin = 500.0 / board_unit_to_um(board);
+    let layers = board.layer_structure.layers.len() as i32;
+    let references: BTreeSet<i32> = (0..layers)
+        .flat_map(|layer| planes.references(board, layer))
+        .collect();
+    let mut by_net: BTreeMap<i32, MultiPolygon> = BTreeMap::new();
+
+    for reference in references {
+        for (net, copper) in &planes.by_layer[&reference] {
+            let all = by_net.entry(*net).or_insert(MultiPolygon(Vec::new()));
+            *all = all.union(copper);
+        }
+    }
+
+    let coppers: Vec<&MultiPolygon> = by_net.values().collect();
+    let mut split = MultiPolygon(Vec::new());
+
+    for (i, a) in coppers.iter().enumerate() {
+        for b in &coppers[i + 1..] {
+            split = split.union(&a.intersection(*b));
+        }
+    }
+
+    let covered = coppers
+        .iter()
+        .fold(MultiPolygon(Vec::new()), |all, c| all.union(*c));
+
+    if split.unsigned_area() * 2.0 >= covered.unsigned_area() {
+        return Vec::new();
+    }
+
+    let areas: Vec<Area> = split
+        .0
+        .iter()
+        .filter(|p| p.unsigned_area() > margin * margin)
+        .filter_map(polygon_area)
+        .collect();
+
+    (0..layers)
+        .flat_map(|layer| areas.iter().map(move |area| (layer, area.clone())))
+        .collect()
+}
+
+struct PinEscape {
+    center: geo::Point,
+    half_size: f64,
+    pad: MultiPolygon,
+}
+
 fn reference_gaps(
     planes: &Planes,
     reference: i32,
     everything: &MultiPolygon,
-    pins: &[(geo::Point, f64)],
+    pins: &[PinEscape],
     margin: f64,
 ) -> MultiPolygon {
     let copper = &planes.copper[&reference];
-    let escapes = pins
-        .iter()
-        .fold(MultiPolygon(Vec::new()), |all, (pin, half_size)| {
-            let reach = Euclidean.distance(copper, pin) + margin + half_size;
-            let square = Rect::new(
+    let escapes = pins.iter().fold(MultiPolygon(Vec::new()), |all, pin| {
+        let reach = Euclidean.distance(copper, &pin.center) + margin + pin.half_size;
+        let square = MultiPolygon(vec![
+            Rect::new(
                 Coord {
-                    x: pin.x() - reach,
-                    y: pin.y() - reach,
+                    x: pin.center.x() - reach,
+                    y: pin.center.y() - reach,
                 },
                 Coord {
-                    x: pin.x() + reach,
-                    y: pin.y() + reach,
+                    x: pin.center.x() + reach,
+                    y: pin.center.y() + reach,
                 },
-            );
+            )
+            .to_polygon(),
+        ]);
+        let own_plane = planes.by_layer[&reference]
+            .iter()
+            .find(|(_, c)| c.intersects(&pin.center));
+        let reachable = match own_plane {
+            Some((_, own)) => square.intersection(own).union(&pin.pad),
+            None => square,
+        };
 
-            all.union(&MultiPolygon(vec![square.to_polygon()]))
-        });
+        all.union(&reachable)
+    });
     let splits = planes.by_layer[&reference]
         .iter()
         .filter(|_| planes.by_layer[&reference].len() > 1)
         .flat_map(|(_, c)| &c.0)
         .fold(MultiPolygon(Vec::new()), |all, p| {
-            all.union(&p.exterior().buffer(margin))
+            all.union(&p.exterior().buffer(margin / 10.0))
         });
 
     everything
