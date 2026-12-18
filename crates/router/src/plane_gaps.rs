@@ -15,6 +15,7 @@ use crate::settings::RouterSettings;
 const MAX_ROUTE_ATTEMPTS: usize = 64;
 const MAX_PASSES: usize = 3;
 const MAX_TRIES: usize = 3;
+const MAX_DETOURS: usize = 4;
 
 type Keepout = (ObstacleKind, i32, Area);
 
@@ -86,7 +87,8 @@ pub fn avoid_plane_gaps(
 fn move_off_gaps(board: &mut BasicBoard, pass: &Pass, net: i32, crossed: Issues) -> bool {
     let open_before = incomplete_counts(board);
     let open: i32 = open_before.values().sum();
-    let before = total(&pass.issues(board));
+    let issues_before = pass.issues(board);
+    let before = total(&issues_before);
     let keep = all_except(&pass.all_nets, net);
     let vias: Vec<Keepout> = pass
         .via_keepouts
@@ -123,30 +125,94 @@ fn move_off_gaps(board: &mut BasicBoard, pass: &Pass, net: i32, crossed: Issues)
         }
     }
 
-    let Some(path) = alone_path(board, pass, net, (&keepouts, &vias), crossed) else {
-        return false;
-    };
-    let blockers = blocking_nets(board, net, &path);
+    let mut held = BTreeSet::new();
 
-    if blockers.is_empty() {
-        return false;
+    for _ in 0..MAX_DETOURS {
+        let Some(blockers) = detour(board, pass, net, &held, (&keepouts, &vias), crossed) else {
+            return false;
+        };
+
+        let snapshot = board.deep_copy();
+        rip_nets(board, &blockers);
+        reroute(board, pass.settings, net, &keep, &keepouts, &vias);
+        reconnect(board, pass.settings, &open_before, &pass.all_nets);
+
+        let after = pass.issues(board);
+        let still = after.get(&net).copied().unwrap_or_default();
+
+        if still < crossed && total_open(board) <= open && total(&after) < before {
+            return true;
+        }
+
+        let worse = worsened(board, net, (&issues_before, &after), &open_before);
+        *board = snapshot;
+
+        if worse.is_subset(&held) {
+            return false;
+        }
+
+        held.extend(worse);
     }
-
-    let snapshot = board.deep_copy();
-    rip_nets(board, &blockers);
-    reroute(board, pass.settings, net, &keep, &keepouts, &vias);
-    reconnect(board, pass.settings, &open_before, &pass.all_nets);
-
-    let after = pass.issues(board);
-    let still = after.get(&net).copied().unwrap_or_default();
-
-    if still < crossed && total_open(board) <= open && total(&after) < before {
-        return true;
-    }
-
-    *board = snapshot;
 
     false
+}
+
+fn detour(
+    board: &mut BasicBoard,
+    pass: &Pass,
+    net: i32,
+    held: &BTreeSet<i32>,
+    keepouts: (&[Vec<Keepout>], &[Keepout]),
+    crossed: Issues,
+) -> Option<BTreeSet<i32>> {
+    let loose: Vec<(i32, FixedState)> = board
+        .items()
+        .filter(|i| {
+            (i.trace().is_some() || i.is_via())
+                && !i.is_user_fixed()
+                && matches!(i.net_numbers[..], [n] if held.contains(&n))
+        })
+        .map(|i| (i.id, i.fixed_state))
+        .collect();
+
+    for (id, _) in &loose {
+        board.set_fixed_state(*id, FixedState::UserFixed);
+    }
+
+    let blockers = alone_path(board, pass, net, keepouts, crossed)
+        .map(|path| blocking_nets(board, net, &path));
+
+    for (id, state) in loose {
+        board.set_fixed_state(id, state);
+    }
+
+    blockers.filter(|b| !b.is_empty())
+}
+
+fn worsened(
+    board: &BasicBoard,
+    net: i32,
+    (before, after): (&BTreeMap<i32, Issues>, &BTreeMap<i32, Issues>),
+    open_before: &BTreeMap<i32, i32>,
+) -> BTreeSet<i32> {
+    let planes: BTreeSet<i32> = board
+        .items()
+        .filter(|i| i.is_conduction_area())
+        .flat_map(|i| i.net_numbers.clone())
+        .collect();
+    let crossed_more = after
+        .iter()
+        .filter(|(n, i)| i.events > before.get(n).map_or(0, |b| b.events))
+        .map(|(n, _)| *n);
+    let split = incomplete_counts(board)
+        .into_iter()
+        .filter(|(n, count)| *count > open_before.get(n).copied().unwrap_or(0))
+        .map(|(n, _)| n);
+
+    crossed_more
+        .chain(split)
+        .filter(|n| *n != net && !planes.contains(n))
+        .collect()
 }
 
 fn alone_path(
