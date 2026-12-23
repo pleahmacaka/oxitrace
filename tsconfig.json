@@ -9,5 +9,5 @@
     "noEmit": true,
     "types": ["bun"]
   },
-  "include": ["src", "tests"]
+  "include": ["packages/tscircuit"]
 }

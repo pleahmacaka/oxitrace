@@ -49,6 +49,24 @@ oxt mcp
 oxt api --addr 127.0.0.1:37864
 ```
 
+Route tscircuit boards. The plugin installs from this repository and runs the `oxt` binary on `PATH`, or the one in `OXT_PATH`:
+
+```sh
+bun add git+https://github.com/pleahmacaka/oxitrace
+```
+
+```tsx
+import { createOxitraceAutorouter } from "@oxitrace/tscircuit"
+
+export default () => (
+    <board width="20mm" height="10mm" autorouter={{ algorithmFn: createOxitraceAutorouter() }}>
+        <resistor name="R1" resistance="1k" footprint="0402" pcbX={-5} />
+        <capacitor name="C1" capacitance="1uF" footprint="0402" pcbX={5} />
+        <trace from=".R1 > .pin2" to=".C1 > .pin1" />
+    </board>
+)
+```
+
 ## License
 
 [GPL-3.0](LICENSE).
