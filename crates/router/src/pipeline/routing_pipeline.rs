@@ -522,6 +522,8 @@ const SMALL_BOARD_CONNECTIONS: i32 = 16;
 const LEAD_RACER: usize = 1;
 const LEAD_HEAD_START: Duration = Duration::from_secs(1);
 const MIN_TAIL_GRACE: Duration = Duration::from_secs(8);
+const SLOW_RACE_TIME: Duration = Duration::from_secs(120);
+const SLOW_RACE_RACERS: usize = 2;
 const TAIL_POLL: Duration = Duration::from_millis(100);
 const MIN_OPTIMIZER_TIME: Duration = Duration::from_secs(5);
 const REPAIR_ROUNDS: usize = 2;
@@ -618,7 +620,7 @@ pub fn route_board_with(
     settings: &RouterSettings,
     control: Option<Arc<dyn JobControl>>,
 ) -> RoutingSummary {
-    let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let threads = available_cores();
 
     if settings.deterministic
         || !settings.enabled
@@ -909,6 +911,7 @@ fn build_racers(
         racers: variants.len(),
         survivors: AtomicUsize::new(variants.len()),
         entry_open: incomplete_count(board),
+        slow_at: (variants.len() > available_cores()).then(|| Instant::now() + SLOW_RACE_TIME),
         ..TailWatch::default()
     });
     let racers = variants
@@ -960,6 +963,7 @@ pub struct TailWatch {
     settled: Mutex<Vec<BTreeSet<i32>>>,
     racers: usize,
     entry_open: i32,
+    slow_at: Option<Instant>,
     survivors: AtomicUsize,
     last_drop: Mutex<Option<Instant>>,
     best_open: Mutex<Option<i32>>,
@@ -979,6 +983,13 @@ impl TailWatch {
     fn dropped(&self, rank: usize) -> bool {
         if rank > 0 && memory_low() {
             self.drop_one_racer();
+        }
+
+        if self.slow_at.is_some_and(|t| Instant::now() >= t)
+            && !self.lead_passed.load(AtomicOrdering::Relaxed)
+        {
+            self.survivors
+                .fetch_min(SLOW_RACE_RACERS, AtomicOrdering::Relaxed);
         }
 
         rank >= self.survivors.load(AtomicOrdering::Relaxed)
@@ -1099,11 +1110,15 @@ impl JobControl for RaceControl {
     }
 }
 
+fn available_cores() -> usize {
+    thread::available_parallelism().map_or(1, NonZeroUsize::get)
+}
+
 fn race_variants(
     settings: &RouterSettings,
     board: &BasicBoard,
 ) -> Vec<(RouterSettings, bool, String)> {
-    let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let threads = available_cores();
 
     if settings.deterministic || settings.autoroute_max_threads != 0 || threads < 2 {
         return Vec::new();
@@ -1202,7 +1217,7 @@ fn race(
                     let racer = autoroute(&mut copy, racer, false);
                     let cancelled = racer.job.is_cancelled();
 
-                    if cancelled && tail.dropped(i) {
+                    if cancelled && tail.dropped(i) && incomplete_count(&copy) > TAIL_OPEN_LIMIT {
                         let _ = done.send(None);
 
                         return None;
