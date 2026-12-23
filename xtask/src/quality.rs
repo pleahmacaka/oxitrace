@@ -703,21 +703,33 @@ fn collect_boards(root: &Path, filter: &str) -> Result<Vec<String>> {
 }
 
 fn shard(root: &Path, boards: Vec<String>, (index, count): (usize, usize)) -> Vec<String> {
-    let mut timed: Vec<(f64, String)> = boards
+    let mut timed: Vec<(bool, f64, String)> = boards
         .into_iter()
         .map(|b| {
             let manifest = read_json(&root.join(format!("oracle/{b}.json")));
+            let left_open = manifest
+                .as_ref()
+                .and_then(manifest_metrics)
+                .is_some_and(|m| m.unrouted > 0);
 
-            (manifest.as_ref().and_then(java_seconds).unwrap_or(0.0), b)
+            (
+                left_open,
+                manifest.as_ref().and_then(java_seconds).unwrap_or(0.0),
+                b,
+            )
         })
         .collect();
-    timed.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    timed.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.total_cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
 
     timed
         .into_iter()
         .skip(index - 1)
         .step_by(count)
-        .map(|(_, b)| b)
+        .map(|(_, _, b)| b)
         .collect()
 }
 
