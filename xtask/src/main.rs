@@ -28,7 +28,7 @@ const USAGE: &str =
        cargo xtask board-oracle
        cargo xtask ses-oracle
        cargo xtask compare [--jobs N] [path-filter]
-       cargo xtask quality [--java] [--calibrate] [--force] [--lanes N] [--mem-budget MB] [path-filter|!path-filter]
+       cargo xtask quality [--java] [--calibrate] [--force] [--lanes N] [--mem-budget MB] [--shard I/N] [--oxt PATH] [path-filter|!path-filter]
        cargo xtask bench [--runs N] --fastroute PATH [path-filter]
        cargo xtask route-trace [--optimizer|--fanout|--full] BOARD
        cargo xtask package-kicad-plugin";
@@ -64,6 +64,8 @@ struct Options {
     java: bool,
     calibrate: bool,
     mem_budget_mb: u64,
+    shard: (usize, usize),
+    oxt: Option<PathBuf>,
 }
 
 struct Paths {
@@ -148,6 +150,8 @@ fn parse_options(args: &[String]) -> Result<Options> {
         java: false,
         calibrate: false,
         mem_budget_mb: DEFAULT_MEM_BUDGET_MB,
+        shard: (1, 1),
+        oxt: None,
     };
 
     let mut args = args.iter();
@@ -184,6 +188,18 @@ fn parse_options(args: &[String]) -> Result<Options> {
                     .and_then(|n| n.parse().ok())
                     .filter(|&n| n > 0)
                     .ok_or("--mem-budget needs a positive number of MB")?;
+            }
+            "--shard" => {
+                options.shard = args
+                    .next()
+                    .and_then(|s| s.split_once('/'))
+                    .and_then(|(i, n)| Some((i.parse().ok()?, n.parse().ok()?)))
+                    .filter(|&(i, n)| 0 < i && i <= n)
+                    .ok_or("--shard needs I/N with I from 1 to N")?;
+            }
+            "--oxt" => {
+                let path = args.next().ok_or("--oxt needs a path")?;
+                options.oxt = Some(fs::canonicalize(path)?);
             }
             "--java" => options.java = true,
             "--calibrate" => options.calibrate = true,

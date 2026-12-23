@@ -1,0 +1,115 @@
+name: quality
+
+on:
+  workflow_dispatch:
+    inputs:
+      filter:
+        description: Only boards whose path contains this text
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  SHARDS: 20
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      shards: ${{ steps.shards.outputs.list }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Shards
+        id: shards
+        run: echo "list=$(seq "$SHARDS" | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+      - name: Router
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo build --release --locked -p oxitrace-cli --no-default-features
+          cargo build --release --locked -p xtask
+
+      - name: Freerouting
+        working-directory: vendor/freerouting
+        run: ./gradlew executableJar --console=plain --quiet
+
+      - name: Package
+        run: tar -cf tools.tar target/release/oxt target/release/xtask vendor/freerouting/build/libs/freerouting-current-executable.jar
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: tools
+          path: tools.tar
+
+  route:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.build.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: tools
+
+      - name: Route
+        env:
+          FILTER: ${{ inputs.filter }}
+        run: |
+          tar -xf tools.tar
+          target/release/xtask quality --java --lanes 1 --shard "${{ matrix.shard }}/$SHARDS" --oxt target/release/oxt "$FILTER"
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: shard-${{ matrix.shard }}
+          path: target/quality/quality.tsv
+
+  report:
+    needs: route
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: shard-*
+          path: shards
+
+      - name: Merge
+        run: |
+          awk 'NR == 1 || FNR > 1' shards/*/quality.tsv > quality.tsv
+          awk -F '\t' '
+            NR == 1 { next }
+            { boards++; java += $10; rust += $12 }
+            $14 != "" { failed = failed sprintf("| %s | %s | %s | %s | %s |\n", $1, $14, $2 " / " $6, $3 " / " $7, $15) }
+            $14 == "" { passed++ }
+            END {
+              printf "%d of %d boards match or beat Freerouting. Java %.0f s, oxitrace %.0f s.\n\n", passed, boards, java, rust
+              if (failed != "") printf "| Board | Worse in | Open (Java / oxitrace) | Vias (Java / oxitrace) | Note |\n| --- | --- | --- | --- | --- |\n%s", failed
+              exit boards == 0 || passed < boards
+            }' quality.tsv | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${PIPESTATUS[0]}"
+
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: quality
+          path: quality.tsv
