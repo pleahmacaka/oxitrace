@@ -248,8 +248,7 @@ fn replaces(candidate: &Attempt, incumbent: &Attempt) -> bool {
 }
 
 fn stop_alternatives(best: &Outcome, reason: Option<StopReason>) -> bool {
-    best.is_complete_and_clean()
-        || matches!(reason, Some(StopReason::TimedOut | StopReason::Cancelled))
+    best.is_complete_and_clean() || reason == Some(StopReason::TimedOut)
 }
 
 fn prepared_attempt(
@@ -314,32 +313,36 @@ impl FallbackRunner<'_> {
         &mut self,
         alternatives: &[Strategy],
         input: &BasicBoard,
+        in_order: bool,
     ) -> Vec<Attempt> {
-        let stop = Arc::new(AtomicBool::new(false));
+        let stops: Vec<Arc<AtomicBool>> = alternatives.iter().map(|_| Arc::default()).collect();
         let starts = &self.pass_loop_starts;
         let mut attempts = thread::scope(|scope| {
             let handles = alternatives
                 .iter()
-                .map(|strategy| {
+                .enumerate()
+                .map(|(i, strategy)| {
                     let mut settings = self.settings.clone();
                     strategy.apply(&mut settings);
                     let control = RaceControl {
                         parent: Arc::clone(&self.job),
-                        stop: Arc::clone(&stop),
+                        stop: Arc::clone(&stops[i]),
                         forward: false,
                         tail: None,
                         rank: 0,
                     };
                     let job = Arc::new(JobBudget::new(&settings, Some(Arc::new(control))));
                     let board = input.deep_copy();
-                    let stop = &stop;
+                    let superseded = &stops[if in_order { i } else { 0 }..];
 
                     scope.spawn(move || {
                         let attempt =
                             prepared_attempt(board, settings, false, strategy.name, job, starts);
 
                         if attempt.outcome.is_complete_and_clean() {
-                            stop.store(true, AtomicOrdering::Relaxed);
+                            for stop in superseded {
+                                stop.store(true, AtomicOrdering::Relaxed);
+                            }
                         }
 
                         attempt
@@ -434,7 +437,7 @@ impl FallbackRunner<'_> {
             && !self.job.is_timed_out()
             && !best_attempt.outcome.is_complete_and_clean()
         {
-            for attempt in self.run_alternatives_in_parallel(&alternatives, input) {
+            for attempt in self.run_alternatives_in_parallel(&alternatives, input, false) {
                 if attempt.router.last_stop_reason != Some(StopReason::Repeated)
                     && replaces(&attempt, &best_attempt)
                 {
@@ -449,7 +452,7 @@ impl FallbackRunner<'_> {
             &[]
         };
 
-        for strategy in sequential {
+        'attempts: for batch in sequential.chunks(self.job.concurrent_attempts()) {
             let Some(input) = input else {
                 break;
             };
@@ -458,32 +461,39 @@ impl FallbackRunner<'_> {
                 break;
             }
 
-            let mut settings = self.settings.clone();
-            strategy.apply(&mut settings);
-            let attempt = self.run_prepared(input.deep_copy(), settings, false, strategy.name);
-            let reason = attempt.router.last_stop_reason;
+            let attempts = if let [strategy] = batch {
+                let mut settings = self.settings.clone();
+                strategy.apply(&mut settings);
 
-            if reason == Some(StopReason::Repeated) {
-                if stop_alternatives(&best_attempt.outcome, reason) {
-                    break;
+                vec![self.run_prepared(input.deep_copy(), settings, false, strategy.name)]
+            } else {
+                self.run_alternatives_in_parallel(batch, input, true)
+            };
+
+            for (strategy, attempt) in batch.iter().zip(attempts) {
+                let start = attempt
+                    .router
+                    .pass_loop_start_hash
+                    .filter(|_| strategy.fanout_only);
+                let reason = if start.is_some_and(|hash| self.pass_loop_starts.contains(&hash)) {
+                    Some(StopReason::Repeated)
+                } else {
+                    attempt.router.last_stop_reason
+                };
+
+                if reason != Some(StopReason::Repeated) {
+                    if reason != Some(StopReason::TimedOut) {
+                        self.pass_loop_starts.extend(start);
+                    }
+
+                    if replaces(&attempt, &best_attempt) {
+                        best_attempt = attempt;
+                    }
                 }
 
-                continue;
-            }
-
-            if strategy.fanout_only
-                && reason != Some(StopReason::TimedOut)
-                && let Some(hash) = attempt.router.pass_loop_start_hash
-            {
-                self.pass_loop_starts.insert(hash);
-            }
-
-            if replaces(&attempt, &best_attempt) {
-                best_attempt = attempt;
-            }
-
-            if stop_alternatives(&best_attempt.outcome, reason) {
-                break;
+                if stop_alternatives(&best_attempt.outcome, reason) {
+                    break 'attempts;
+                }
             }
         }
 
@@ -581,6 +591,10 @@ impl JobControl for ContenderControl {
         if let Some(parent) = self.parent.as_ref().filter(|_| self.forward) {
             parent.candidate(board);
         }
+    }
+
+    fn concurrent_attempts(&self) -> usize {
+        available_cores()
     }
 }
 
@@ -688,6 +702,14 @@ pub fn route_board_with(
         if summary.stop_reason == Some(StopReason::Cancelled) {
             summary.stop_reason = reference_summary.stop_reason;
         }
+    }
+
+    if reference_summary.stop_reason == Some(StopReason::TimedOut) {
+        repair_new_violations(
+            &mut reference,
+            settings,
+            &Arc::new(JobBudget::new(settings, control.clone())),
+        );
     }
 
     reference.split_traces_at_junctions();
@@ -1065,7 +1087,7 @@ struct RaceControl {
 impl JobControl for RaceControl {
     fn cancel_requested(&self) -> bool {
         self.stop.load(AtomicOrdering::Relaxed)
-            || self.parent.is_timed_out()
+            || self.parent.interrupts_search()
             || self.tail.as_ref().is_some_and(|t| t.dropped(self.rank))
     }
 

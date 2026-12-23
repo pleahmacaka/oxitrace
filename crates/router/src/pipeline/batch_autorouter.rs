@@ -59,6 +59,10 @@ pub trait JobControl: Send + Sync {
     fn settled(&self, _open: &BTreeSet<i32>) -> bool {
         false
     }
+
+    fn concurrent_attempts(&self) -> usize {
+        1
+    }
 }
 
 pub struct JobBudget {
@@ -119,6 +123,10 @@ impl JobBudget {
 
     pub fn settled(&self, open: &BTreeSet<i32>) -> bool {
         self.control.as_ref().is_some_and(|c| c.settled(open))
+    }
+
+    pub fn concurrent_attempts(&self) -> usize {
+        self.control.as_ref().map_or(1, |c| c.concurrent_attempts())
     }
 
     pub fn is_timed_out(&self) -> bool {
