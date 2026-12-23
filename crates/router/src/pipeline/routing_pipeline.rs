@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use oxitrace_board::drc::{ClearanceBaseline, ClearanceViolation, all_clearance_violations};
 use oxitrace_board::facade::BasicBoard;
-use oxitrace_board::items::ItemSet;
+use oxitrace_board::items::{Item, ItemKind, ItemSet};
 
 use super::ball_grid::apply_two_layer_bga;
 use super::batch_autorouter::{
@@ -22,8 +22,9 @@ use super::dangling_copper::remove_dangling_copper;
 use super::design_blocks::blocked_airline_count;
 use super::exit_stubs;
 use super::memory_pressure::memory_low;
+use crate::board_statistics::{BoardStatistics, bounds};
 use crate::net_incompletes::{all_airlines, incomplete_count};
-use crate::settings::{RouterSettings, TimeLimitMode};
+use crate::settings::{OptimizerSettings, RouterSettings, TimeLimitMode};
 
 const AUTO_NECK_WIDTH_UM: f64 = 150.0;
 
@@ -526,6 +527,8 @@ const MIN_OPTIMIZER_TIME: Duration = Duration::from_secs(5);
 const REPAIR_ROUNDS: usize = 2;
 const REPAIR_PASSES: i32 = 4;
 const REPAIR_SECONDS: u64 = 30;
+const REFERENCE_STRATEGY: &str = "reference";
+const REFERENCE_LENGTH_TOLERANCE: f32 = 0.05;
 
 #[derive(Clone, Debug)]
 pub struct RoutingSummary {
@@ -539,7 +542,166 @@ pub fn route_board(board: &mut BasicBoard, settings: &RouterSettings) -> Routing
     route_board_with(board, settings, None)
 }
 
+struct ContenderControl {
+    parent: Option<Arc<dyn JobControl>>,
+    stop: Arc<AtomicBool>,
+    deadline: Option<Instant>,
+    forward: bool,
+    optimizing: AtomicBool,
+}
+
+impl JobControl for ContenderControl {
+    fn cancel_requested(&self) -> bool {
+        (self.stop.load(AtomicOrdering::Relaxed) && !self.optimizing.load(AtomicOrdering::Relaxed))
+            || self.deadline.is_some_and(|d| Instant::now() >= d)
+            || self.parent.as_ref().is_some_and(|p| p.cancel_requested())
+    }
+
+    fn checkpoint(&self, board: &BasicBoard, phase: RoutePhase, pass: i32) {
+        if phase == RoutePhase::Optimize {
+            self.optimizing.store(true, AtomicOrdering::Relaxed);
+        }
+
+        if let Some(parent) = self.parent.as_ref().filter(|_| self.forward)
+            && phase != RoutePhase::Done
+        {
+            parent.checkpoint(board, phase, pass);
+        }
+    }
+
+    fn progress(&self, board: &BasicBoard) {
+        if let Some(parent) = self.parent.as_ref().filter(|_| self.forward) {
+            parent.progress(board);
+        }
+    }
+
+    fn candidate(&self, board: &BasicBoard) {
+        if let Some(parent) = self.parent.as_ref().filter(|_| self.forward) {
+            parent.candidate(board);
+        }
+    }
+}
+
+fn as_saved_in_session(board: &BasicBoard) -> BasicBoard {
+    let mut saved = board.clone();
+
+    for via in board.items().filter(|i| i.is_via()) {
+        let mut item = Item::clone(via);
+
+        if item.padstack(board).is_some_and(|p| !p.attach_allowed)
+            && let ItemKind::Via(via) = &mut item.kind
+            && via.attach_allowed
+        {
+            via.attach_allowed = false;
+            saved.remove_item(item.id);
+            saved.insert_item(item);
+        }
+    }
+
+    saved
+}
+
+fn worse_than_reference(candidate: &BasicBoard, reference: &BasicBoard) -> bool {
+    let [ours, theirs] = [candidate, reference]
+        .map(|board| BoardStatistics::new(&as_saved_in_session(board), bounds(board)));
+
+    ours.incomplete_count > theirs.incomplete_count
+        || ours.violation_count > theirs.violation_count
+        || ours.incomplete_count == theirs.incomplete_count
+            && (ours.via_count > theirs.via_count
+                || ours.trace_length_mm
+                    > theirs.trace_length_mm * (1.0 + REFERENCE_LENGTH_TOLERANCE))
+}
+
 pub fn route_board_with(
+    board: &mut BasicBoard,
+    settings: &RouterSettings,
+    control: Option<Arc<dyn JobControl>>,
+) -> RoutingSummary {
+    let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+
+    if settings.deterministic
+        || !settings.enabled
+        || settings.max_passes < 0
+        || settings.autoroute_max_threads != 0
+        || threads < 2
+    {
+        return route_contender(board, settings, control);
+    }
+
+    let mut reference = board.clone();
+    let reference_settings = RouterSettings {
+        deterministic: true,
+        optimizer: OptimizerSettings {
+            max_threads: match settings.optimizer.max_threads {
+                0 => threads,
+                n => n,
+            },
+            ..settings.optimizer.clone()
+        },
+        ..settings.clone()
+    };
+    let deadline = Instant::now().checked_add(Duration::from_secs(settings.job_timeout_seconds));
+    let reference_complete = Arc::new(AtomicBool::new(false));
+    let contender = |forward: bool, stop: Arc<AtomicBool>, deadline: Option<Instant>| {
+        Some(Arc::new(ContenderControl {
+            parent: control.clone(),
+            stop,
+            deadline,
+            forward,
+            optimizing: AtomicBool::new(false),
+        }) as Arc<dyn JobControl>)
+    };
+    let own_control = contender(true, Arc::clone(&reference_complete), None);
+    let reference_control = contender(false, Arc::default(), deadline);
+
+    let (mut summary, mut reference_summary) = thread::scope(|scope| {
+        let handle = scope.spawn(|| {
+            let summary = route_contender(&mut reference, &reference_settings, reference_control);
+
+            if Outcome::of(REFERENCE_STRATEGY, &reference)
+                .0
+                .is_complete_and_clean()
+            {
+                reference_complete.store(true, AtomicOrdering::Relaxed);
+            }
+
+            summary
+        });
+        let summary = route_contender(board, settings, own_control);
+
+        (
+            summary,
+            handle
+                .join()
+                .unwrap_or_else(|e| std::panic::resume_unwind(e)),
+        )
+    });
+
+    if !control.as_ref().is_some_and(|c| c.cancel_requested()) {
+        if reference_summary.stop_reason == Some(StopReason::Cancelled) {
+            reference_summary.stop_reason = Some(StopReason::TimedOut);
+        }
+
+        if summary.stop_reason == Some(StopReason::Cancelled) {
+            summary.stop_reason = reference_summary.stop_reason;
+        }
+    }
+
+    if worse_than_reference(board, &reference) {
+        *board = reference;
+        summary = reference_summary;
+        summary.strategy = Some(REFERENCE_STRATEGY.to_string());
+    }
+
+    if let Some(control) = &control {
+        control.checkpoint(board, RoutePhase::Done, summary.passes);
+    }
+
+    summary
+}
+
+fn route_contender(
     board: &mut BasicBoard,
     settings: &RouterSettings,
     control: Option<Arc<dyn JobControl>>,
