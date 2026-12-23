@@ -1,6 +1,6 @@
 // ported from: board/facade/RoutingBoard.java
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 use std::sync::Arc;
 
@@ -883,6 +883,32 @@ impl BasicBoard {
         }
 
         pin_fixed
+    }
+
+    pub fn split_traces_at_junctions(&mut self) {
+        let mut junctions: BTreeMap<i32, Vec<Point>> = BTreeMap::new();
+
+        for item in self.items() {
+            let Some(trace) = item.trace() else {
+                continue;
+            };
+
+            for (corner, contacts) in [
+                (trace.first_corner(), item.trace_start_contacts(self)),
+                (trace.last_corner(), item.trace_end_contacts(self)),
+            ] {
+                for contact in contacts.values().filter(|c| c.trace().is_some()) {
+                    junctions
+                        .entry(contact.id)
+                        .or_default()
+                        .push(corner.clone());
+                }
+            }
+        }
+
+        for (id, points) in junctions {
+            self.split_at_returning_pieces(id, &points);
+        }
     }
 
     fn split_at_returning_pieces(&mut self, id: i32, points: &[Point]) -> Vec<i32> {

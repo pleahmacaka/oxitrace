@@ -688,6 +688,8 @@ pub fn route_board_with(
         }
     }
 
+    reference.split_traces_at_junctions();
+
     if worse_than_reference(board, &reference) {
         *board = reference;
         summary = reference_summary;
@@ -820,6 +822,10 @@ fn route_contender(
 
     if settings.max_bend_angle > 0.0 && settings.max_bend_angle <= 45.0 {
         crate::chamfer::chamfer_right_angles(board);
+    }
+
+    if router_enabled && !settings.deterministic {
+        board.split_traces_at_junctions();
     }
 
     job.checkpoint(board, RoutePhase::Done, router.passes);
