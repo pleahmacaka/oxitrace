@@ -828,7 +828,7 @@ impl BasicBoard {
         }
 
         if item.trace_has_interior_contacts(self) {
-            let pieces = self.split_at_returning_pieces(id, &item.interior_junctions(self));
+            let pieces = self.split_at_returning_pieces(id, &item.interior_junctions(self), false);
 
             if self.is_on_board(id) || pieces.len() <= 1 {
                 return false;
@@ -907,11 +907,16 @@ impl BasicBoard {
         }
 
         for (id, points) in junctions {
-            self.split_at_returning_pieces(id, &points);
+            self.split_at_returning_pieces(id, &points, true);
         }
     }
 
-    fn split_at_returning_pieces(&mut self, id: i32, points: &[Point]) -> Vec<i32> {
+    fn split_at_returning_pieces(
+        &mut self,
+        id: i32,
+        points: &[Point],
+        inside_pads: bool,
+    ) -> Vec<i32> {
         let mut pieces = vec![id];
 
         for point in points {
@@ -926,7 +931,7 @@ impl BasicBoard {
             let Some(index) = index else {
                 continue;
             };
-            let Some(split) = self.split_trace_at_point(pieces[index], point) else {
+            let Some(split) = self.split_trace_at(pieces[index], point, inside_pads) else {
                 continue;
             };
             let split_ids: Vec<i32> = split.iter().flatten().map(|i| i.id).collect();

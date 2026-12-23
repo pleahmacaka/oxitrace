@@ -345,9 +345,12 @@ impl BasicBoard {
 
                         if found_item.id != this_item.id {
                             for line in &intersecting_lines {
-                                let Some(pieces) =
-                                    self.split_trace_line(found_item.id, found_index + 1, line)
-                                else {
+                                let Some(pieces) = self.split_trace_line(
+                                    found_item.id,
+                                    found_index + 1,
+                                    line,
+                                    false,
+                                ) else {
                                     continue;
                                 };
 
@@ -378,7 +381,7 @@ impl BasicBoard {
                         }
 
                         for line in &current_segment.intersection(&found_segment) {
-                            let Some(pieces) = self.split_trace_line(id, i + 1, line) else {
+                            let Some(pieces) = self.split_trace_line(id, i + 1, line, false) else {
                                 continue;
                             };
 
@@ -418,7 +421,7 @@ impl BasicBoard {
                             if let Ok(split_line) =
                                 Line::with_direction(&split_point, &split_direction)
                             {
-                                self.split_trace_line(id, i + 1, &split_line);
+                                self.split_trace_line(id, i + 1, &split_line, false);
                             }
                         }
                     }
@@ -468,6 +471,15 @@ impl BasicBoard {
         id: i32,
         point: &Point,
     ) -> Option<[Option<Arc<Item>>; 2]> {
+        self.split_trace_at(id, point, false)
+    }
+
+    pub(crate) fn split_trace_at(
+        &mut self,
+        id: i32,
+        point: &Point,
+        inside_pads: bool,
+    ) -> Option<[Option<Arc<Item>>; 2]> {
         let this_item = self.item(id).cloned()?;
         let this = trace_of(&this_item);
 
@@ -475,7 +487,7 @@ impl BasicBoard {
             let segment = LineSegment::new(&this.polyline, i + 1);
 
             if let Some(split_line) = segment.split_line(point)
-                && let Some(result) = self.split_trace_line(id, i + 1, &split_line)
+                && let Some(result) = self.split_trace_line(id, i + 1, &split_line, inside_pads)
             {
                 return Some(result);
             }
@@ -489,6 +501,7 @@ impl BasicBoard {
         id: i32,
         line_index: usize,
         new_end_line: &Line,
+        inside_pads: bool,
     ) -> Option<[Option<Arc<Item>>; 2]> {
         let this_item = self.item(id).cloned()?;
 
@@ -499,7 +512,9 @@ impl BasicBoard {
         let this = trace_of(&this_item);
         let [first, second] = this.polyline.split(line_index, new_end_line)?;
 
-        if self.split_inside_drill_pad_prohibited(&this_item, line_index, new_end_line) {
+        if !inside_pads
+            && self.split_inside_drill_pad_prohibited(&this_item, line_index, new_end_line)
+        {
             return None;
         }
 
