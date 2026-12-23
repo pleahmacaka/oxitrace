@@ -424,31 +424,67 @@ fn flag_value(args: &mut std::iter::Peekable<impl Iterator<Item = String>>) -> O
     args.next_if(|next| !next.starts_with('-'))
 }
 
-fn design_inputs(value: &str) -> Vec<String> {
-    let parts: Vec<&str> = value
-        .split('+')
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .collect();
+const DESIGN_EXTENSIONS: &[&str] = &[
+    "dsn",
+    "json",
+    "ses",
+    "rules",
+    "kicad_dru",
+    "kicad_pro",
+    "kicad_pcb",
+];
+const OUTPUT_EXTENSIONS: &[&str] = &[
+    "ses",
+    "dsn",
+    "scr",
+    "rules",
+    "json",
+    "drc",
+    "frb",
+    "kicad_pcb",
+];
+
+fn file_list(
+    args: &mut std::iter::Peekable<impl Iterator<Item = String>>,
+    extensions: &[&str],
+) -> Vec<String> {
+    let mut files = Vec::new();
+
+    while let Some(value) = flag_value(args) {
+        let value = value.trim();
+        let known = |part: &str| extensions.iter().any(|e| extension_is(part, e));
+        let joined = !Path::new(value).exists() && value.split('+').all(|p| known(p.trim()));
+
+        if joined {
+            files.extend(value.split('+').map(|p| p.trim().to_string()));
+        } else if !value.is_empty() {
+            files.push(value.to_string());
+        }
+    }
+
+    files
+}
+
+fn design_inputs(parts: Vec<String>) -> Vec<String> {
     let has_dsn = parts.iter().any(|p| extension_is(p, "dsn"));
     let mut result = Vec::new();
 
     for part in parts {
-        let flag = if extension_is(part, "ses") {
+        let flag = if extension_is(&part, "ses") {
             "--initial-session"
-        } else if extension_is(part, "rules") {
+        } else if extension_is(&part, "rules") {
             "--rules"
         } else if has_dsn
             && ["kicad_dru", "kicad_pro", "kicad_pcb"]
                 .iter()
-                .any(|e| extension_is(part, e))
+                .any(|e| extension_is(&part, e))
         {
             "--kicad-rules"
         } else {
             "--input"
         };
 
-        result.extend([flag.to_string(), part.to_string()]);
+        result.extend([flag.to_string(), part]);
     }
 
     result
@@ -482,22 +518,14 @@ fn freerouting_flags(args: impl Iterator<Item = String>) -> Vec<String> {
         };
 
         match a.as_str() {
-            "-de" => {
-                if let Some(value) = flag_value(&mut args) {
-                    result.extend(design_inputs(&value));
-                }
-            }
+            "-de" => result.extend(design_inputs(file_list(&mut args, DESIGN_EXTENSIONS))),
             "-do" => {
-                if let Some(value) = flag_value(&mut args) {
-                    for (i, part) in value
-                        .split('+')
-                        .map(str::trim)
-                        .filter(|p| !p.is_empty())
-                        .enumerate()
-                    {
-                        let flag = if i == 0 { "--output" } else { "--also-output" };
-                        result.extend([flag.to_string(), part.to_string()]);
-                    }
+                for (i, part) in file_list(&mut args, OUTPUT_EXTENSIONS)
+                    .into_iter()
+                    .enumerate()
+                {
+                    let flag = if i == 0 { "--output" } else { "--also-output" };
+                    result.extend([flag.to_string(), part]);
                 }
             }
             "-dr" => {
