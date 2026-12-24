@@ -34,7 +34,7 @@ const USAGE: &str =
        cargo xtask package-kicad-plugin";
 const BOARD_DIRS: [&str; 2] = ["fixtures", "examples"];
 const JOB_TIMEOUT: &str = "00:30:00";
-const KILL_AFTER: Duration = Duration::from_secs(31 * 60);
+const KILL_AFTER: Duration = Duration::from_secs(40 * 60);
 const HEAP: &str = "-Xmx4g";
 const DEFAULT_JOBS: usize = 6;
 const MAX_LANES: usize = 7;
