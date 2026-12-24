@@ -887,6 +887,7 @@ impl BasicBoard {
 
     pub fn split_traces_at_junctions(&mut self) {
         let mut junctions: BTreeMap<i32, Vec<Point>> = BTreeMap::new();
+        let mut bridges = Vec::new();
 
         for item in self.items() {
             let Some(trace) = item.trace() else {
@@ -898,6 +899,11 @@ impl BasicBoard {
                 (trace.last_corner(), item.trace_end_contacts(self)),
             ] {
                 for contact in contacts.values().filter(|c| c.trace().is_some()) {
+                    if contact.is_deletion_forbidden(self) {
+                        bridges.extend(self.bridge_onto_grid(item, contact, &corner));
+                        continue;
+                    }
+
                     junctions
                         .entry(contact.id)
                         .or_default()
@@ -906,9 +912,60 @@ impl BasicBoard {
             }
         }
 
+        for (bridge, layer, half_width, net_numbers, clearance_class) in bridges {
+            self.insert_trace_without_cleaning(
+                bridge,
+                layer,
+                half_width,
+                &net_numbers,
+                clearance_class,
+                FixedState::Unfixed,
+            );
+        }
+
         for (id, points) in junctions {
             self.split_at_returning_pieces(id, &points, true);
         }
+    }
+
+    fn bridge_onto_grid(
+        &self,
+        item: &Item,
+        wire: &Item,
+        junction: &Point,
+    ) -> Option<(Polyline, i32, i32, Vec<i32>, usize)> {
+        let (trace, wire) = (item.trace()?, wire.trace()?);
+
+        if matches!(junction, Point::Int(_)) {
+            return None;
+        }
+
+        let exact = junction.to_float();
+        let saved = Point::from(exact.round());
+
+        if wire.is_connection_point(&saved) {
+            return None;
+        }
+
+        let (left, bottom) = (exact.x.floor() as i32, exact.y.floor() as i32);
+
+        (1..wire.polyline.lines.len() - 1).find_map(|i| {
+            let segment = LineSegment::new(&wire.polyline, i);
+            let start = segment.split_line(junction)?;
+            let end = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                .into_iter()
+                .find_map(|(x, y)| {
+                    segment.split_line(&Point::Int(IntPoint::new(left + x, bottom + y)))
+                })?;
+
+            Some((
+                Polyline::from_lines(vec![start, wire.polyline.lines[i], end]),
+                trace.layer,
+                trace.half_width.min(wire.half_width),
+                item.net_numbers.to_vec(),
+                item.clearance_class,
+            ))
+        })
     }
 
     fn split_at_returning_pieces(
