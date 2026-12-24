@@ -12,7 +12,7 @@ use oxitrace_geometry::{FloatLine, IntBox};
 use super::autoroute_airline_calculator::calculate_airline;
 use super::batch_autorouter::JobBudget;
 use crate::autoroute_attempt_result::{AutorouteAttemptResult, AutorouteAttemptState};
-use crate::congestion::Congestion;
+use crate::congestion::{Congestion, LONE_CONGESTION_PASSES};
 use crate::maze::{
     AutorouteControl, AutorouteDatabase, AutorouteEngine, ConnectionRequest, ExpansionCostFactor,
     connectable_items,
@@ -263,7 +263,9 @@ impl ConnectionRouter {
         ctrl.ripup_costs = self.start_ripup_costs * attempt.pass_no;
         ctrl.nets_not_to_rip = nets_not_to_rip;
         ctrl.remove_unconnected_vias = self.remove_unconnected_vias;
-        ctrl.congestion = self.congestion.clone();
+        let congestion_helps = attempt.pass_no <= LONE_CONGESTION_PASSES
+            || !self.job.as_ref().is_some_and(|j| j.races_alone());
+        ctrl.congestion = self.congestion.clone().filter(|_| congestion_helps);
 
         ctrl
     }

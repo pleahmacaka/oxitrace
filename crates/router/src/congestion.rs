@@ -9,6 +9,7 @@ use oxitrace_geometry::FloatPoint;
 const CELL_UM: f64 = 1000.0;
 pub const TRAVERSAL_WEIGHT: f64 = 0.5;
 pub const RIPUP_WEIGHT: f64 = 1.0;
+pub const LONE_CONGESTION_PASSES: i32 = 4;
 
 #[derive(Clone, Debug)]
 pub struct Congestion {

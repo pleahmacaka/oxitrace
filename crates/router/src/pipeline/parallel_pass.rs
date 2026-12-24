@@ -7,6 +7,7 @@ use oxitrace_board::items::{Item, ItemKind, ItemSet};
 use rustc_hash::FxHashSet;
 
 use super::autoroute_connection_router::{ConnectionAttempt, ConnectionRouter};
+use super::autoroute_pass_runner::{FailedConnectionPair, FailedPairs};
 use super::batch_autorouter::BatchAutorouter;
 use super::memory_pressure::memory_low;
 use crate::autoroute_attempt_result::AutorouteAttemptState;
@@ -20,6 +21,7 @@ struct Work {
     net: i32,
     retries: u8,
     commits_seen: u64,
+    pair: Option<FailedConnectionPair>,
 }
 
 struct Job {
@@ -230,6 +232,19 @@ fn apply(board: &mut BasicBoard, outcome: &Outcome) -> bool {
     false
 }
 
+fn forget_reopened(
+    board: &BasicBoard,
+    failed_pairs: &FailedPairs,
+    in_flight: &mut BTreeMap<u64, Work>,
+    ripped: &[Arc<Item>],
+) {
+    for work in in_flight.values_mut() {
+        if failed_pairs.is_reopened(board, work.net, ripped) {
+            work.pair = None;
+        }
+    }
+}
+
 impl BatchAutorouter {
     pub(crate) fn run_pass(&mut self, board: &mut BasicBoard, pass_no: i32) -> bool {
         let threads = self.settings.autoroute_max_threads;
@@ -258,12 +273,14 @@ impl BatchAutorouter {
                     net,
                     retries: 0,
                     commits_seen: 0,
+                    pair: None,
                 })
             })
             .collect();
         let (job_sender, jobs) = mpsc::channel::<Job>();
         let jobs = Mutex::new(jobs);
         let (result_sender, results) = mpsc::channel::<(u64, Outcome)>();
+        let mut failed_pairs = FailedPairs::new(board, &items);
         let mut kept_away_nets_attempted = BTreeSet::new();
         let mut net_commits: BTreeMap<i32, u64> = BTreeMap::new();
         let mut routed = 0;
@@ -306,10 +323,30 @@ impl BatchAutorouter {
                     && in_flight.len() < threads * IN_FLIGHT_PER_THREAD
                     && (in_flight.is_empty() || !memory_low())
                 {
-                    let Some(mut work) = queue.pop_front() else {
+                    let next = queue
+                        .iter()
+                        .position(|w| in_flight.values().all(|f| f.net != w.net))
+                        .unwrap_or_default();
+                    let Some(mut work) = queue.remove(next) else {
                         break;
                     };
                     work.commits_seen = net_commits.get(&work.net).copied().unwrap_or(0);
+                    work.pair = FailedConnectionPair::of(board, &work.item, work.net);
+
+                    if failed_pairs.contains(work.pair.as_ref()) {
+                        let removed = self.record_result(
+                            board,
+                            &mut failed_pairs,
+                            (&work.item, work.net, None),
+                            (AutorouteAttemptState::Failed, &[]),
+                            pass_no,
+                        );
+                        stale |= !removed.is_empty();
+                        forget_reopened(board, &failed_pairs, &mut in_flight, &removed);
+                        not_routed += 1;
+
+                        continue;
+                    }
 
                     if stale {
                         snapshot = Arc::new(board.clone());
@@ -379,7 +416,15 @@ impl BatchAutorouter {
                         kept_away_nets_attempted.insert(work.net);
                     }
 
-                    self.record_attempt(board, &work.item, work.net, state, &ripped, pass_no);
+                    let removed = self.record_result(
+                        board,
+                        &mut failed_pairs,
+                        (&work.item, work.net, work.pair),
+                        (state, &ripped),
+                        pass_no,
+                    );
+                    forget_reopened(board, &failed_pairs, &mut in_flight, &ripped);
+                    forget_reopened(board, &failed_pairs, &mut in_flight, &removed);
 
                     match state {
                         AutorouteAttemptState::Routed => routed += 1,

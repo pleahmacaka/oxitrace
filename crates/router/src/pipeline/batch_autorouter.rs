@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use oxitrace_board::datastructures::{TimeBudget, TimeLimit, WorkLimit};
 use oxitrace_board::drc::{ClearanceViolation, all_clearance_violations, board_unit_to_um};
@@ -63,10 +64,19 @@ pub trait JobControl: Send + Sync {
     fn concurrent_attempts(&self) -> usize {
         1
     }
+
+    fn races_alone(&self) -> bool {
+        false
+    }
+
+    fn rival_running(&self) -> bool {
+        false
+    }
 }
 
 pub struct JobBudget {
     budget: Box<dyn TimeBudget>,
+    deadline: Option<Instant>,
     deterministic: bool,
     timed_out: AtomicBool,
     cancelled: AtomicBool,
@@ -84,6 +94,7 @@ impl JobBudget {
 
         JobBudget {
             budget,
+            deadline: Instant::now().checked_add(Duration::from_secs(settings.job_timeout_seconds)),
             deterministic: settings.deterministic,
             timed_out: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),
@@ -123,6 +134,20 @@ impl JobBudget {
 
     pub fn settled(&self, open: &BTreeSet<i32>) -> bool {
         self.control.as_ref().is_some_and(|c| c.settled(open))
+    }
+
+    pub fn races_alone(&self) -> bool {
+        self.control.as_ref().is_some_and(|c| c.races_alone())
+    }
+
+    pub fn rival_running(&self) -> bool {
+        self.control.as_ref().is_some_and(|c| c.rival_running())
+    }
+
+    pub fn time_left(&self) -> Duration {
+        self.deadline.map_or(Duration::MAX, |d| {
+            d.saturating_duration_since(Instant::now())
+        })
     }
 
     pub fn concurrent_attempts(&self) -> usize {

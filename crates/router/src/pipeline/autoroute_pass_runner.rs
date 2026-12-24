@@ -15,21 +15,29 @@ use super::autoroute_connection_router::ConnectionAttempt;
 use super::batch_autorouter::{BatchAutorouter, is_plane_item};
 use super::design_blocks::design_blocked;
 use super::ripup_memory::{Outcome, RipupMemory};
-use crate::autoroute_attempt_result::{AutorouteAttemptResult, AutorouteAttemptState};
+use crate::autoroute_attempt_result::AutorouteAttemptState;
 use crate::maze::connectable_items;
 use crate::net_incompletes::{AirLine, all_airlines, incomplete_counts};
 
 pub const LAST_MILE_MAX_ITEMS: usize = 24;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct FailedConnectionPair {
+pub(crate) struct FailedConnectionPair {
     net: i32,
     side_a: Vec<i32>,
     side_b: Vec<i32>,
 }
 
 impl FailedConnectionPair {
-    fn of(board: &BasicBoard, item: &Arc<Item>, net: i32) -> Option<FailedConnectionPair> {
+    pub(crate) fn of(
+        board: &BasicBoard,
+        item: &Arc<Item>,
+        net: i32,
+    ) -> Option<FailedConnectionPair> {
+        if board.rules.nets.get(net)?.contains_plane() {
+            return None;
+        }
+
         let connected = item.connected_set(board, net);
         let mut a: Vec<i32> = connected.values().map(|i| i.id).collect();
         let mut b: Vec<i32> = connectable_items(board, net)
@@ -76,20 +84,48 @@ fn padded_net_bounds(board: &BasicBoard, items: &[Arc<Item>]) -> HashMap<i32, In
     bounds
 }
 
-fn invalidate_zero_ripup_pairs(
-    board: &BasicBoard,
-    pairs: &mut HashMap<FailedConnectionPair, Option<IntBox>>,
-    ripped: &[Arc<Item>],
-) {
-    if pairs.is_empty() || ripped.is_empty() {
-        return;
+pub(crate) struct FailedPairs {
+    net_bounds: HashMap<i32, IntBox>,
+    regions: HashMap<FailedConnectionPair, Option<IntBox>>,
+}
+
+impl FailedPairs {
+    pub(crate) fn new(board: &BasicBoard, items: &[Arc<Item>]) -> FailedPairs {
+        FailedPairs {
+            net_bounds: padded_net_bounds(board, items),
+            regions: HashMap::new(),
+        }
     }
 
-    let boxes: Vec<IntBox> = ripped.iter().map(|i| i.bounding_box(board)).collect();
+    pub(crate) fn contains(&self, pair: Option<&FailedConnectionPair>) -> bool {
+        pair.is_some_and(|p| self.regions.contains_key(p))
+    }
 
-    pairs.retain(|_, region| {
-        region.is_some_and(|region| !boxes.iter().any(|b| b.intersects(&region)))
-    });
+    pub(crate) fn is_reopened(&self, board: &BasicBoard, net: i32, ripped: &[Arc<Item>]) -> bool {
+        !ripped.is_empty()
+            && self.net_bounds.get(&net).is_none_or(|region| {
+                ripped
+                    .iter()
+                    .any(|i| i.bounding_box(board).intersects(region))
+            })
+    }
+
+    fn insert(&mut self, pair: FailedConnectionPair) {
+        let region = self.net_bounds.get(&pair.net).copied();
+        self.regions.insert(pair, region);
+    }
+
+    fn invalidate(&mut self, board: &BasicBoard, ripped: &[Arc<Item>]) {
+        if self.regions.is_empty() || ripped.is_empty() {
+            return;
+        }
+
+        let boxes: Vec<IntBox> = ripped.iter().map(|i| i.bounding_box(board)).collect();
+
+        self.regions.retain(|_, region| {
+            region.is_some_and(|region| !boxes.iter().any(|b| b.intersects(&region)))
+        });
+    }
 }
 
 fn component_pin_count(board: &BasicBoard, item: &Item) -> usize {
@@ -274,7 +310,7 @@ impl BatchAutorouter {
         items
     }
 
-    pub(crate) fn record_attempt(
+    fn record_attempt(
         &mut self,
         board: &mut BasicBoard,
         item: &Arc<Item>,
@@ -332,6 +368,28 @@ impl BatchAutorouter {
         }
     }
 
+    pub(crate) fn record_result(
+        &mut self,
+        board: &mut BasicBoard,
+        failed_pairs: &mut FailedPairs,
+        (item, net, pair): (&Arc<Item>, i32, Option<FailedConnectionPair>),
+        (state, ripped): (AutorouteAttemptState, &[Arc<Item>]),
+        pass_no: i32,
+    ) -> Vec<Arc<Item>> {
+        if !ripped.is_empty() {
+            failed_pairs.invalidate(board, ripped);
+        } else if let Some(pair) = pair
+            && state == AutorouteAttemptState::Failed
+        {
+            failed_pairs.insert(pair);
+        }
+
+        let removed = self.record_attempt(board, item, net, state, ripped, pass_no);
+        failed_pairs.invalidate(board, &removed);
+
+        removed
+    }
+
     pub(crate) fn finish_pass(
         &mut self,
         board: &mut BasicBoard,
@@ -384,9 +442,7 @@ impl BatchAutorouter {
             return false;
         }
 
-        let net_candidate_bounds = padded_net_bounds(board, &items);
-        let mut zero_ripup_failed_pairs: HashMap<FailedConnectionPair, Option<IntBox>> =
-            HashMap::new();
+        let mut failed_pairs = FailedPairs::new(board, &items);
         let mut kept_away_nets_attempted = BTreeSet::new();
         let mut routed = 0;
         let mut not_routed = 0;
@@ -401,18 +457,10 @@ impl BatchAutorouter {
                 }
 
                 board.start_marking_changed_area();
-                let failed_pair_key = board
-                    .rules
-                    .nets
-                    .get(net)
-                    .filter(|n| !n.contains_plane())
-                    .and_then(|_| FailedConnectionPair::of(board, item, net));
+                let pair = FailedConnectionPair::of(board, item, net);
                 let mut ripped = ItemSet::new();
-                let result = if failed_pair_key
-                    .as_ref()
-                    .is_some_and(|k| zero_ripup_failed_pairs.contains_key(k))
-                {
-                    AutorouteAttemptResult::new(AutorouteAttemptState::Failed)
+                let state = if failed_pairs.contains(pair.as_ref()) {
+                    AutorouteAttemptState::Failed
                 } else {
                     let nets_not_to_rip = self.nets_not_to_rip_for(net);
                     let mut attempt = ConnectionAttempt {
@@ -424,26 +472,23 @@ impl BatchAutorouter {
                         nets_not_to_rip: &nets_not_to_rip,
                     };
 
-                    self.connection_router.route(board, &mut attempt)
+                    self.connection_router.route(board, &mut attempt).state
                 };
                 let ripped: Vec<Arc<Item>> = ripped.into_values().collect();
-
-                if !ripped.is_empty() {
-                    invalidate_zero_ripup_pairs(board, &mut zero_ripup_failed_pairs, &ripped);
-                } else if let Some(key) = failed_pair_key
-                    && result.state == AutorouteAttemptState::Failed
-                {
-                    zero_ripup_failed_pairs.insert(key, net_candidate_bounds.get(&net).copied());
-                }
 
                 if self.ripup_memory.is_kept_away(net) {
                     kept_away_nets_attempted.insert(net);
                 }
 
-                let removed = self.record_attempt(board, item, net, result.state, &ripped, pass_no);
-                invalidate_zero_ripup_pairs(board, &mut zero_ripup_failed_pairs, &removed);
+                self.record_result(
+                    board,
+                    &mut failed_pairs,
+                    (item, net, pair),
+                    (state, &ripped),
+                    pass_no,
+                );
 
-                match result.state {
+                match state {
                     AutorouteAttemptState::Routed => routed += 1,
                     AutorouteAttemptState::AlreadyConnected
                     | AutorouteAttemptState::NoUnconnectedNets

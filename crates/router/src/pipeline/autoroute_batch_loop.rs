@@ -58,13 +58,6 @@ impl BatchAutorouter {
         let mut last_best_score = f32::NEG_INFINITY;
         let mut global_best_score = f32::NEG_INFINITY;
         let mut pass_of_best_score = 0;
-        let stagnation_pass_limit = if self.settings.deterministic {
-            self.settings.stagnation_pass_limit
-        } else {
-            self.settings
-                .stagnation_pass_limit
-                .min(IMPROVED_STAGNATION_PASS_LIMIT)
-        };
 
         while continue_autorouting && !self.is_stop_requested() {
             self.job
@@ -86,6 +79,13 @@ impl BatchAutorouter {
             let (mut score_after, mut incomplete_after) = board_score(board);
             let stop_requested = self.is_stop_requested();
             let may_stop = current_pass >= self.settings.min_passes;
+            let stagnation_pass_limit = if self.settings.deterministic || self.job.races_alone() {
+                self.settings.stagnation_pass_limit
+            } else {
+                self.settings
+                    .stagnation_pass_limit
+                    .min(IMPROVED_STAGNATION_PASS_LIMIT)
+            };
 
             if (history.size() >= STOP_AT_PASS_MINIMUM || stop_requested)
                 && ((current_pass % STOP_AT_PASS_MODULO == 0

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use oxitrace_board::drc::{ClearanceBaseline, ClearanceViolation, all_clearance_violations};
 use oxitrace_board::facade::BasicBoard;
-use oxitrace_board::items::{Item, ItemKind, ItemSet};
+use oxitrace_board::items::{Item, ItemKind};
 
 use super::ball_grid::apply_two_layer_bga;
 use super::batch_autorouter::{
@@ -285,6 +285,7 @@ struct FallbackRunner<'a> {
     job: Arc<JobBudget>,
     next_id: usize,
     pass_loop_starts: HashSet<u64>,
+    default_time: Duration,
 }
 
 impl FallbackRunner<'_> {
@@ -431,8 +432,10 @@ impl FallbackRunner<'_> {
             continued_from = Some(best_attempt.id);
         }
 
+        let one_by_one = self.settings.deterministic || self.job.races_alone();
+
         if let Some(input) = input
-            && !self.settings.deterministic
+            && !one_by_one
             && alternatives.len() > 1
             && !self.job.is_timed_out()
             && !best_attempt.outcome.is_complete_and_clean()
@@ -446,7 +449,9 @@ impl FallbackRunner<'_> {
             }
         }
 
-        let sequential = if self.settings.deterministic {
+        let sequential = if self.settings.deterministic
+            || one_by_one && self.job.time_left() > self.default_time
+        {
             alternatives.as_slice()
         } else {
             &[]
@@ -507,9 +512,49 @@ impl FallbackRunner<'_> {
             best_attempt = self.run_continuations(best_attempt, &after);
         }
 
+        if self.job.races_alone() {
+            best_attempt = self.use_spare_time(best_attempt);
+        }
+
         *board = best_attempt.board;
 
         best_attempt.router
+    }
+
+    fn use_spare_time(&mut self, mut best: Attempt) -> Attempt {
+        let job = Arc::new(JobBudget::new(
+            self.settings,
+            Some(Arc::new(SpareTime {
+                parent: Arc::clone(&self.job),
+            })),
+        ));
+
+        for seed in 1.. {
+            if best.outcome.is_complete_and_clean() || job.is_cancelled() {
+                break;
+            }
+
+            let mut settings = best.router.settings.clone();
+            settings.fanout_enabled = false;
+            settings.item_order_seed = Some(seed);
+            let attempt = prepared_attempt(
+                best.board.deep_copy(),
+                settings,
+                true,
+                SPARE_TIME_STRATEGY,
+                Arc::clone(&job),
+                &self.pass_loop_starts,
+            );
+            let stuck = attempt.router.passes <= 1;
+
+            if replaces(&attempt, &best) {
+                best = attempt;
+            } else if stuck {
+                break;
+            }
+        }
+
+        best
     }
 
     fn automatic_continuations(&self) -> Vec<Strategy> {
@@ -529,16 +574,17 @@ const FIRST_RESIDUAL_LEVEL: u32 = 3;
 const MEMORY_DROP_INTERVAL: Duration = Duration::from_millis(500);
 const TAIL_OPEN_LIMIT: i32 = 3;
 const SMALL_BOARD_CONNECTIONS: i32 = 16;
-const LEAD_RACER: usize = 1;
+const LEAD_RACER: usize = 0;
 const LEAD_HEAD_START: Duration = Duration::from_secs(1);
 const MIN_TAIL_GRACE: Duration = Duration::from_secs(8);
 const SLOW_RACE_TIME: Duration = Duration::from_secs(120);
-const SLOW_RACE_RACERS: usize = 2;
+const SLOW_FIRST_PASS_TIME: Duration = Duration::from_secs(30);
 const TAIL_POLL: Duration = Duration::from_millis(100);
 const MIN_OPTIMIZER_TIME: Duration = Duration::from_secs(5);
 const REPAIR_ROUNDS: usize = 2;
 const REPAIR_PASSES: i32 = 4;
 const REPAIR_SECONDS: u64 = 30;
+const SPARE_TIME_STRATEGY: &str = "reorder";
 const REFERENCE_STRATEGY: &str = "reference";
 const REFERENCE_LENGTH_TOLERANCE: f32 = 0.05;
 
@@ -559,7 +605,8 @@ struct ContenderControl {
     stop: Arc<AtomicBool>,
     deadline: Option<Instant>,
     forward: bool,
-    optimizing: AtomicBool,
+    optimizing: Arc<AtomicBool>,
+    rival_routed: Option<Arc<AtomicBool>>,
 }
 
 impl JobControl for ContenderControl {
@@ -595,6 +642,12 @@ impl JobControl for ContenderControl {
 
     fn concurrent_attempts(&self) -> usize {
         available_cores()
+    }
+
+    fn rival_running(&self) -> bool {
+        self.rival_routed
+            .as_ref()
+            .is_some_and(|routed| !routed.load(AtomicOrdering::Relaxed))
     }
 }
 
@@ -659,17 +712,23 @@ pub fn route_board_with(
     };
     let deadline = Instant::now().checked_add(Duration::from_secs(settings.job_timeout_seconds));
     let reference_complete = Arc::new(AtomicBool::new(false));
-    let contender = |forward: bool, stop: Arc<AtomicBool>, deadline: Option<Instant>| {
-        Some(Arc::new(ContenderControl {
-            parent: control.clone(),
-            stop,
-            deadline,
-            forward,
-            optimizing: AtomicBool::new(false),
-        }) as Arc<dyn JobControl>)
-    };
-    let own_control = contender(true, Arc::clone(&reference_complete), None);
-    let reference_control = contender(false, Arc::default(), deadline);
+    let reference_routed = Arc::new(AtomicBool::new(false));
+    let own_control = Some(Arc::new(ContenderControl {
+        parent: control.clone(),
+        stop: Arc::clone(&reference_complete),
+        deadline: None,
+        forward: true,
+        optimizing: Arc::default(),
+        rival_routed: Some(Arc::clone(&reference_routed)),
+    }) as Arc<dyn JobControl>);
+    let reference_control = Some(Arc::new(ContenderControl {
+        parent: control.clone(),
+        stop: Arc::default(),
+        deadline,
+        forward: false,
+        optimizing: Arc::clone(&reference_routed),
+        rival_routed: None,
+    }) as Arc<dyn JobControl>);
 
     let (mut summary, mut reference_summary) = thread::scope(|scope| {
         let handle = scope.spawn(|| {
@@ -681,6 +740,8 @@ pub fn route_board_with(
             {
                 reference_complete.store(true, AtomicOrdering::Relaxed);
             }
+
+            reference_routed.store(true, AtomicOrdering::Relaxed);
 
             summary
         });
@@ -791,6 +852,7 @@ fn route_contender(
                 }
             };
             let retry = !(improved && cut)
+                && !round.1.is_slow()
                 && residual_rounds < RESIDUAL_ROUNDS
                 && residual(settings, routable_open(board));
 
@@ -882,20 +944,19 @@ fn repair_new_violations(board: &mut BasicBoard, settings: &RouterSettings, job:
         }
 
         let violations = all_clearance_violations(board);
-        let culprits: ItemSet = baseline
-            .new_or_changed(board, &violations)
-            .into_iter()
-            .flat_map(|v| [&v.first_item, &v.second_item])
-            .filter(|item| item.is_routable())
-            .map(|item| (item.key(), Arc::clone(item)))
-            .collect();
+        let before = board.clone();
 
-        if culprits.is_empty() {
-            return;
+        for violation in baseline.new_or_changed(&before, &violations) {
+            if budget.is_timed_out() {
+                break;
+            }
+
+            remove_cheaper_side(board, violation);
         }
 
-        let before = board.clone();
-        board.remove_items(&culprits);
+        if board.items().count() == before.items().count() {
+            return;
+        }
 
         BatchAutorouter::new(
             board,
@@ -918,6 +979,29 @@ fn repair_new_violations(board: &mut BasicBoard, settings: &RouterSettings, job:
     }
 }
 
+fn remove_cheaper_side(board: &mut BasicBoard, violation: &ClearanceViolation) {
+    let sides = [&violation.first_item, &violation.second_item];
+
+    if sides.iter().any(|side| board.item(side.id).is_none()) {
+        return;
+    }
+
+    let cheaper = sides
+        .into_iter()
+        .filter(|side| side.is_routable())
+        .map(|side| {
+            let mut without = board.clone();
+            without.remove_item(side.id);
+
+            (incomplete_count(&without), without)
+        })
+        .min_by_key(|(open, _)| *open);
+
+    if let Some((_, without)) = cheaper {
+        *board = without;
+    }
+}
+
 fn build_racers(
     settings: &RouterSettings,
     board: &BasicBoard,
@@ -933,7 +1017,7 @@ fn build_racers(
         racers: variants.len(),
         survivors: AtomicUsize::new(variants.len()),
         entry_open: incomplete_count(board),
-        slow_at: (variants.len() > available_cores()).then(|| Instant::now() + SLOW_RACE_TIME),
+        crowded_since: (variants.len() > available_cores()).then(Instant::now),
         ..TailWatch::default()
     });
     let racers = variants
@@ -985,7 +1069,9 @@ pub struct TailWatch {
     settled: Mutex<Vec<BTreeSet<i32>>>,
     racers: usize,
     entry_open: i32,
-    slow_at: Option<Instant>,
+    crowded_since: Option<Instant>,
+    slow: AtomicBool,
+    lead_finished_a_pass: AtomicBool,
     survivors: AtomicUsize,
     last_drop: Mutex<Option<Instant>>,
     best_open: Mutex<Option<i32>>,
@@ -1003,18 +1089,29 @@ impl TailWatch {
     }
 
     fn dropped(&self, rank: usize) -> bool {
-        if rank > 0 && memory_low() {
+        if rank != LEAD_RACER && memory_low() {
             self.drop_one_racer();
         }
 
-        if self.slow_at.is_some_and(|t| Instant::now() >= t)
-            && !self.lead_passed.load(AtomicOrdering::Relaxed)
-        {
-            self.survivors
-                .fetch_min(SLOW_RACE_RACERS, AtomicOrdering::Relaxed);
+        if self.is_slow() {
+            self.survivors.store(1, AtomicOrdering::Relaxed);
         }
 
         rank >= self.survivors.load(AtomicOrdering::Relaxed)
+    }
+
+    fn is_slow(&self) -> bool {
+        let limit = if self.lead_finished_a_pass.load(AtomicOrdering::Relaxed) {
+            SLOW_RACE_TIME
+        } else {
+            SLOW_FIRST_PASS_TIME
+        };
+
+        if self.crowded_since.is_some_and(|t| t.elapsed() >= limit) {
+            self.slow.store(true, AtomicOrdering::Relaxed);
+        }
+
+        self.slow.load(AtomicOrdering::Relaxed)
     }
 
     fn drop_one_racer(&self) {
@@ -1070,6 +1167,10 @@ impl TailWatch {
     }
 
     fn deadline(&self, started: Instant) -> Option<Instant> {
+        if self.is_slow() {
+            return None;
+        }
+
         let reached = *self.reached.lock().unwrap_or_else(PoisonError::into_inner);
 
         reached.map(|t| t + (t.saturating_duration_since(started) / 2).max(MIN_TAIL_GRACE))
@@ -1107,8 +1208,10 @@ impl JobControl for RaceControl {
         if phase == RoutePhase::Autoroute
             && let Some(tail) = &self.tail
         {
-            if self.rank == LEAD_RACER && pass > 2 {
-                tail.lead_passed.store(true, AtomicOrdering::Relaxed);
+            if self.rank == LEAD_RACER {
+                tail.lead_finished_a_pass
+                    .fetch_or(pass > 1, AtomicOrdering::Relaxed);
+                tail.lead_passed.fetch_or(pass > 2, AtomicOrdering::Relaxed);
             }
 
             let open = incomplete_count(board);
@@ -1130,6 +1233,42 @@ impl JobControl for RaceControl {
     fn candidate(&self, board: &BasicBoard) {
         self.parent.candidate(board);
     }
+
+    fn races_alone(&self) -> bool {
+        self.tail
+            .as_ref()
+            .is_some_and(|t| t.dropped(LEAD_RACER + 1))
+    }
+
+    fn rival_running(&self) -> bool {
+        self.parent.rival_running()
+    }
+}
+
+struct SpareTime {
+    parent: Arc<JobBudget>,
+}
+
+impl JobControl for SpareTime {
+    fn cancel_requested(&self) -> bool {
+        !self.parent.rival_running() || self.parent.interrupts_search()
+    }
+
+    fn checkpoint(&self, board: &BasicBoard, phase: RoutePhase, pass: i32) {
+        self.parent.checkpoint(board, phase, pass);
+    }
+
+    fn progress(&self, board: &BasicBoard) {
+        self.parent.progress(board);
+    }
+
+    fn candidate(&self, board: &BasicBoard) {
+        self.parent.candidate(board);
+    }
+
+    fn races_alone(&self) -> bool {
+        true
+    }
 }
 
 fn available_cores() -> usize {
@@ -1146,14 +1285,14 @@ fn race_variants(
         return Vec::new();
     }
 
-    let mut variants = [1, threads]
+    let mut variants = [(threads - 1).max(2), 1]
         .into_iter()
         .enumerate()
         .map(|(i, n)| {
             let mut variant = settings.clone();
             variant.autoroute_max_threads = n;
 
-            (variant, i == 0, format!("default-{n}-threads"))
+            (variant, i == LEAD_RACER, format!("default-{n}-threads"))
         })
         .collect::<Vec<_>>();
     let fanout_runs = settings.fanout_enabled && !smd_pins(board).is_empty();
@@ -1175,10 +1314,6 @@ fn race_variants(
         variants.push((variant, false, format!("shuffle-{seed}")));
     }
 
-    let parallel = (threads - 1).max(2);
-    variants[1].0.autoroute_max_threads = parallel;
-    variants[1].2 = format!("default-{parallel}-threads");
-
     variants
 }
 
@@ -1189,21 +1324,26 @@ fn autoroute(
 ) -> BatchAutorouter {
     let settings = router.settings.clone();
     let mut strategies = parse_strategies(&settings.fallback_strategies);
+    let fallback = !strategies.is_empty();
+    let input = strategies
+        .iter()
+        .any(|s| !s.continue_best)
+        .then(|| board.clone());
+    let started = Instant::now();
+    router.run_batch_loop(board);
+    let default_time = started.elapsed();
 
-    if !alternatives {
+    if !alternatives && !router.job.races_alone() {
         strategies.retain(|s| s.continue_best);
     }
 
-    let fallback = !parse_strategies(&settings.fallback_strategies).is_empty();
-    let input = (fallback && strategies.iter().any(|s| !s.continue_best)).then(|| board.clone());
-    router.run_batch_loop(board);
-
-    if fallback && !router.job.settled(&open_nets(board)) {
+    if fallback && !router.job.is_cancelled() && !router.job.settled(&open_nets(board)) {
         let mut runner = FallbackRunner {
             settings: &settings,
             job: Arc::clone(&router.job),
             next_id: 0,
             pass_loop_starts: HashSet::new(),
+            default_time,
         };
         router = runner.run(board, router, &strategies, input.as_ref());
     }
