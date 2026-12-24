@@ -35,14 +35,10 @@ pub fn items_by_net(board: &BasicBoard) -> BTreeMap<i32, Vec<Arc<Item>>> {
     result
 }
 
-fn reaches_pin_of_net(board: &BasicBoard, item: &Arc<Item>, net: i32) -> bool {
-    item.connected_set(board, net).values().any(|i| i.is_pin())
-}
-
 fn is_unconnected(board: &BasicBoard, item: &Arc<Item>, net: i32) -> bool {
     match &item.kind {
         ItemKind::ConductionArea(_) => {
-            item.normal_contacts(board).is_empty() || !reaches_pin_of_net(board, item, net)
+            item.normal_contacts(board).is_empty() || item.is_floating_fragment(board, net)
         }
         _ => !item.is_drill_item() && item.normal_contacts(board).is_empty(),
     }
