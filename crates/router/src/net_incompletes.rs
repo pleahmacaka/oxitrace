@@ -242,11 +242,11 @@ fn net_airlines(board: &BasicBoard, net: i32, items: &[Arc<Item>]) -> Vec<AirLin
     } else {
         (0..corners.len())
             .flat_map(|from| (from + 1..corners.len()).map(move |to| (from, to)))
+            .filter(|&(from, to)| corners[from].group != corners[to].group)
             .collect()
     };
     let mut edges: Vec<Edge> = pairs
         .into_iter()
-        .filter(|&(from, to)| corners[from].group != corners[to].group)
         .map(|(from, to)| Edge {
             from,
             to,
@@ -255,6 +255,10 @@ fn net_airlines(board: &BasicBoard, net: i32, items: &[Arc<Item>]) -> Vec<AirLin
         .collect();
 
     edges.sort_by(|a, b| compare_edges(&corners, a, b));
+
+    if board.deterministic_limits {
+        edges.dedup_by(|later, first| compare_edges(&corners, later, first).is_eq());
+    }
 
     let mut parent: Vec<usize> = (0..groups.len()).collect();
     let mut result = Vec::new();
