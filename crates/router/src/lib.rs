@@ -3,6 +3,7 @@ pub mod board_statistics;
 pub mod chamfer;
 pub mod congestion;
 pub mod connectable;
+mod delaunay_triangulation;
 pub mod diffpair;
 pub mod drc_report;
 pub mod drill;

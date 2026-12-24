@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use oxitrace_board::facade::BasicBoard;
 use oxitrace_board::items::{Item, ItemKind, ItemSet};
-use oxitrace_geometry::FloatPoint;
+use oxitrace_geometry::{FloatPoint, Point};
 
 use crate::connectable::is_connectable;
+use crate::delaunay_triangulation;
 
 #[derive(Clone, Debug)]
 pub struct AirLine {
@@ -144,11 +145,11 @@ pub fn maximum_connections(board: &BasicBoard) -> i32 {
         .sum()
 }
 
-fn ratsnest_corners(board: &BasicBoard, item: &Item) -> Vec<FloatPoint> {
+fn ratsnest_corners(board: &BasicBoard, item: &Item) -> Vec<Point> {
     match &item.kind {
         ItemKind::Pin(_) | ItemKind::Via(_) => item
             .drill_center(board)
-            .map(|c| vec![c.to_float()])
+            .map(|c| vec![c.point()])
             .unwrap_or_default(),
         ItemKind::ConductionArea(area) => area
             .area
@@ -156,7 +157,7 @@ fn ratsnest_corners(board: &BasicBoard, item: &Item) -> Vec<FloatPoint> {
             .map(|a| {
                 a.corner_approx_arr()
                     .into_iter()
-                    .map(|c| c.round().to_float())
+                    .map(|c| c.round().point())
                     .collect()
             })
             .unwrap_or_default(),
@@ -164,11 +165,11 @@ fn ratsnest_corners(board: &BasicBoard, item: &Item) -> Vec<FloatPoint> {
             let mut corners = Vec::new();
 
             if item.trace_start_contacts(board).is_empty() {
-                corners.push(trace.first_corner().to_float());
+                corners.push(trace.first_corner().clone());
             }
 
             if item.trace_end_contacts(board).is_empty() {
-                corners.push(trace.last_corner().to_float());
+                corners.push(trace.last_corner().clone());
             }
 
             corners
@@ -214,7 +215,6 @@ fn find(parent: &mut [usize], mut i: usize) -> usize {
     i
 }
 
-// Kruskal over all corner pairs picks the same edges as Kruskal over the Delaunay edges, at O(n^2)
 fn net_airlines(board: &BasicBoard, net: i32, items: &[Arc<Item>]) -> Vec<AirLine> {
     let groups = connected_groups(board, net, filtered_items(board, net, items));
 
@@ -222,35 +222,41 @@ fn net_airlines(board: &BasicBoard, net: i32, items: &[Arc<Item>]) -> Vec<AirLin
         return Vec::new();
     }
 
-    let corners: Vec<Corner> = groups
-        .iter()
-        .enumerate()
-        .flat_map(|(group, members)| {
-            members.iter().flat_map(move |item| {
-                ratsnest_corners(board, item)
-                    .into_iter()
-                    .map(move |point| Corner {
-                        group,
-                        item: Arc::clone(item),
-                        point,
-                    })
-            })
-        })
-        .collect();
+    let mut corners = Vec::new();
+    let mut points = Vec::new();
 
-    let mut edges = Vec::new();
-
-    for from in 0..corners.len() {
-        for to in from + 1..corners.len() {
-            if corners[from].group != corners[to].group {
-                edges.push(Edge {
-                    from,
-                    to,
-                    length_square: corners[to].point.distance_square(corners[from].point),
+    for (group, members) in groups.iter().enumerate() {
+        for item in members {
+            for point in ratsnest_corners(board, item) {
+                corners.push(Corner {
+                    group,
+                    item: Arc::clone(item),
+                    point: point.to_float(),
+                });
+                points.push(delaunay_triangulation::Corner {
+                    object: item.id as usize,
+                    point,
                 });
             }
         }
     }
+
+    let pairs = if board.deterministic_limits {
+        delaunay_triangulation::edge_lines(&points)
+    } else {
+        (0..corners.len())
+            .flat_map(|from| (from + 1..corners.len()).map(move |to| (from, to)))
+            .collect()
+    };
+    let mut edges: Vec<Edge> = pairs
+        .into_iter()
+        .filter(|&(from, to)| corners[from].group != corners[to].group)
+        .map(|(from, to)| Edge {
+            from,
+            to,
+            length_square: corners[to].point.distance_square(corners[from].point),
+        })
+        .collect();
 
     edges.sort_by(|a, b| compare_edges(&corners, a, b));
 
