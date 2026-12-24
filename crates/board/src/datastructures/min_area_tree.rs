@@ -44,10 +44,6 @@ pub fn layer_mask(layer: i32) -> u64 {
     }
 }
 
-fn regular_area(shape: &RegularTileShape) -> f64 {
-    shape.tile().area()
-}
-
 impl<T: Copy + Ord> MinAreaTree<T> {
     pub fn new(bounding_directions: BoundingDirections) -> MinAreaTree<T> {
         MinAreaTree {
@@ -106,10 +102,7 @@ impl<T: Copy + Ord> MinAreaTree<T> {
         mask: u64,
         result: &mut Vec<TreeNodeId>,
     ) {
-        let query = match shape {
-            RegularTileShape::Box(b) => b.to_int_octagon(),
-            RegularTileShape::Octagon(o) => *o,
-        };
+        let query = shape.octagon();
         let mut walk = LeafWalk::new(&self.tree, &query, mask);
 
         while let Some(leaf) = walk.next(&self.tree, &query, mask) {
@@ -174,22 +167,23 @@ impl<T: Copy + Ord> MinAreaTree<T> {
     fn position_locate(&mut self, start: TreeNodeId, leaf_to_insert: TreeNodeId) -> TreeNodeId {
         let leaf_shape = self.node(leaf_to_insert).bounding_shape;
         let leaf_mask = self.node(leaf_to_insert).mask;
-        let mut current = start;
+        let grown = |tree: &ShapeTree<T>, id: TreeNodeId| {
+            let shape = leaf_shape.union(&tree.node(id).bounding_shape);
+            let area = shape.area();
+
+            (id, shape, area)
+        };
+        let (mut current, mut shape, mut area) = grown(&self.tree, start);
 
         while let Some((first, second)) = self.children(current) {
-            let union = leaf_shape.union(&self.node(current).bounding_shape);
-            self.node_mut(current).bounding_shape = union;
-            self.node_mut(current).mask |= leaf_mask;
-            self.sync_hot(current);
+            self.grow(current, shape, area, leaf_mask);
 
-            let first_shape = self.node(first).bounding_shape;
-            let first_increase =
-                regular_area(&leaf_shape.union(&first_shape)) - regular_area(&first_shape);
-            let second_shape = self.node(second).bounding_shape;
-            let second_increase =
-                regular_area(&leaf_shape.union(&second_shape)) - regular_area(&second_shape);
+            let first = grown(&self.tree, first);
+            let second = grown(&self.tree, second);
+            let first_increase = first.2 - self.area(first.0);
+            let second_increase = second.2 - self.area(second.0);
 
-            current = if first_increase <= second_increase {
+            (current, shape, area) = if first_increase <= second_increase {
                 first
             } else {
                 second

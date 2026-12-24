@@ -40,6 +40,20 @@ impl RegularTileShape {
         }
     }
 
+    pub fn area(&self) -> f64 {
+        match self {
+            RegularTileShape::Box(b) => b.area(),
+            RegularTileShape::Octagon(o) => o.area(),
+        }
+    }
+
+    pub fn octagon(&self) -> IntOctagon {
+        match self {
+            RegularTileShape::Box(b) => b.to_int_octagon(),
+            RegularTileShape::Octagon(o) => *o,
+        }
+    }
+
     pub fn offset(&self, distance: f64) -> RegularTileShape {
         match self {
             RegularTileShape::Box(b) => RegularTileShape::Box(b.offset(distance)),

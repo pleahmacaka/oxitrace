@@ -112,20 +112,11 @@ pub fn complete_shape(
     }];
     let mask = layer_mask(room_layer);
     let hot = tree.tree.hot();
+    let mut pieces = Vec::new();
     let mut walk = LeafWalk::new(&tree.tree, &bounding_shape, mask);
 
     while let Some(current) = walk.next(&tree.tree, &bounding_shape, mask) {
-        let node = &hot[current];
-        let (object, shape_index) = tree.tree.leaf(current);
-
-        if !object_is_trace_obstacle(board, object, shape_index, net_number)
-            || tree.object_layer(board, object, shape_index) != room_layer
-            || Some(object) == ignore_object
-        {
-            continue;
-        }
-
-        let object_shape = node.bounds;
+        let object_shape = hot[current].bounds;
 
         if !debug_anchor
             && !result
@@ -135,15 +126,20 @@ pub fn complete_shape(
             continue;
         }
 
-        let mut new_result = Vec::new();
-        let mut new_bounding_shape = IntOctagon::EMPTY;
+        let (object, shape_index) = tree.tree.leaf(current);
 
-        for current_room in result {
+        if !object_is_trace_obstacle(board, object, shape_index, net_number)
+            || tree.object_layer(board, object, shape_index) != room_layer
+            || Some(object) == ignore_object
+        {
+            continue;
+        }
+
+        for current_room in result.drain(..) {
             let current_shape = octagon_of(&current_room.shape);
 
             if !current_shape.overlaps(&object_shape) {
-                new_bounding_shape = new_bounding_shape.union_octagon(&current_shape);
-                new_result.push(current_room);
+                pieces.push(current_room);
 
                 continue;
             }
@@ -155,27 +151,25 @@ pub fn complete_shape(
 
                 if ignore_shape.contains_tile(&TileShape::Octagon(intersection)) {
                     if !ignore_shape.contains_tile(&current_room.shape) {
-                        new_bounding_shape = new_bounding_shape.union_octagon(&current_shape);
-                        new_result.push(current_room);
+                        pieces.push(current_room);
                     }
 
                     continue;
                 }
             }
 
-            for piece in restrain_shape(&current_room, &object_shape) {
-                new_bounding_shape = new_bounding_shape.union_octagon(&octagon_of(&piece.shape));
-                new_result.push(piece);
-            }
+            restrain_shape(&current_room, &object_shape, &mut pieces);
         }
 
-        result = new_result;
+        std::mem::swap(&mut result, &mut pieces);
 
         if result.is_empty() {
             break;
         }
 
-        bounding_shape = new_bounding_shape;
+        bounding_shape = result.iter().fold(IntOctagon::EMPTY, |bounds, piece| {
+            bounds.union_octagon(&octagon_of(&piece.shape))
+        });
     }
 
     let mut result: Vec<IncompleteShape> = divide_large_room(result, &board.bounding_box)
@@ -191,23 +185,25 @@ pub fn complete_shape(
     result
 }
 
-fn restrain_shape(room: &IncompleteShape, obstacle_shape: &IntOctagon) -> Vec<IncompleteShape> {
-    let mut result = Vec::new();
-
+fn restrain_shape(
+    room: &IncompleteShape,
+    obstacle_shape: &IntOctagon,
+    result: &mut Vec<IncompleteShape>,
+) {
     if room.contained.is_empty() {
-        return result;
+        return;
     }
 
     let Some(shape_to_be_contained) = room.contained.bounding_octagon() else {
-        return result;
+        return;
     };
     let room_shape = match &room.shape {
         TileShape::Octagon(o) => *o,
         TileShape::Simplex(s) => match s.bounding_octagon() {
             Some(o) => o,
-            None => return result,
+            None => return,
         },
-        TileShape::Box(_) => return result,
+        TileShape::Box(_) => return,
     };
     let mut cut_line_distance = -1.0;
     let mut restraining_line_no = None;
@@ -237,11 +233,11 @@ fn restrain_shape(room: &IncompleteShape, obstacle_shape: &IntOctagon) -> Vec<In
             contained: TileShape::Octagon(shape_to_be_contained),
         });
 
-        return result;
+        return;
     }
 
     if shape_to_be_contained.dimension() < 1 {
-        return result;
+        return;
     }
 
     let contained_tile = TileShape::Octagon(shape_to_be_contained);
@@ -250,7 +246,7 @@ fn restrain_shape(room: &IncompleteShape, obstacle_shape: &IntOctagon) -> Vec<In
             && contained_tile.side_of_line(&obstacle_shape.border_line(obstacle_line_no))
                 == Side::Collinear
     }) else {
-        return result;
+        return;
     };
     let restrained_shape = outside_restrained_shape(obstacle_shape, line_no, &room_shape);
 
@@ -277,11 +273,9 @@ fn restrain_shape(room: &IncompleteShape, obstacle_shape: &IntOctagon) -> Vec<In
                 layer: room.layer,
                 contained: TileShape::Octagon(rest_contained),
             };
-            result.extend(restrain_shape(&rest_room, obstacle_shape));
+            restrain_shape(&rest_room, obstacle_shape, result);
         }
     }
-
-    result
 }
 
 fn outside_restrained_shape(
