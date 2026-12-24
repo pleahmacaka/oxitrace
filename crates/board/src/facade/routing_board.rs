@@ -956,7 +956,13 @@ impl BasicBoard {
                 .into_iter()
                 .find_map(|(x, y)| {
                     segment.split_line(&Point::Int(IntPoint::new(left + x, bottom + y)))
-                })?;
+                })
+                .unwrap_or_else(|| {
+                    let [to_start, to_end] = [i - 1, i]
+                        .map(|corner| wire.polyline.corner(corner).to_float().distance(exact));
+
+                    wire.polyline.lines[if to_start < to_end { i - 1 } else { i + 1 }]
+                });
 
             Some((
                 Polyline::from_lines(vec![start, wire.polyline.lines[i], end]),
