@@ -301,6 +301,7 @@ pub fn apply_route_options(settings: &mut RouterSettings, options: &RouteOptions
 
 fn apply_dsn_settings(settings: &mut RouterSettings, dsn: &AutorouteSettings) {
     settings.enabled = dsn.run_router;
+    settings.optimizer_enabled = dsn.run_optimizer;
 
     if let Some(vias_allowed) = dsn.vias_allowed {
         settings.vias_allowed = vias_allowed;
