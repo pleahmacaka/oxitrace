@@ -770,6 +770,7 @@ pub fn route_board_with(
             &mut reference,
             settings,
             &Arc::new(JobBudget::new(settings, control.clone())),
+            reference_summary.passes,
         );
     }
 
@@ -895,7 +896,7 @@ fn route_contender(
     });
 
     if router_enabled && !settings.deterministic {
-        repair_new_violations(board, settings, &job);
+        repair_new_violations(board, settings, &job, router.passes);
     }
 
     if !exit_stub_items.is_empty() {
@@ -928,7 +929,12 @@ fn route_contender(
     }
 }
 
-fn repair_new_violations(board: &mut BasicBoard, settings: &RouterSettings, job: &Arc<JobBudget>) {
+fn repair_new_violations(
+    board: &mut BasicBoard,
+    settings: &RouterSettings,
+    job: &Arc<JobBudget>,
+    passes: i32,
+) {
     let Some(baseline) = board.clearance_baseline.clone() else {
         return;
     };
@@ -936,6 +942,8 @@ fn repair_new_violations(board: &mut BasicBoard, settings: &RouterSettings, job:
     let mut repair = settings.clone();
     repair.max_passes = REPAIR_PASSES;
     repair.job_timeout_seconds = REPAIR_SECONDS;
+    repair.fanout_enabled = false;
+    repair.start_ripup_costs = repair.start_ripup_costs.saturating_mul(passes.max(1));
     let budget = Arc::new(JobBudget::new(&repair, None));
 
     for _ in 0..REPAIR_ROUNDS {
