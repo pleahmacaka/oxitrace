@@ -628,7 +628,7 @@ impl BasicBoard {
 
         for item in self.items() {
             let shapes = tree.calculate_tree_shapes(self, item);
-            let masks = crate::facade::shape_masks(self, item, shapes.len());
+            let masks = crate::facade::shape_masks(self, item, &shapes);
             tree.insert(item.id, shapes, &masks);
         }
 

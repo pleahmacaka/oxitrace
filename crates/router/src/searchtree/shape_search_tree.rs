@@ -75,7 +75,7 @@ fn complete_plain_shape(
     ignore_object: Option<TreeObject>,
     ignore_shape: Option<&TileShape>,
 ) -> Vec<IncompleteShape> {
-    if tree.tree.root().is_none() {
+    if tree.tree.roots().next().is_none() {
         return Vec::new();
     }
 

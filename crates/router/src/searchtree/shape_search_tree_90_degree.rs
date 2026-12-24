@@ -27,7 +27,7 @@ pub fn complete_shape(
     let TileShape::Box(shape_to_be_contained) = room.contained else {
         return Vec::new();
     };
-    if tree.tree.root().is_none() {
+    if tree.tree.roots().next().is_none() {
         return Vec::new();
     }
 

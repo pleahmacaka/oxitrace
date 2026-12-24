@@ -64,12 +64,7 @@ impl AutorouteEngine {
         drill: &mut ExpansionDrill,
     ) -> bool {
         let search_shape = TileShape::Box(TileShape::from_point(&drill.location));
-        let mut overlaps: Vec<i32> = self
-            .tree(board)
-            .overlapping_hits(board, &search_shape, -1, &[], false)
-            .into_iter()
-            .filter_map(|hit| hit.object.room_id())
-            .collect();
+        let mut overlaps = self.tree(board).overlapping_rooms(&search_shape);
         overlaps.sort_unstable_by(|a, b| b.cmp(a));
         overlaps.dedup();
         let mut overlap_rooms: Vec<RoomId> = overlaps

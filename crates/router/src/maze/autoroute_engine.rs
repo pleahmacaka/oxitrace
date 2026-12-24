@@ -32,7 +32,7 @@ pub struct AutorouteEngine {
     pub maintain_database: bool,
     pub drill_page_array: DrillPageArray,
     net_number: i32,
-    incomplete_rooms: Option<Vec<RoomId>>,
+    expects_incomplete_rooms: bool,
     complete_rooms: Vec<RoomId>,
     room_count: i32,
     pub rooms: SlotMap<RoomId, ExpansionRoom>,
@@ -64,7 +64,7 @@ impl AutorouteEngine {
                 max_drill_page_width,
             ),
             net_number: -1,
-            incomplete_rooms: None,
+            expects_incomplete_rooms: false,
             complete_rooms: Vec::new(),
             room_count: 0,
             rooms: SlotMap::with_key(),
@@ -164,7 +164,7 @@ impl AutorouteEngine {
             self.tree_mut(board).remove_room(id);
         }
 
-        self.incomplete_rooms = None;
+        self.expects_incomplete_rooms = false;
         self.room_count = 0;
         self.item_infos.clear();
         self.room_by_tree_id.clear();
@@ -176,36 +176,22 @@ impl AutorouteEngine {
         layer: i32,
         contained_shape: TileShape,
     ) -> RoomId {
-        let room = self.rooms.insert(ExpansionRoom {
+        self.expects_incomplete_rooms = true;
+
+        self.rooms.insert(ExpansionRoom {
             shape,
             layer,
             doors: Vec::new(),
             kind: RoomKind::Incomplete { contained_shape },
-        });
-        self.incomplete_rooms
-            .get_or_insert_with(Vec::new)
-            .push(room);
-
-        room
+        })
     }
 
     pub fn open_incomplete_rooms(&mut self) {
-        self.incomplete_rooms.get_or_insert_with(Vec::new);
-    }
-
-    pub fn first_incomplete_expansion_room(&self) -> Option<RoomId> {
-        self.incomplete_rooms.as_ref()?.first().copied()
+        self.expects_incomplete_rooms = true;
     }
 
     pub fn remove_incomplete_expansion_room(&mut self, room: RoomId) {
         self.remove_all_doors(room);
-
-        if let Some(list) = &mut self.incomplete_rooms
-            && let Some(index) = list.iter().position(|&r| r == room)
-        {
-            list.remove(index);
-        }
-
         self.rooms.remove(room);
     }
 
@@ -337,7 +323,7 @@ impl AutorouteEngine {
             None,
         );
 
-        if self.incomplete_rooms.is_none() {
+        if !self.expects_incomplete_rooms {
             return Vec::new();
         }
 

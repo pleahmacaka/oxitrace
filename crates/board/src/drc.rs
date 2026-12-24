@@ -614,7 +614,7 @@ pub fn with_drc_tree<R>(board: &BasicBoard, f: impl FnOnce(&ShapeSearchTree) -> 
 
     for item in board.items() {
         let shapes = tree.calculate_tree_shapes(board, item);
-        let masks = crate::facade::shape_masks(board, item, shapes.len());
+        let masks = crate::facade::shape_masks(board, item, &shapes);
         tree.insert(item.id, shapes, &masks);
     }
 

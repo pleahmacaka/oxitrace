@@ -263,7 +263,7 @@ impl BasicBoard {
             .iter()
             .map(|t| {
                 let shapes = t.calculate_tree_shapes(self, &item);
-                let masks = shape_masks(self, &item, shapes.len());
+                let masks = shape_masks(self, &item, &shapes);
 
                 (shapes, masks)
             })
@@ -411,13 +411,29 @@ impl BasicBoard {
         index
     }
 
+    pub fn split_search_trees_by_layer(&mut self) {
+        if self.deterministic_limits {
+            return;
+        }
+
+        for tree in self.search_tree_manager.trees_mut() {
+            tree.tree.split_by_layer();
+        }
+    }
+
     fn insert_all_into_tree(&mut self, index: usize) {
         let items: Vec<Arc<Item>> = self.items().cloned().collect();
 
         for item in items {
             let shapes = self.search_tree_manager.trees()[index].calculate_tree_shapes(self, &item);
-            let masks = shape_masks(self, &item, shapes.len());
+            let masks = shape_masks(self, &item, &shapes);
             self.search_tree_manager.trees_mut()[index].insert(item.id, shapes, &masks);
+        }
+
+        if !self.deterministic_limits {
+            self.search_tree_manager.trees_mut()[index]
+                .tree
+                .split_by_layer();
         }
     }
 
@@ -1128,10 +1144,23 @@ impl BasicBoard {
     }
 }
 
-pub fn shape_masks(board: &BasicBoard, item: &Item, count: usize) -> Vec<u64> {
-    let drill = if item.is_drill_item() { DRILL_MASK } else { 0 };
+pub fn shape_masks(board: &BasicBoard, item: &Item, shapes: &[Option<TileShape>]) -> Vec<u64> {
+    let mut masks: Vec<u64> = (0..shapes.len())
+        .map(|i| layer_mask(item.shape_layer(board, i)))
+        .collect();
 
-    (0..count)
-        .map(|i| layer_mask(item.shape_layer(board, i)) | drill)
-        .collect()
+    if item.is_drill_item() {
+        let at_center = item.drill_center_point(board).and_then(|center| {
+            shapes
+                .iter()
+                .position(|shape| shape.as_ref().is_some_and(|s| s.contains(&center)))
+        });
+        let marked = at_center.map_or(0..masks.len(), |i| i..i + 1);
+
+        for mask in &mut masks[marked] {
+            *mask |= DRILL_MASK;
+        }
+    }
+
+    masks
 }

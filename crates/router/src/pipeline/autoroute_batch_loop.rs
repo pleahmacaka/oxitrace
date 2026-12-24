@@ -74,6 +74,7 @@ impl BatchAutorouter {
             }
 
             history.add(board);
+            board.split_search_trees_by_layer();
             continue_autorouting = self.run_pass(board, current_pass);
             self.passes = current_pass;
             let (mut score_after, mut incomplete_after) = board_score(board);

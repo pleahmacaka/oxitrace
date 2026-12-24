@@ -235,7 +235,7 @@ impl ShapeSearchTree {
     pub fn insert_room(&mut self, id: i32, shape: TileShape, layer: i32) {
         let leaf = self
             .tree
-            .insert_shape(TreeObject::room(id), 0, &shape, layer_mask(layer));
+            .insert_transient(TreeObject::room(id), &shape, layer_mask(layer));
         self.rooms.insert(id, RoomEntry { shape, layer, leaf });
     }
 
@@ -619,6 +619,24 @@ impl ShapeSearchTree {
                     (is_45_degree && matches!(s, TileShape::Octagon(_))) || s.intersects_tile(shape)
                 })
         })
+    }
+
+    pub fn overlapping_rooms(&self, shape: &TileShape) -> Vec<i32> {
+        let Some(bounds) = shape.bounding_shape(self.tree.bounding_directions) else {
+            return Vec::new();
+        };
+        let mut leaves = Vec::new();
+        self.tree.collect_transient_overlaps(&bounds, &mut leaves);
+
+        leaves
+            .into_iter()
+            .filter_map(|leaf| self.tree.leaf(leaf).0.room_id())
+            .filter(|id| {
+                self.rooms
+                    .get(id)
+                    .is_some_and(|room| room.shape.intersects_tile(shape))
+            })
+            .collect()
     }
 
     pub fn overlapping_hits(

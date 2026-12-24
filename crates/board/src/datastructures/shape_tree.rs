@@ -59,6 +59,19 @@ impl Extent {
         }
     }
 
+    fn distance_squared(&self, point: [i32; 2]) -> f64 {
+        let along = |axis: usize| {
+            let position = f64::from(point[axis]);
+
+            (f64::from(self.low[axis]) - position)
+                .max(position - f64::from(self.high[axis]))
+                .max(0.0)
+        };
+        let (x, y) = (along(0), along(1));
+
+        x * x + y * y
+    }
+
     fn touches(&self, query: &Extent) -> bool {
         let mut touching = true;
 
@@ -88,20 +101,38 @@ impl WideNode {
 
 pub struct LeafWalk {
     stack: SmallVec<[u32; 64]>,
+    nearest_to: Option<[i32; 2]>,
 }
 
 impl LeafWalk {
     pub fn new<T: Copy + Ord>(tree: &ShapeTree<T>, query: &IntOctagon, mask: u64) -> LeafWalk {
+        LeafWalk::from_roots(tree, tree.roots(), query, mask)
+    }
+
+    pub fn from_roots<T: Copy + Ord>(
+        tree: &ShapeTree<T>,
+        roots: impl Iterator<Item = TreeNodeId>,
+        query: &IntOctagon,
+        mask: u64,
+    ) -> LeafWalk {
         let mut stack = SmallVec::new();
 
-        if let Some(root) = tree.root
-            && tree.hot[root].mask & mask != 0
-            && tree.hot[root].intersects(query)
-        {
-            stack.push(tree.tagged(root));
+        for root in roots {
+            if tree.hot[root].mask & mask != 0 && tree.hot[root].intersects(query) {
+                stack.push(tree.tagged(root));
+            }
         }
 
-        LeafWalk { stack }
+        LeafWalk {
+            stack,
+            nearest_to: None,
+        }
+    }
+
+    pub fn nearest_first(mut self, point: [i32; 2]) -> LeafWalk {
+        self.nearest_to = Some(point);
+
+        self
     }
 
     pub fn next<T>(
@@ -124,8 +155,17 @@ impl LeafWalk {
             }
 
             let wide = &tree.wide[id];
+            let order = match self.nearest_to {
+                Some(point)
+                    if wide.bounds[0].distance_squared(point)
+                        < wide.bounds[1].distance_squared(point) =>
+                {
+                    [1, 0]
+                }
+                _ => [0, 1],
+            };
 
-            for k in 0..2 {
+            for k in order {
                 if (wide.masks[k] & mask != 0) & wide.bounds[k].touches(&extent) {
                     self.stack.push(wide.children[k]);
                 }
@@ -145,6 +185,7 @@ pub struct ShapeTree<T> {
     areas: Vec<f64>,
     pub(crate) free: Vec<TreeNodeId>,
     pub(crate) root: Option<TreeNodeId>,
+    pub(crate) forest: Vec<Option<TreeNodeId>>,
     pub(crate) leaf_count: usize,
 }
 
@@ -158,12 +199,23 @@ impl<T: Copy + Ord> ShapeTree<T> {
             areas: Vec::new(),
             free: Vec::new(),
             root: None,
+            forest: Vec::new(),
             leaf_count: 0,
         }
     }
 
-    pub fn root(&self) -> Option<TreeNodeId> {
+    pub fn roots(&self) -> impl Iterator<Item = TreeNodeId> {
         self.root
+            .into_iter()
+            .chain(self.forest.iter().flatten().copied())
+    }
+
+    pub(crate) fn replace_root(&mut self, old: TreeNodeId, new: Option<TreeNodeId>) {
+        for root in std::iter::once(&mut self.root).chain(&mut self.forest) {
+            if *root == Some(old) {
+                *root = new;
+            }
+        }
     }
 
     pub fn node(&self, id: TreeNodeId) -> &TreeNode<T> {

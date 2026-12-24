@@ -92,7 +92,7 @@ pub fn complete_shape(
     let Some(shape_to_be_contained) = room.contained.bounding_octagon() else {
         return Vec::new();
     };
-    if tree.tree.root().is_none() {
+    if tree.tree.roots().next().is_none() {
         return Vec::new();
     }
 
@@ -114,6 +114,13 @@ pub fn complete_shape(
     let hot = tree.tree.hot();
     let mut pieces = Vec::new();
     let mut walk = LeafWalk::new(&tree.tree, &bounding_shape, mask);
+
+    if !board.deterministic_limits {
+        walk = walk.nearest_first([
+            i32::midpoint(shape_to_be_contained.lx, shape_to_be_contained.rx),
+            i32::midpoint(shape_to_be_contained.ly, shape_to_be_contained.uy),
+        ]);
+    }
 
     while let Some(current) = walk.next(&tree.tree, &bounding_shape, mask) {
         let object_shape = hot[current].bounds;
