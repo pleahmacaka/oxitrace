@@ -389,6 +389,20 @@ impl BasicBoard {
         }
 
         let variant = SearchTreeManager::autoroute_variant(self.rules.trace_angle_restriction());
+
+        if !self.deterministic_limits
+            && let Some(index) = self.search_tree_manager.trees().iter().position(|tree| {
+                tree.variant == variant
+                    && tree.is_clearance_compensation_used()
+                    && self
+                        .rules
+                        .clearance_matrix
+                        .is_interchangeable(tree.compensated_clearance_class, clearance_class)
+            })
+        {
+            return index;
+        }
+
         let index = self
             .search_tree_manager
             .add_tree(ShapeSearchTree::new(variant, clearance_class));

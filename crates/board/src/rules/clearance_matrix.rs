@@ -156,6 +156,17 @@ impl ClearanceMatrix {
             .any(|&v| v != entry[1])
     }
 
+    pub fn is_interchangeable(&self, class_i: i32, class_j: i32) -> bool {
+        let same_value = |other: (i32, i32), layer: i32| {
+            self.value(other.0, class_i, layer, false) == self.value(other.1, class_j, layer, false)
+        };
+
+        (0..self.layer_count as i32).all(|layer| {
+            same_value((class_i, class_j), layer)
+                && (0..self.class_count as i32).all(|class| same_value((class, class), layer))
+        })
+    }
+
     pub fn class_count(&self) -> usize {
         self.class_count
     }
