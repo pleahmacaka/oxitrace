@@ -246,7 +246,7 @@ fn corridor_items(board: &BasicBoard, airline: &AirLine) -> ItemSet {
 }
 
 pub fn rip_last_mile_blockers(board: &mut BasicBoard, memory: &RipupMemory) -> usize {
-    let mut blockers = ItemSet::new();
+    let mut blockers: Vec<Arc<Item>> = Vec::new();
 
     'airlines: for airline in all_airlines(board) {
         for item in corridor_items(board, &airline).into_values() {
@@ -254,8 +254,10 @@ pub fn rip_last_mile_blockers(board: &mut BasicBoard, memory: &RipupMemory) -> u
                 break 'airlines;
             }
 
-            if is_removable_blocker(board, &item, airline.net, Some(memory)) {
-                blockers.insert(item.key(), item);
+            if is_removable_blocker(board, &item, airline.net, Some(memory))
+                && !blockers.iter().any(|b| b.id == item.id)
+            {
+                blockers.push(item);
             }
         }
 
@@ -264,8 +266,8 @@ pub fn rip_last_mile_blockers(board: &mut BasicBoard, memory: &RipupMemory) -> u
         }
     }
 
-    if !blockers.is_empty() {
-        board.remove_items(&blockers);
+    for item in &blockers {
+        board.remove_item(item.id);
     }
 
     blockers.len()
